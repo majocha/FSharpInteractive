@@ -1,0 +1,200 @@
+# Design of F# Interactive (Modern)
+
+This document tells how the extension works and why. The README tells what the extension does.
+
+## Parts
+
+| Part | Folder | Runs in |
+| --- | --- | --- |
+| The host | `src/FSharp.Interactive.Host` | A separate .NET process (`net10.0`) |
+| The VS package | `src/FSharp.Interactive.Vsix` | devenv (.NET Framework 4.8) |
+| The protocol | `src/Shared/Protocol.fs` | Linked into the two projects |
+
+The two projects compile the same `Protocol.fs` file. Thus the messages on the two sides are always the same.
+
+## The host process
+
+### Why a separate process
+
+- **.NET, not .NET Framework.** devenv runs on .NET Framework. Scripts must run on .NET, as `dotnet fsi` does. Only a separate process can do this.
+- **Isolation.** A script that crashes, uses too much memory or loads conflicting assemblies stops only the host. VS continues to operate.
+- **Restart.** Reset kills the process and starts a new one. This is the only full reset of the loaded assemblies and static state.
+- **Interrupt.** Each submission runs under `System.Runtime.ControlledExecution.Run`. Stop cancels its token, and the runtime stops code that never returns. `ControlledExecution` is available only on .NET.
+- **Environment.** The window removes the MSBuild variables of VS (`MSBuild*`, `MSBUILD_EXE_PATH`, `VSINSTALLDIR`, `VisualStudioVersion`) from the host environment. Thus `#r "nuget: ..."` uses the MSBuild of the .NET SDK.
+
+### Inside the host
+
+`Session.fs` contains `HostSession`. It holds one `FsiEvaluationSession` from FSharp.Compiler.Service.
+
+- The session runs with `--noninteractive --nologo --gui-` and the user arguments. With `--noninteractive`, the session does not use `ControlledExecution` itself. The host uses it, and calls to it cannot be nested.
+- Evaluation runs on one STA thread, in submission order.
+- Completion, Quick Info and checks run on a second thread. Thus they answer while a submission runs.
+- The host evaluates `do ()` and asks for one completion list at startup. This makes the first real submission and the first completion list faster.
+- Startup files (`--use:`, `--load:`) do not run in a hosted session. The host runs them itself after it creates the session.
+- When code comes from a file, the host adds a `# <line> "<path>"` directive before the code. Thus diagnostics and debug information point to the script lines.
+
+`ConsoleCapture.fs` replaces `Console.Out`, `Console.Error` and `Console.In`:
+
+- `OutputChannel` collects console text and sends it in batches, at most every 40 ms. Each batch is one `window/output` notification with a `sequence` number.
+- `EchoWriter` collects the text that F# Interactive prints for declarations (`val x: int = 1`). This text goes into the result as `echo`, not into the console output.
+- `WindowReader` asks the window for a line (`window/readLine`) when the program reads `Console.In`.
+
+`Values.fs` keeps the values that the window shows in a registry, under integer handles. The window uses a handle to expand a value or to show it as a table. The registry has a size limit.
+
+### How the window starts the host and connects
+
+`HostConnection.start` does these steps:
+
+1. It finds `dotnet.exe`: first `DOTNET_ROOT`, then Program Files, then `PATH`.
+2. It makes a pipe name `fsi-<guid>`.
+3. It starts `dotnet FSharp.Interactive.Host.dll --pipe:<name> --parent:<devenv pid> -- <fsi options>`.
+4. It connects a `NamedPipeClientStream` to the pipe. The time limit is 60 s. If the process stops first, the error shows the stderr of the process.
+5. It starts JSON-RPC (StreamJsonRpc, `JsonMessageFormatter`, `HeaderDelimitedMessageHandler`) on the pipe.
+
+The host is the pipe server. It creates the pipe with `PipeOptions.CurrentUserOnly`, so no other user can connect and run code. The host creates the F# session while it waits for the connection. The host watches the devenv process and stops when devenv stops. The environment variable `FSHARP_INTERACTIVE_HOST` can point to a different host DLL for development.
+
+## The protocol
+
+Methods are in `Protocol.Methods`. Lines are 1-based and columns are 0-based, as in the F# compiler.
+
+Requests from the window to the host:
+
+| Method | Purpose |
+| --- | --- |
+| `fsi/initialize` | Waits for the session. Returns the process ID, runtime, compiler and language versions, startup output. |
+| `fsi/execute` | Runs an `ExecuteRequest`. Returns an `ExecuteResult`. |
+| `fsi/interrupt` | Stops the running submission. |
+| `fsi/complete`, `fsi/completionDetail` | Completion list, and the tooltip of one item. |
+| `fsi/quickInfo` | Signature and documentation at a position. |
+| `fsi/check` | Diagnostics for the input text. |
+| `fsi/variables` | The values of the session. |
+| `fsi/expand`, `fsi/table` | The rows of a value, or a value as a table, by handle. |
+| `fsi/shutdown` | Ends the connection. |
+
+Messages from the host to the window:
+
+- `window/output` (notification): console text, with `stream` ("out" or "err") and `sequence` (1, 2, 3, ...).
+- `window/readLine` (request): the program reads a line from standard input.
+
+### Why `outputSequence` exists
+
+Notifications and replies use the same pipe, but StreamJsonRpc can deliver a notification after the reply. Then the result of a cell can arrive before its last console output. The output then goes to the wrong cell or comes after the result.
+
+To prevent this, the host flushes the output before it replies. It puts the sequence number of the last notification in `ExecuteResult.outputSequence`. The window compares this number with the last sequence number that it received. If the number is higher, the window waits for the missing output, for a maximum of 2 s. Then it completes the cell.
+
+## The window
+
+### Session and cells
+
+`SessionManager` (`Session.fs`) owns the host connection, the queue of submissions and the transcript. It runs on the UI thread. Each submission is a `Cell`. A cell has one of these states:
+
+- `Queued`: waits for the session.
+- `Running`: the host runs it.
+- `Succeeded`, `Failed`, `Cancelled`: finished.
+
+The session states are `Stopped`, `Starting`, `Ready` and `Busy`. The session starts when the first code is sent. A `generation` counter increments on each start and Reset. The window ignores events from an earlier generation. When the host process stops, the running cell fails, the queued cells are cancelled, and a notice shows in the transcript. The next code starts a new session.
+
+An `Origin` records the file and the lines of code that come from an editor.
+
+### Transcript
+
+The transcript is a `FlowDocument` in a `FlowDocumentScrollViewer`. `CellView.fs` makes one section for each cell. A section contains the header, the colored code, the console output, an input request, the diagnostics, the exception and the values. `Logic/Terminal.fs` interprets ANSI colors, carriage return and backspace in console output. `Palette.fs` uses the fonts and classification colors of the editor and follows theme changes.
+
+### Input editor
+
+The input box (`Ui/InputEditor.fs`) is a real VS text view. It has its own content type `FSharpInteractive` (based on `code`) and the text view role `FSharpInteractiveInput`. These MEF parts apply to the content type:
+
+- `InputClassifier`: colors from a small lexer (`Logic/Lexer.fs`) mapped to the standard classifications.
+- `InputSmartIndent`: indentation from `Logic/Submission.fs`.
+- Completion and Quick Info (`Editor/Completion.fs`): the session's own compiler answers. Thus it knows all declarations, references and `open`s of the session.
+- History (`Logic/History.fs`, 500 entries): Up and Down at the first or last line. Up with typed text finds older inputs that start with that text.
+
+Enter runs the input when `Logic/Submission.fs` finds it complete. Shift+Enter adds a line. Ctrl+Enter always runs. The window uses the command UI context of the text editor, so the editor key bindings apply.
+
+### Values panel
+
+The Values panel (toolbar button **Values**) shows `fsi/variables` as a tree (`Ui/ValueTree.fs`). A row gets its children from `fsi/expand` when it opens. A collection of records can show as a table (`fsi/table`).
+
+### Inline results
+
+`Editor/InlineResults.fs` adds two adornment layers to F# editors. After code is sent from an editor, the sent block flashes once. When the cell finishes, a chip at the end of the block shows the result, the error or the exception. The setting `inlineResults` turns this off.
+
+## Takeover of the built-in commands
+
+`Commands.fs` registers a priority command target (`IVsRegisterPriorityCommandTarget`). This target gets commands before the built-in F# Interactive. It handles these commands (IDs in `Commands.Ids`):
+
+| Command | Group | ID | Condition |
+| --- | --- | --- | --- |
+| Execute selection (Alt+Enter) | `VsStd11` | `0x18` | An F# editor is active |
+| Execute line (Alt+') | `VsStd11` | `0x19` | An F# editor is active |
+| Interrupt | `VsStd11` | `0x1A` | |
+| Restart (Reset) | `VsStd11` | `0x1B` | |
+| Open window (Ctrl+Alt+F) | `FsiPackageCmdSet` | `0x101` | |
+| Debug selection | `InteractiveCmdSet` | `0x01` | An F# editor is active |
+
+The target handles these commands only when the setting `replaceBuiltIn` is on. In other cases, it returns `OLECMDERR_E_NOTSUPPORTED`, and the built-in F# Interactive gets the command. When `replaceBuiltIn` is off, the extension's own menu items (`FSharpInteractive.vsct`, command set `3f0c9a6e-...`) show in F# editors.
+
+## Debugging
+
+### Problems of the built-in F# Interactive
+
+- It started the attach and did not wait for it to complete. Code sent at once missed its breakpoints.
+- `#dbgbreak` stops in generated code, not in the script.
+- For a file with unsaved changes, the checksum in the debug information did not agree with the file on disk. The debugger did not trust the symbols.
+- The debugger selected the debug engine automatically. It did not always select the correct engine.
+
+### What Debug in F# Interactive does
+
+`Commands.debug` does these steps:
+
+1. It saves the file, so that the file on disk agrees with the debug information.
+2. It makes sure that the session runs with `--debug+ --optimize-` (`attachDebugger`). If the session runs optimized code, it does a Reset with debugging (`SessionManager.Reset(true)`). The values of the session are lost.
+3. It attaches the CoreCLR engine `{2E36F1D4-B23C-435D-AB41-18E608940038}` with `Process2.Attach2`.
+4. It waits until `Debugger.DebuggedProcesses` contains the host process, for a maximum of 10 s.
+5. It adds a temporary breakpoint on the first code line of the sent code. It does this only when no enabled breakpoint is already in the sent lines. The breakpoint must exist before the code is sent, because the debugger binds breakpoints when the module of the submission loads.
+6. It sends the code. The window does not use `#dbgbreak` (`debugBreak = false`).
+7. It removes the temporary breakpoint when the cell finishes.
+
+The debugger stays attached after the cell. Then breakpoints in the script also stop code that is sent later with Alt+Enter. The **Debug** toolbar button attaches and detaches the debugger. The setting `scriptDebugging` (default on) starts each session with `--debug+ --optimize-`.
+
+### The moved binding problem
+
+Each submission is its own in-memory module. The PDB document of the module is the script. A breakpoint on a line that has no code in a module binds to the next line with code in that module.
+
+Example: you send `let fib n = ...`, then later you send `fib 20`. A breakpoint inside `fib` binds correctly in the first module. It also binds to the `fib 20` line in the second module. Thus the debugger also stops on `fib 20`, which is incorrect.
+
+`skipMovedBinding` in `Commands.fs` handles `OnEnterBreakMode`. It examines the last breakpoint hit in the session process. If the bound location is not on the line of its breakpoint, and the same breakpoint also has a location on its own line, it disables the moved location and continues. A breakpoint on a line with no code anywhere keeps the usual behavior.
+
+## Settings and logs
+
+The settings use Unified Settings. `registration.json` declares them in the category `languages.fsharp.modernInteractive` (Tools > Options > Languages > F# > F# Interactive (Modern)). `Settings.fs` reads them and follows changes.
+
+| Setting | Default |
+| --- | --- |
+| `replaceBuiltIn` | true |
+| `sendWithoutSelection` | `block` (or `line`) |
+| `moveCaretAfterSend` | true |
+| `inlineResults` | true |
+| `enterRuns` | true |
+| `showTimings` | true |
+| `scriptDebugging` | true (applies to the next session) |
+| `startupScript` | empty (`--use`) |
+| `sessionArguments` | empty (applies to the next session) |
+| `maxOutputLines` | 5000 |
+
+Logs:
+
+- `%LOCALAPPDATA%\FSharpInteractive\vsix.log`: the package. It records the host command line, state changes, settings, attach and breakpoint events, and exceptions. The file starts again when it is larger than 2 MB.
+- `%LOCALAPPDATA%\FSharpInteractive\host.log`: the host. The environment variable `FSHARP_INTERACTIVE_LOG` can set a different path.
+
+## Testing
+
+- `tests\FSharp.Interactive.Host.Tests`: xUnit tests of the host. `SessionTests.fs` and `ValuesTests.fs` use a session in the test process (`Harness.fs`). `ServerTests.fs` starts the host process and uses the pipe.
+- `eng\Deploy-Experimental.ps1`: builds the VSIX and installs it into the Exp instance of VS 2026 or later. Close the Exp instance before you run it.
+- `eng\Probe-Interactive.ps1`: drives the window in the Exp instance through DTE and saves screenshots to `artifacts\screenshots`. Run it with Windows PowerShell 5.1. The `-Steps` parameter lists the actions, for example `window,idle,send:2,shot:first`. Steps include `debug:A-B`, `bp:N`, `break`, `go` and `bpinfo` for debugging tests. The default script is `tests\Scripts\Demo.fsx`.
+
+```powershell
+dotnet test tests\FSharp.Interactive.Host.Tests
+powershell -File eng\Deploy-Experimental.ps1
+powershell -File eng\Probe-Interactive.ps1 -Steps window,idle,send:2,send:6,idle,shot:first
+```

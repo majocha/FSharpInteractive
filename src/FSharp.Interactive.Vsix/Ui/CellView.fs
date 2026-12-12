@@ -100,6 +100,8 @@ type CellView(cell: Cell, services: Services) =
 
     let actionButton moniker (tip: string) (onClick: unit -> unit) =
         let b = Button(Content = Controls.crisp moniker 14.0, ToolTip = tip, Style = Controls.style services.StyleOwner "CellAction")
+        // An image button: screen readers need its name.
+        System.Windows.Automation.AutomationProperties.SetName(b, tip)
         b.Click.Add(fun _ -> onClick ())
         b
 

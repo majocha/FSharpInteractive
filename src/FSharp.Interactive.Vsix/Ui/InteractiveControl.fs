@@ -49,32 +49,32 @@ let private layout =
           BorderBrush="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowBorderBrushKey}}}}" BorderThickness="0,0,0,1">
     <DockPanel LastChildFill="False">
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-        <Button x:Name="RunButton" Style="{{StaticResource ToolButton}}" ToolTip="Run the input (Enter)">
+        <Button x:Name="RunButton" AutomationProperties.Name="Run" Style="{{StaticResource ToolButton}}" ToolTip="Run the input (Enter)">
           <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Run}}" Width="16" Height="16"/>
         </Button>
-        <Button x:Name="StopButton" Style="{{StaticResource ToolButton}}" ToolTip="Stop the running code">
+        <Button x:Name="StopButton" AutomationProperties.Name="Stop" Style="{{StaticResource ToolButton}}" ToolTip="Stop the running code">
           <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Stop}}" Width="16" Height="16"/>
         </Button>
-        <Button x:Name="ResetButton" Style="{{StaticResource ToolButton}}" ToolTip="Reset: end the session and start a new one">
+        <Button x:Name="ResetButton" AutomationProperties.Name="Reset" Style="{{StaticResource ToolButton}}" ToolTip="Reset: end the session and start a new one">
           <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Restart}}" Width="16" Height="16"/>
         </Button>
-        <Button x:Name="ClearButton" Style="{{StaticResource ToolButton}}" ToolTip="Clear the transcript (the session keeps its values)">
+        <Button x:Name="ClearButton" AutomationProperties.Name="Clear" Style="{{StaticResource ToolButton}}" ToolTip="Clear the transcript (the session keeps its values)">
           <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.ClearWindowContent}}" Width="16" Height="16"/>
         </Button>
         <Border Width="1" Margin="4,3" Background="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarToolBarSeparatorBrushKey}}}}"/>
-        <ToggleButton x:Name="VariablesToggle" Style="{{StaticResource ToolToggle}}" ToolTip="Show the session's values">
+        <ToggleButton x:Name="VariablesToggle" AutomationProperties.Name="Values" Style="{{StaticResource ToolToggle}}" ToolTip="Show the session's values">
           <StackPanel Orientation="Horizontal">
             <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.LocalVariable}}" Width="16" Height="16"/>
             <TextBlock Text="Values" Margin="4,0,2,0" VerticalAlignment="Center"/>
           </StackPanel>
         </ToggleButton>
-        <ToggleButton x:Name="DebugToggle" Style="{{StaticResource ToolToggle}}" ToolTip="Attach the debugger to the session: breakpoints in scripts stop the code you send">
+        <ToggleButton x:Name="DebugToggle" AutomationProperties.Name="Debug" Style="{{StaticResource ToolToggle}}" ToolTip="Attach the debugger to the session: breakpoints in scripts stop the code you send">
           <StackPanel Orientation="Horizontal">
             <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.DebugSelection}}" Width="16" Height="16"/>
             <TextBlock Text="Debug" Margin="4,0,2,0" VerticalAlignment="Center"/>
           </StackPanel>
         </ToggleButton>
-        <Button x:Name="MoreButton" Style="{{StaticResource ToolButton}}" ToolTip="More">
+        <Button x:Name="MoreButton" AutomationProperties.Name="More" Style="{{StaticResource ToolButton}}" ToolTip="More">
           <TextBlock Text="&#x22EF;" FontSize="14" Margin="2,-3,2,0"/>
         </Button>
       </StackPanel>
@@ -100,7 +100,7 @@ let private layout =
     <DockPanel x:Name="ValuesPanel" Grid.Column="2" Visibility="Collapsed" Background="{{DynamicResource fsi.Background}}">
       <Border DockPanel.Dock="Top" Padding="8,4" BorderThickness="0,0,0,1" BorderBrush="{{DynamicResource fsi.CellBorder}}">
         <DockPanel>
-          <Button x:Name="ValuesRefresh" DockPanel.Dock="Right" Style="{{StaticResource ToolButton}}" ToolTip="Refresh">
+          <Button x:Name="ValuesRefresh" AutomationProperties.Name="Refresh values" DockPanel.Dock="Right" Style="{{StaticResource ToolButton}}" ToolTip="Refresh">
             <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Refresh}}" Width="14" Height="14"/>
           </Button>
           <TextBlock Text="Values" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{{DynamicResource fsi.Foreground}}"/>
@@ -126,7 +126,7 @@ let private layout =
       </Grid.RowDefinitions>
       <TextBlock x:Name="Prompt" Text="&#x276F;" Margin="10,1,6,0" VerticalAlignment="Top" FontWeight="Bold" Foreground="{{DynamicResource fsi.Accent}}"/>
       <ContentControl x:Name="EditorHost" Grid.Column="1" Focusable="False"/>
-      <Button x:Name="SendButton" Grid.Column="2" Style="{{StaticResource ToolButton}}" Margin="4,0,6,0" VerticalAlignment="Top" ToolTip="Run (Enter; Ctrl+Enter runs unfinished code)">
+      <Button x:Name="SendButton" AutomationProperties.Name="Send" Grid.Column="2" Style="{{StaticResource ToolButton}}" Margin="4,0,6,0" VerticalAlignment="Top" ToolTip="Run (Enter; Ctrl+Enter runs unfinished code)">
         <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Run}}" Width="16" Height="16"/>
       </Button>
       <DockPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="28,2,8,0">

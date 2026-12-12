@@ -19,6 +19,7 @@
     focus         show F# Interactive and put the focus in its input
     eval:CODE     run CODE through FSharpInteractive.Evaluate (no commas)
     cmd:NAME      run the VS command NAME, for example Edit.LineUp (goes to the focus)
+    click:NAME    click the first button or toggle whose UI Automation name contains NAME
     break         wait until the debugger breaks, and say where
     go            continue in the debugger
     bp:N          add a breakpoint on line N of the script
@@ -130,6 +131,7 @@ public static class Shot {
 
 [RetryMessageFilter]::Register()
 [Shot]::DpiAware()
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $instance = @(& $vswhere -latest -prerelease -products '*' -version '18.0' -format json | ConvertFrom-Json)[0]
@@ -258,6 +260,26 @@ foreach ($step in $Steps) {
         '^eval:(.+)$' { $dte.ExecuteCommand('FSharpInteractive.Evaluate', $Matches[1]) }
         '^cmd:(.+)$' { $dte.ExecuteCommand($Matches[1]) }
         '^focus$' { Invoke-Command $fsiCmdSet 0x101 }
+        '^click:(.+)$' {
+            # The first element that can be clicked and whose UI Automation name (its text or
+            # accessible name) contains NAME. Floating windows first: the main window's tree is large.
+            $name = $Matches[1]
+            $clicked = $false
+            $condition = New-Object System.Windows.Automation.OrCondition `
+                (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsInvokePatternAvailableProperty), $true),
+                (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsTogglePatternAvailableProperty), $true)
+            foreach ($h in @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd)) {
+                $rootElement = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+                foreach ($element in $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+                    if ($element.Current.Name -notlike "*$name*") { continue }
+                    $pattern = $null
+                    if ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref] $pattern)) { $pattern.Toggle(); $clicked = $true; break }
+                    if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $pattern)) { $pattern.Invoke(); $clicked = $true; break }
+                }
+                if ($clicked) { break }
+            }
+            if (-not $clicked) { throw "No element named like '$name' that can be clicked." }
+        }
         '^bpinfo$' {
             $last = $dte.Debugger.BreakpointLastHit
             if ($last) { Write-Host "  last hit: line $($last.FileLine) (parent line $($last.Parent.FileLine)), $($last.FunctionName)" }
