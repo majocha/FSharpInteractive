@@ -1,0 +1,607 @@
+/// The F# Interactive window's content: toolbar with session status, the transcript, the
+/// variables panel and the input box.
+module FSharp.Interactive.Ui.InteractiveControl
+
+open System
+open System.Collections.Generic
+open System.IO
+open System.Text
+open System.Threading.Tasks
+open System.Windows
+open System.Windows.Controls
+open System.Windows.Controls.Primitives
+open System.Windows.Documents
+open System.Windows.Input
+open System.Windows.Markup
+open System.Windows.Media
+open System.Windows.Threading
+
+open Microsoft.VisualStudio.Imaging
+open Microsoft.VisualStudio.PlatformUI
+
+open FSharp.Interactive
+open FSharp.Interactive.Protocol
+open FSharp.Interactive.Logic
+
+/// What the window needs from the rest of the extension.
+type Host =
+    {
+        AttachDebugger: unit -> unit
+        DetachDebugger: unit -> unit
+        IsDebuggerAttached: unit -> bool
+        /// The debugger is attached to the session and stopped (a breakpoint, a step).
+        IsPausedInDebugger: unit -> bool
+        OpenSettings: unit -> unit
+    }
+
+let private layout =
+    $"""
+<Grid {Controls.xmlns} Background="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowBackgroundBrushKey}}}}"
+      TextElement.Foreground="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowTextBrushKey}}}}">
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto"/>
+    <RowDefinition Height="*"/>
+    <RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+
+  <Border Grid.Row="0" Padding="4,3"
+          Background="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarGradientBeginBrushKey}}}}"
+          BorderBrush="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowBorderBrushKey}}}}" BorderThickness="0,0,0,1">
+    <DockPanel LastChildFill="False">
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+        <Button x:Name="RunButton" Style="{{StaticResource ToolButton}}" ToolTip="Run the input (Enter)">
+          <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Run}}" Width="16" Height="16"/>
+        </Button>
+        <Button x:Name="StopButton" Style="{{StaticResource ToolButton}}" ToolTip="Stop the running code">
+          <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Stop}}" Width="16" Height="16"/>
+        </Button>
+        <Button x:Name="ResetButton" Style="{{StaticResource ToolButton}}" ToolTip="Reset: end the session and start a new one">
+          <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Restart}}" Width="16" Height="16"/>
+        </Button>
+        <Button x:Name="ClearButton" Style="{{StaticResource ToolButton}}" ToolTip="Clear the transcript (the session keeps its values)">
+          <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.ClearWindowContent}}" Width="16" Height="16"/>
+        </Button>
+        <Border Width="1" Margin="4,3" Background="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarToolBarSeparatorBrushKey}}}}"/>
+        <ToggleButton x:Name="VariablesToggle" Style="{{StaticResource ToolToggle}}" ToolTip="Show the session's values">
+          <StackPanel Orientation="Horizontal">
+            <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.LocalVariable}}" Width="16" Height="16"/>
+            <TextBlock Text="Values" Margin="4,0,2,0" VerticalAlignment="Center"/>
+          </StackPanel>
+        </ToggleButton>
+        <ToggleButton x:Name="DebugToggle" Style="{{StaticResource ToolToggle}}" ToolTip="Attach the debugger to the session: breakpoints in scripts stop the code you send">
+          <StackPanel Orientation="Horizontal">
+            <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.DebugSelection}}" Width="16" Height="16"/>
+            <TextBlock Text="Debug" Margin="4,0,2,0" VerticalAlignment="Center"/>
+          </StackPanel>
+        </ToggleButton>
+        <Button x:Name="MoreButton" Style="{{StaticResource ToolButton}}" ToolTip="More">
+          <TextBlock Text="&#x22EF;" FontSize="14" Margin="2,-3,2,0"/>
+        </Button>
+      </StackPanel>
+      <Border x:Name="StatusPill" DockPanel.Dock="Right" CornerRadius="9" Padding="8,1,10,2" Margin="4,0" VerticalAlignment="Center"
+              Background="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarMouseOverBackgroundBeginBrushKey}}}}">
+        <StackPanel Orientation="Horizontal">
+          <Ellipse x:Name="StatusDot" Width="8" Height="8" VerticalAlignment="Center" Margin="0,1,6,0"/>
+          <TextBlock x:Name="StatusText" VerticalAlignment="Center" FontSize="11"/>
+        </StackPanel>
+      </Border>
+    </DockPanel>
+  </Border>
+
+  <Grid Grid.Row="1">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" MinWidth="120"/>
+      <ColumnDefinition Width="Auto"/>
+      <ColumnDefinition x:Name="ValuesColumn" Width="0"/>
+    </Grid.ColumnDefinitions>
+    <Border x:Name="TranscriptHost" Grid.Column="0" Background="{{DynamicResource fsi.Background}}"/>
+    <GridSplitter x:Name="ValuesSplitter" Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Visibility="Collapsed"
+                  Background="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowBackgroundBrushKey}}}}"/>
+    <DockPanel x:Name="ValuesPanel" Grid.Column="2" Visibility="Collapsed" Background="{{DynamicResource fsi.Background}}">
+      <Border DockPanel.Dock="Top" Padding="8,4" BorderThickness="0,0,0,1" BorderBrush="{{DynamicResource fsi.CellBorder}}">
+        <DockPanel>
+          <Button x:Name="ValuesRefresh" DockPanel.Dock="Right" Style="{{StaticResource ToolButton}}" ToolTip="Refresh">
+            <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Refresh}}" Width="14" Height="14"/>
+          </Button>
+          <TextBlock Text="Values" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{{DynamicResource fsi.Foreground}}"/>
+        </DockPanel>
+      </Border>
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="6,4">
+        <ContentControl x:Name="ValuesList" Focusable="False"/>
+      </ScrollViewer>
+    </DockPanel>
+  </Grid>
+
+  <Border Grid.Row="2" x:Name="InputArea" BorderThickness="0,1,0,0" Background="{{DynamicResource fsi.Background}}"
+          BorderBrush="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowBorderBrushKey}}}}">
+    <Grid Margin="0,4,0,2">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <TextBlock x:Name="Prompt" Text="&#x276F;" Margin="10,1,6,0" VerticalAlignment="Top" FontWeight="Bold" Foreground="{{DynamicResource fsi.Accent}}"/>
+      <ContentControl x:Name="EditorHost" Grid.Column="1" Focusable="False"/>
+      <Button x:Name="SendButton" Grid.Column="2" Style="{{StaticResource ToolButton}}" Margin="4,0,6,0" VerticalAlignment="Top" ToolTip="Run (Enter; Ctrl+Enter runs unfinished code)">
+        <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Run}}" Width="16" Height="16"/>
+      </Button>
+      <DockPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="28,2,8,0">
+        <TextBlock x:Name="Directory" DockPanel.Dock="Right" FontSize="11" Foreground="{{DynamicResource fsi.Dim}}" TextTrimming="CharacterEllipsis" MaxWidth="360" Margin="12,0,0,0"/>
+        <TextBlock x:Name="Hints" FontSize="11" Foreground="{{DynamicResource fsi.Dim}}" TextTrimming="CharacterEllipsis"
+                   Text="Enter run &#x00B7; Shift+Enter new line &#x00B7; Ctrl+Enter run anyway &#x00B7; &#x2191;&#x2193; history &#x00B7; Esc clear"/>
+      </DockPanel>
+    </Grid>
+  </Border>
+</Grid>
+"""
+
+let private welcome (owner: FrameworkElement) =
+    let panel = StackPanel(Margin = Thickness(4.0, 6.0, 0.0, 6.0))
+    panel.Children.Add(TextBlock(Text = "F# Interactive", FontSize = 20.0, FontWeight = FontWeights.Light, Foreground = Palette.Foreground)) |> ignore
+
+    panel.Children.Add(
+        TextBlock(
+            Text = "Run F# code and see the result at once. Values stay in the session until you reset it.",
+            Foreground = Palette.Dim,
+            Margin = Thickness(0.0, 2.0, 0.0, 10.0),
+            TextWrapping = TextWrapping.Wrap
+        )
+    )
+    |> ignore
+
+    let grid = Grid()
+    grid.ColumnDefinitions.Add(ColumnDefinition(Width = GridLength.Auto))
+    grid.ColumnDefinitions.Add(ColumnDefinition(Width = GridLength(1.0, GridUnitType.Star)))
+
+    let tips =
+        [
+            "Enter", "Run the input when it is complete. Shift+Enter adds a line; Ctrl+Enter runs it anyway."
+            "Alt+Enter", "In an .fsx file: send the selection, or the declaration at the caret, and go to the next one."
+            "Alt+'", "Send the current line."
+            "↑ ↓", "Go through the inputs you ran before. Type the start first to find a match."
+            "#r \"nuget: Name\"", "Reference a NuGet package. #load \"file.fsx\" runs a script."
+            "Debug", "Attach the debugger: breakpoints in scripts stop the code you send."
+        ]
+
+    tips
+    |> List.iteri (fun i (key, description) ->
+        grid.RowDefinitions.Add(RowDefinition(Height = GridLength.Auto))
+
+        let chip =
+            Border(
+                Background = Palette.ChipBackground,
+                CornerRadius = CornerRadius 3.0,
+                Padding = Thickness(6.0, 1.0, 6.0, 1.0),
+                Margin = Thickness(0.0, 2.0, 10.0, 2.0),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = TextBlock(Text = key, FontFamily = Palette.CodeFont, FontSize = 11.0, Foreground = Palette.Foreground)
+            )
+
+        let text = TextBlock(Text = description, Foreground = Palette.Dim, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center)
+        Grid.SetRow(chip, i)
+        Grid.SetRow(text, i)
+        Grid.SetColumn(text, 1)
+        grid.Children.Add chip |> ignore
+        grid.Children.Add text |> ignore)
+
+    panel.Children.Add grid |> ignore
+    BlockUIContainer(panel, Margin = Thickness(0.0, 0.0, 0.0, 12.0))
+
+[<AllowNullLiteral>]
+type InteractiveControl(session: SessionManager, host: Host) as this =
+    inherit UserControl()
+
+    let root = XamlReader.Parse(layout.Replace("{StaticResource ", "{DynamicResource ")) :?> Grid
+    let find (name: string) = root.FindName name
+
+    let runButton = find "RunButton" :?> Button
+    let stopButton = find "StopButton" :?> Button
+    let resetButton = find "ResetButton" :?> Button
+    let clearButton = find "ClearButton" :?> Button
+    let valuesToggle = find "VariablesToggle" :?> ToggleButton
+    let debugToggle = find "DebugToggle" :?> ToggleButton
+    let moreButton = find "MoreButton" :?> Button
+    let statusDot = find "StatusDot" :?> Shapes.Ellipse
+    let statusText = find "StatusText" :?> TextBlock
+    let statusPill = find "StatusPill" :?> Border
+    let transcriptHost = find "TranscriptHost" :?> Border
+    let valuesColumn = find "ValuesColumn" :?> ColumnDefinition
+    let valuesSplitter = find "ValuesSplitter" :?> GridSplitter
+    let valuesPanel = find "ValuesPanel" :?> DockPanel
+    let valuesRefresh = find "ValuesRefresh" :?> Button
+    let valuesList = find "ValuesList" :?> ContentControl
+    let editorHost = find "EditorHost" :?> ContentControl
+    let sendButton = find "SendButton" :?> Button
+    let directoryText = find "Directory" :?> TextBlock
+
+    let document =
+        FlowDocument(
+            PagePadding = Thickness(14.0, 10.0, 14.0, 10.0),
+            Background = Palette.Background,
+            Foreground = Palette.Foreground,
+            FontFamily = FontFamily "Segoe UI",
+            FontSize = 12.0,
+            TextAlignment = TextAlignment.Left,
+            IsHyphenationEnabled = false
+        )
+
+    let viewer =
+        FlowDocumentScrollViewer(
+            Document = document,
+            IsToolBarVisible = false,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = true,
+            SelectionBrush = SystemColors.HighlightBrush
+        )
+
+    let views = Dictionary<Cell, CellView.CellView>(HashIdentity.Reference)
+    let mutable welcomeBlock: Block = null
+    let mutable scroller: ScrollViewer = null
+    let mutable stickToBottom = true
+    let mutable input: InputEditor.InputEditor = null
+
+    let connection () = session.Connection
+
+    let expand (handle: int) : Task<ValueInfo[]> =
+        match connection () with
+        | Some c -> c.Expand handle
+        | None -> Task.FromResult [||]
+
+    let valueServices: ValueTree.Services =
+        {
+            Expand = expand
+            Insert = fun text -> if not (isNull input) then input.Insert text
+        }
+
+    let services: CellView.Services =
+        {
+            Rerun = fun cell -> session.Execute(cell.Code, (match cell.Origin with null -> null | o -> Origin(o.Path, o.FirstLine, o.LastLine)), false) |> ignore
+            Edit =
+                fun code ->
+                    if not (isNull input) then
+                        input.SetText code
+                        input.Focus()
+            Navigate = Controls.openDocumentAt
+            ProvideInput = fun cell text -> session.ProvideInput(cell, text)
+            Interrupt = fun () -> session.Interrupt()
+            Reset = fun () -> session.Reset()
+            Values = valueServices
+            Table =
+                fun handle ->
+                    match connection () with
+                    | Some c -> c.Table handle
+                    | None -> Task.FromResult Unchecked.defaultof<TableResult>
+            OpenText = Controls.openText
+            StyleOwner = root
+        }
+
+    let scrollToEnd () =
+        if not (isNull scroller) then
+            scroller.ScrollToEnd()
+
+    let refreshValues () =
+        if valuesPanel.Visibility = Visibility.Visible then
+            match connection () with
+            | Some c ->
+                c.Variables().ContinueWith(
+                    (fun (t: Task<ValueInfo[]>) ->
+                        if t.IsFaulted then
+                            valuesList.Content <- Controls.text "Cannot read the values now." Palette.Error
+                        elif t.Result.Length = 0 then
+                            valuesList.Content <- Controls.text "No values yet." Palette.Dim
+                        else
+                            valuesList.Content <- ValueTree.create valueServices t.Result),
+                    TaskScheduler.FromCurrentSynchronizationContext()
+                )
+                |> ignore
+            | None -> valuesList.Content <- Controls.text "The session is not running." Palette.Dim
+
+    let updateStatus () =
+        let info = session.Info
+
+        let details =
+            match info with
+            | Some i -> $" · {i.runtime} · F# {i.languageVersion}"
+            | None -> ""
+
+        let color, label =
+            match session.State with
+            | Stopped -> Palette.Dim :> Brush, "Not running"
+            | Starting -> Palette.Warning :> Brush, "Starting…"
+            | Ready -> Palette.Success :> Brush, "Ready" + details
+            | Busy when host.IsPausedInDebugger() -> Palette.Warning :> Brush, "Paused in the debugger" + details
+            | Busy ->
+                let elapsed =
+                    match session.Running with
+                    | null -> ""
+                    | cell -> " " + Echo.elapsed cell.ElapsedMilliseconds
+
+                Palette.Accent :> Brush, "Running" + elapsed + details
+
+        statusDot.Fill <- color
+        statusText.Text <- label
+        stopButton.IsEnabled <- session.State = Busy
+        resetButton.IsEnabled <- session.State <> Starting
+
+        statusPill.ToolTip <-
+            match info with
+            | Some i ->
+                String.Join(
+                    Environment.NewLine,
+                    [
+                        $"{i.runtime} ({i.architecture}), process {i.processId}"
+                        $"F# {i.languageVersion}, compiler {i.compilerVersion}"
+                        $"Folder: {session.WorkingDirectory}"
+                        (if session.IsDebuggable then "Debug information on, optimizations off" else "Optimized, no debug information")
+                    ]
+                )
+            | None -> "F# Interactive"
+
+        match session.WorkingDirectory with
+        | null -> directoryText.Text <- ""
+        | d ->
+            directoryText.Text <- d
+            directoryText.ToolTip <- "The session's current folder"
+
+    let addNotice (n: Notice) =
+        let p = Paragraph(Margin = Thickness(0.0, 0.0, 0.0, 12.0), FontSize = 11.0)
+
+        let brush: Brush =
+            match n.Kind with
+            | Info -> Palette.Dim
+            | Warning -> Palette.Warning
+            | Error -> Palette.Error
+
+        p.Foreground <- brush
+
+        let moniker =
+            match n.Kind with
+            | Info -> KnownMonikers.StatusInformation
+            | Warning -> KnownMonikers.StatusWarning
+            | Error -> KnownMonikers.StatusError
+
+        p.Inlines.Add(InlineUIContainer(Controls.crisp moniker 12.0, BaselineAlignment = BaselineAlignment.Center))
+        p.Inlines.Add(Run(" " + n.Text))
+        document.Blocks.Add p
+
+        if not (String.IsNullOrWhiteSpace n.Detail) then
+            let details =
+                TextBox(
+                    Text = n.Detail,
+                    IsReadOnly = true,
+                    BorderThickness = Thickness 0.0,
+                    Background = Brushes.Transparent,
+                    Foreground = brush,
+                    FontFamily = Palette.CodeFont,
+                    FontSize = Palette.CodeSize - 1.0,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 240.0,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                )
+
+            p.Margin <- Thickness(0.0)
+            document.Blocks.Add(BlockUIContainer(details, Margin = Thickness(16.0, 2.0, 0.0, 12.0)))
+
+        if stickToBottom then scrollToEnd ()
+
+    let addCell (cell: Cell) =
+        if not (isNull welcomeBlock) then
+            document.Blocks.Remove welcomeBlock |> ignore
+            welcomeBlock <- null
+
+        let view = CellView.CellView(cell, services)
+        views[cell] <- view
+        document.Blocks.Add view.Block
+
+        cell.Changed.Add(fun () ->
+            view.Update()
+
+            if not (isNull cell.Input) then
+                view.FocusInput()
+
+            if stickToBottom then scrollToEnd ())
+
+        cell.OutputArrived.Add(fun () -> view.UpdateOutput())
+        stickToBottom <- true
+        scrollToEnd ()
+
+    let rebuild () =
+        document.Blocks.Clear()
+        views.Clear()
+        welcomeBlock <- null
+
+        for cell in session.Cells do
+            addCell cell
+
+        if session.Cells.Count = 0 then
+            welcomeBlock <- welcome root
+            document.Blocks.Add welcomeBlock
+
+    let copyTranscript () =
+        let sb = StringBuilder()
+
+        for cell in session.Cells do
+            if not (String.IsNullOrEmpty cell.Code) then
+                for line in cell.Code.Replace("\r\n", "\n").Split('\n') do
+                    sb.Append("> ").AppendLine(line) |> ignore
+
+            if not cell.Output.IsEmpty then
+                sb.AppendLine(cell.Output.PlainText.TrimEnd()) |> ignore
+
+            match cell.Result with
+            | Some r when not (String.IsNullOrWhiteSpace r.echo) -> sb.AppendLine(r.echo.TrimEnd()) |> ignore
+            | _ -> ()
+
+            sb.AppendLine() |> ignore
+
+        Controls.copyToClipboard (sb.ToString())
+
+    let saveAsScript () =
+        let dialog = Microsoft.Win32.SaveFileDialog(Filter = "F# script (*.fsx)|*.fsx", FileName = "Session.fsx", DefaultExt = ".fsx")
+
+        match session.WorkingDirectory with
+        | null -> ()
+        | d -> dialog.InitialDirectory <- d
+
+        if dialog.ShowDialog() = Nullable true then
+            let sb = StringBuilder()
+            let stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+            sb.AppendLine($"// F# Interactive session, {stamp}: the code that ran without errors.") |> ignore
+
+            for cell in session.Cells do
+                if cell.State = Succeeded && not (String.IsNullOrWhiteSpace cell.Code) then
+                    sb.AppendLine() |> ignore
+
+                    match cell.Origin with
+                    | null -> ()
+                    | o -> sb.AppendLine($"// {Echo.origin o.Path o.FirstLine o.LastLine}") |> ignore
+
+                    sb.AppendLine(cell.Code.TrimEnd()) |> ignore
+
+            File.WriteAllText(dialog.FileName, sb.ToString())
+            Controls.openDocumentAt dialog.FileName 1 0
+
+    let moreMenu () =
+        let menu = ContextMenu(PlacementTarget = moreButton, Placement = PlacementMode.Bottom)
+
+        let item (header: string) (action: unit -> unit) =
+            let i = MenuItem(Header = header)
+            i.Click.Add(fun _ -> action ())
+            menu.Items.Add i |> ignore
+
+        item "Save the session as a script…" saveAsScript
+        item "Copy the transcript" copyTranscript
+        menu.Items.Add(Separator()) |> ignore
+        item "Reset with debugging on" (fun () -> session.Reset(true))
+        item "Settings…" host.OpenSettings
+        item "Open the log" (fun () -> Controls.openDocumentAt Log.path 1 0)
+        menu.IsOpen <- true
+
+    let transcriptMenu () =
+        let menu = ContextMenu()
+
+        let item (header: string) (command: ICommand) =
+            menu.Items.Add(MenuItem(Header = header, Command = command, CommandTarget = viewer)) |> ignore
+
+        item "Copy" ApplicationCommands.Copy
+        item "Select all" ApplicationCommands.SelectAll
+        menu.Items.Add(Separator()) |> ignore
+        let copyAll = MenuItem(Header = "Copy the transcript")
+        copyAll.Click.Add(fun _ -> copyTranscript ())
+        menu.Items.Add copyAll |> ignore
+        let clear = MenuItem(Header = "Clear")
+        clear.Click.Add(fun _ -> session.Clear())
+        menu.Items.Add clear |> ignore
+        menu
+
+    let showValues (show: bool) =
+        valuesPanel.Visibility <- (if show then Visibility.Visible else Visibility.Collapsed)
+        valuesSplitter.Visibility <- valuesPanel.Visibility
+        valuesColumn.Width <- (if show then GridLength(280.0) else GridLength(0.0))
+        if show then refreshValues ()
+
+    let timer = DispatcherTimer(Interval = TimeSpan.FromMilliseconds 250.0)
+
+    do
+        root.Resources.MergedDictionaries.Add(Controls.createResources ())
+        this.Content <- root
+        this.Focusable <- false
+        transcriptHost.Child <- viewer
+        viewer.ContextMenu <- transcriptMenu ()
+
+        input <- InputEditor.InputEditor(fun code -> session.Execute(code, null, false) |> ignore)
+        editorHost.Content <- input.Control
+
+        runButton.Click.Add(fun _ -> input.Submit())
+        sendButton.Click.Add(fun _ -> input.Submit())
+        stopButton.Click.Add(fun _ -> session.Interrupt())
+        resetButton.Click.Add(fun _ -> session.Reset())
+        clearButton.Click.Add(fun _ -> session.Clear())
+        moreButton.Click.Add(fun _ -> moreMenu ())
+        valuesToggle.Checked.Add(fun _ -> showValues true)
+        valuesToggle.Unchecked.Add(fun _ -> showValues false)
+        valuesRefresh.Click.Add(fun _ -> refreshValues ())
+
+        debugToggle.Click.Add(fun _ ->
+            if debugToggle.IsChecked = Nullable true then host.AttachDebugger() else host.DetachDebugger()
+            debugToggle.IsChecked <- Nullable(host.IsDebuggerAttached()))
+
+        viewer.Loaded.Add(fun _ ->
+            if isNull scroller then
+                match viewer.Template.FindName("PART_ContentHost", viewer) with
+                | :? ScrollViewer as s ->
+                    scroller <- s
+
+                    s.ScrollChanged.Add(fun e ->
+                        if e.ExtentHeightChange = 0.0 then
+                            stickToBottom <- s.VerticalOffset >= s.ScrollableHeight - 4.0
+                        elif stickToBottom then
+                            s.ScrollToEnd())
+                | _ -> ())
+
+        // Typing in the transcript types in the input box.
+        viewer.PreviewTextInput.Add(fun e ->
+            if not (String.IsNullOrEmpty e.Text) && not (Char.IsControl e.Text[0]) then
+                e.Handled <- true
+                input.Insert e.Text)
+
+        session.CellAdded.Add addCell
+        session.Cleared.Add(fun () -> rebuild ())
+        session.NoticeAdded.Add addNotice
+
+        session.StateChanged.Add(fun _ ->
+            updateStatus ()
+
+            if session.State = Ready then
+                refreshValues ())
+
+        session.CellCompleted.Add(fun _ -> refreshValues ())
+
+        timer.Tick.Add(fun _ ->
+            if session.State = Busy then
+                updateStatus ()
+
+                match session.Running with
+                | null -> ()
+                | cell ->
+                    match views.TryGetValue cell with
+                    | true, view -> view.Tick()
+                    | _ -> ()
+
+            let attached = host.IsDebuggerAttached()
+
+            if debugToggle.IsChecked <> Nullable attached then
+                debugToggle.IsChecked <- Nullable attached)
+
+        timer.Start()
+
+        Palette.Changed.Add(fun () ->
+            ImageThemingUtilities.SetImageBackgroundColor(root, Palette.Background.Color)
+            document.Background <- Palette.Background)
+
+        ImageThemingUtilities.SetImageBackgroundColor(root, Palette.Background.Color)
+        rebuild ()
+        updateStatus ()
+
+    member _.Input = input
+    member _.Viewer = viewer
+
+    /// The keyboard focus is in the transcript (not in the input box).
+    member _.TranscriptHasFocus = viewer.IsKeyboardFocusWithin
+
+    member _.FocusInput() = if not (isNull input) then input.Focus()
+
+    /// Runs code as if it were typed in the input.
+    member _.Run(code: string) =
+        if isNull input then session.Execute(code, null, false) |> ignore else input.Run code
+
+    member _.Close() =
+        timer.Stop()
+
+        if not (isNull input) then
+            input.Close()

@@ -1,0 +1,282 @@
+/// Shared styles (XAML parsed at run time: no XAML compiler for F#) and small building blocks.
+module FSharp.Interactive.Ui.Controls
+
+open System
+open System.IO
+open System.Windows
+open System.Windows.Controls
+open System.Windows.Controls.Primitives
+open System.Windows.Documents
+open System.Windows.Input
+open System.Windows.Markup
+open System.Windows.Media
+
+open Microsoft.VisualStudio
+open Microsoft.VisualStudio.Imaging
+open Microsoft.VisualStudio.Imaging.Interop
+open Microsoft.VisualStudio.Shell
+open Microsoft.VisualStudio.TextManager.Interop
+
+open FSharp.Interactive
+open FSharp.Interactive.Logic
+
+let xmlns =
+    """xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+       xmlns:vsshell="clr-namespace:Microsoft.VisualStudio.PlatformUI;assembly=Microsoft.VisualStudio.Shell.15.0"
+       xmlns:imaging="clr-namespace:Microsoft.VisualStudio.Imaging;assembly=Microsoft.VisualStudio.Imaging"
+       xmlns:catalog="clr-namespace:Microsoft.VisualStudio.Imaging;assembly=Microsoft.VisualStudio.ImageCatalog" """
+
+let private stylesXaml =
+    $"""
+<ResourceDictionary {xmlns}>
+  <ControlTemplate x:Key="FlatButtonTemplate" TargetType="ButtonBase">
+    <Border x:Name="Bd" Background="{{TemplateBinding Background}}" BorderBrush="{{TemplateBinding BorderBrush}}"
+            BorderThickness="{{TemplateBinding BorderThickness}}" Padding="{{TemplateBinding Padding}}"
+            CornerRadius="3" SnapsToDevicePixels="True">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarMouseOverBackgroundBeginBrushKey}}}}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarSelectedBorderBrushKey}}}}"/>
+      </Trigger>
+      <Trigger Property="IsPressed" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarMouseDownBackgroundBeginBrushKey}}}}"/>
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value="0.35"/>
+      </Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+
+  <ControlTemplate x:Key="FlatToggleTemplate" TargetType="ToggleButton">
+    <Border x:Name="Bd" Background="{{TemplateBinding Background}}" BorderBrush="{{TemplateBinding BorderBrush}}"
+            BorderThickness="{{TemplateBinding BorderThickness}}" Padding="{{TemplateBinding Padding}}"
+            CornerRadius="3" SnapsToDevicePixels="True">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarSelectedBrushKey}}}}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarSelectedBorderBrushKey}}}}"/>
+      </Trigger>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarMouseOverBackgroundBeginBrushKey}}}}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarSelectedBorderBrushKey}}}}"/>
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Opacity" Value="0.35"/>
+      </Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+
+  <Style x:Key="ToolButton" TargetType="Button">
+    <Setter Property="Template" Value="{{StaticResource FlatButtonTemplate}}"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Foreground" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarTextActiveBrushKey}}}}"/>
+    <Setter Property="Padding" Value="5,3"/>
+    <Setter Property="Margin" Value="1,0"/>
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+  </Style>
+
+  <Style x:Key="ToolToggle" TargetType="ToggleButton">
+    <Setter Property="Template" Value="{{StaticResource FlatToggleTemplate}}"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Foreground" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarTextActiveBrushKey}}}}"/>
+    <Setter Property="Padding" Value="5,3"/>
+    <Setter Property="Margin" Value="1,0"/>
+    <Setter Property="Focusable" Value="False"/>
+  </Style>
+
+  <Style x:Key="CellAction" TargetType="Button" BasedOn="{{StaticResource ToolButton}}">
+    <Setter Property="Padding" Value="3,1"/>
+    <Setter Property="Margin" Value="0"/>
+  </Style>
+
+  <Style x:Key="Chip" TargetType="ButtonBase">
+    <Setter Property="Background" Value="{{DynamicResource fsi.Chip}}"/>
+    <Setter Property="Foreground" Value="{{DynamicResource fsi.Foreground}}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Padding" Value="6,0,6,1"/>
+    <Setter Property="Margin" Value="8,0,0,0"/>
+    <Setter Property="FontSize" Value="11"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ButtonBase">
+          <Border x:Name="Bd" Background="{{TemplateBinding Background}}" CornerRadius="8" Padding="{{TemplateBinding Padding}}">
+            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="False"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{{DynamicResource fsi.CellBorder}}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Link" TargetType="Button">
+    <Setter Property="Foreground" Value="{{DynamicResource fsi.Accent}}"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <TextBlock x:Name="T" Text="{{TemplateBinding Content}}" Background="Transparent"/>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="T" Property="TextDecorations" Value="Underline"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="InputBox" TargetType="TextBox">
+    <Setter Property="Background" Value="{{DynamicResource {{x:Static vsshell:CommonControlsColors.TextBoxBackgroundBrushKey}}}}"/>
+    <Setter Property="Foreground" Value="{{DynamicResource {{x:Static vsshell:CommonControlsColors.TextBoxTextBrushKey}}}}"/>
+    <Setter Property="BorderBrush" Value="{{DynamicResource {{x:Static vsshell:CommonControlsColors.TextBoxBorderFocusedBrushKey}}}}"/>
+    <Setter Property="CaretBrush" Value="{{DynamicResource {{x:Static vsshell:CommonControlsColors.TextBoxTextBrushKey}}}}"/>
+    <Setter Property="Padding" Value="3,2"/>
+  </Style>
+
+  <Style x:Key="TableHeader" TargetType="DataGridColumnHeader">
+    <Setter Property="Background" Value="{{DynamicResource fsi.Header}}"/>
+    <Setter Property="Foreground" Value="{{DynamicResource fsi.Foreground}}"/>
+    <Setter Property="BorderBrush" Value="{{DynamicResource fsi.CellBorder}}"/>
+    <Setter Property="BorderThickness" Value="0,0,1,1"/>
+    <Setter Property="Padding" Value="6,3"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+
+  <Style x:Key="TableCell" TargetType="DataGridCell">
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Padding" Value="6,2"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="DataGridCell">
+          <Border Background="{{TemplateBinding Background}}" Padding="{{TemplateBinding Padding}}">
+            <ContentPresenter/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsSelected" Value="True">
+        <Setter Property="Background" Value="{{DynamicResource {{x:Static vsshell:TreeViewColors.SelectedItemActiveBrushKey}}}}"/>
+        <Setter Property="Foreground" Value="{{DynamicResource {{x:Static vsshell:TreeViewColors.SelectedItemActiveTextBrushKey}}}}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+</ResourceDictionary>
+"""
+
+let private palette =
+    [
+        "fsi.Background", Palette.Background
+        "fsi.Foreground", Palette.Foreground
+        "fsi.Dim", Palette.Dim
+        "fsi.Accent", Palette.Accent
+        "fsi.Error", Palette.Error
+        "fsi.Warning", Palette.Warning
+        "fsi.Success", Palette.Success
+        "fsi.CellBorder", Palette.CellBorder
+        "fsi.Header", Palette.HeaderBackground
+        "fsi.Chip", Palette.ChipBackground
+        "fsi.Code", Palette.CodeBackground
+    ]
+
+/// The styles above and the palette brushes (fsi.*), for the window's root element.
+let createResources () =
+    let resources = XamlReader.Parse stylesXaml :?> ResourceDictionary
+
+    for key, brush in palette do
+        resources[key] <- brush
+
+    resources
+
+let style (owner: FrameworkElement) (key: string) = owner.FindResource key :?> Style
+
+let crisp (moniker: ImageMoniker) (size: float) =
+    CrispImage(Moniker = moniker, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center)
+
+let text (value: string) (brush: Brush) =
+    let t = TextBlock(Text = value, VerticalAlignment = VerticalAlignment.Center)
+    if not (isNull brush) then t.Foreground <- brush
+    t
+
+/// Runs for F# code, colored as the editor colors it.
+let codeInlines (code: string) : Inline list =
+    let tokens = Lexer.tokenize code
+    let result = Collections.Generic.List<Inline>()
+    let mutable position = 0
+
+    for t in tokens do
+        if t.Start > position then
+            result.Add(Run(code.Substring(position, t.Start - position)))
+
+        let run = Run(code.Substring(t.Start, t.Length))
+
+        match t.Kind with
+        | Lexer.TokenKind.Identifier -> ()
+        | kind -> run.Foreground <- Palette.tokenBrush kind
+
+        result.Add run
+        position <- t.End
+
+    if position < code.Length then
+        result.Add(Run(code.Substring position))
+
+    List.ofSeq result
+
+let codeTextBlock (code: string) =
+    let block = TextBlock(FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize, Foreground = Palette.Foreground)
+    block.Inlines.AddRange(codeInlines code)
+    block
+
+let copyToClipboard (value: string) =
+    try
+        Clipboard.SetText(if isNull value then "" else value)
+    with e ->
+        Log.exn "clipboard" e
+
+/// Opens `path` in the editor with the caret at a 1-based line and 0-based column.
+let openDocumentAt (path: string) (line: int) (column: int) =
+    ThreadHelper.ThrowIfNotOnUIThread()
+
+    try
+        if File.Exists path then
+            let mutable hierarchy = null
+            let mutable itemId = 0u
+            let mutable frame = null
+            let mutable view: IVsTextView = null
+            VsShellUtilities.OpenDocument(ServiceProvider.GlobalProvider, path, Guid.Empty, &hierarchy, &itemId, &frame, &view)
+
+            if not (isNull view) then
+                let line = max 0 (line - 1)
+                view.SetCaretPos(line, max 0 column) |> ignore
+                view.CenterLines(line, 1) |> ignore
+                frame.Show() |> ignore
+    with e ->
+        Log.exn $"open {path}" e
+
+/// Opens text in a new editor document (for output too long for the window).
+let openText (title: string) (content: string) =
+    try
+        let path = Path.Combine(Path.GetTempPath(), "FSharpInteractive", title)
+        Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
+        File.WriteAllText(path, content)
+        openDocumentAt path 1 0
+    with e ->
+        Log.exn "open text" e

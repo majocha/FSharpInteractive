@@ -1,0 +1,581 @@
+/// One cell of the transcript, as a FlowDocument section: header, code, console output, input
+/// request, then diagnostics, exception and the declared values.
+module FSharp.Interactive.Ui.CellView
+
+open System
+open System.Collections.Generic
+open System.IO
+open System.Text
+open System.Threading.Tasks
+open System.Windows
+open System.Windows.Controls
+open System.Windows.Documents
+open System.Windows.Input
+open System.Windows.Media
+
+open Microsoft.VisualStudio.Imaging
+
+open FSharp.Interactive
+open FSharp.Interactive.Protocol
+open FSharp.Interactive.Logic
+
+type Services =
+    {
+        Rerun: Cell -> unit
+        /// Puts code into the input box.
+        Edit: string -> unit
+        /// Opens a file at a 1-based line and 0-based column.
+        Navigate: string -> int -> int -> unit
+        ProvideInput: Cell -> string -> unit
+        Interrupt: unit -> unit
+        Reset: unit -> unit
+        Values: ValueTree.Services
+        Table: int -> Task<TableResult>
+        OpenText: string -> string -> unit
+        /// The control that owns the styles (Controls.createResources).
+        StyleOwner: FrameworkElement
+    }
+
+let private codeLinesShown = 10
+let private codeLinesBeforeCollapse = 16
+
+let private isMissing (value: obj) = isNull value
+
+let private severityMoniker (severity: string) =
+    match severity with
+    | Severity.Error -> KnownMonikers.StatusError
+    | Severity.Warning -> KnownMonikers.StatusWarning
+    | _ -> KnownMonikers.StatusInformation
+
+let private severityBrush (severity: string) : Brush =
+    match severity with
+    | Severity.Error -> Palette.Error
+    | Severity.Warning -> Palette.Warning
+    | _ -> Palette.Dim
+
+let private icon moniker = InlineUIContainer(Controls.crisp moniker 14.0, BaselineAlignment = BaselineAlignment.Center)
+
+let private shortTypeName (name: string) =
+    match name with
+    | null -> ""
+    | n -> n.Substring(n.LastIndexOf('.') + 1)
+
+let private lineCount (text: string) =
+    let mutable n = 1
+
+    for c in text do
+        if c = '\n' then n <- n + 1
+
+    n
+
+let private firstLines (text: string) (count: int) =
+    let lines = text.Replace("\r\n", "\n").Split('\n')
+    String.Join("\n", lines |> Array.truncate count)
+
+type CellView(cell: Cell, services: Services) =
+    let section = Section(Margin = Thickness(0.0, 0.0, 0.0, 14.0), Padding = Thickness(10.0, 0.0, 0.0, 0.0), BorderThickness = Thickness(3.0, 0.0, 0.0, 0.0))
+    let outputSection = Section()
+    let inputSection = Section()
+    let resultSection = Section()
+
+    // Header
+    let headerGrid = Grid(Margin = Thickness(0.0, 0.0, 0.0, 2.0))
+    let statusText = TextBlock(Foreground = Palette.Dim, FontSize = 11.0, VerticalAlignment = VerticalAlignment.Center, Margin = Thickness(4.0, 0.0, 0.0, 0.0))
+    let statusIcon = ContentControl(Width = 14.0, Height = 14.0, Focusable = false, VerticalAlignment = VerticalAlignment.Center)
+    let progress = ProgressBar(IsIndeterminate = true, Width = 48.0, Height = 3.0, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Foreground = Palette.Accent, Background = Brushes.Transparent, BorderThickness = Thickness 0.0)
+    let actions = StackPanel(Orientation = Orientation.Horizontal, Visibility = Visibility.Hidden, Margin = Thickness(8.0, 0.0, 0.0, 0.0))
+    let interruptLink = Button(Content = "Stop", Visibility = Visibility.Collapsed, Margin = Thickness(8.0, 0.0, 0.0, 0.0), VerticalAlignment = VerticalAlignment.Center, FontSize = 11.0)
+    let resetLink = Button(Content = "Reset session", Visibility = Visibility.Collapsed, Margin = Thickness(8.0, 0.0, 0.0, 0.0), VerticalAlignment = VerticalAlignment.Center, FontSize = 11.0)
+
+    // Output
+    let mutable outputParagraph: Paragraph = null
+    let outputTail = List<Inline>()
+    let mutable renderedLines = 0
+    let mutable shownLines = 0
+    let mutable renderedAny = false
+    let mutable truncated: Paragraph = null
+    let mutable renderedVersion = -1
+    let mutable inputBox: TextBox = null
+    let mutable shownState = Queued
+
+    let actionButton moniker (tip: string) (onClick: unit -> unit) =
+        let b = Button(Content = Controls.crisp moniker 14.0, ToolTip = tip, Style = Controls.style services.StyleOwner "CellAction")
+        b.Click.Add(fun _ -> onClick ())
+        b
+
+    let buildHeader () =
+        headerGrid.ColumnDefinitions.Add(ColumnDefinition(Width = GridLength.Auto))
+        headerGrid.ColumnDefinitions.Add(ColumnDefinition(Width = GridLength(1.0, GridUnitType.Star)))
+        headerGrid.ColumnDefinitions.Add(ColumnDefinition(Width = GridLength.Auto))
+
+        let left = StackPanel(Orientation = Orientation.Horizontal)
+
+        let number =
+            TextBlock(
+                Text = (if String.IsNullOrEmpty cell.Code then "output" else $"[{cell.Number}]"),
+                Foreground = Palette.Dim,
+                FontFamily = Palette.CodeFont,
+                FontSize = 11.0,
+                VerticalAlignment = VerticalAlignment.Center
+            )
+
+        left.Children.Add number |> ignore
+
+        match cell.Origin with
+        | null -> ()
+        | origin ->
+            let link =
+                Button(
+                    Content = Echo.origin origin.Path origin.FirstLine origin.LastLine,
+                    ToolTip = $"{origin.Path}{Environment.NewLine}Go to the code",
+                    Style = Controls.style services.StyleOwner "Link",
+                    FontSize = 11.0,
+                    Margin = Thickness(8.0, 0.0, 0.0, 0.0),
+                    VerticalAlignment = VerticalAlignment.Center
+                )
+
+            link.Click.Add(fun _ -> services.Navigate origin.Path origin.FirstLine 0)
+            left.Children.Add link |> ignore
+
+        if cell.Debug then
+            left.Children.Add(Controls.text "  • debug" Palette.Warning) |> ignore
+
+        Grid.SetColumn(left, 0)
+        headerGrid.Children.Add left |> ignore
+
+        let right = StackPanel(Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right)
+        interruptLink.Style <- Controls.style services.StyleOwner "Link"
+        resetLink.Style <- Controls.style services.StyleOwner "Link"
+        interruptLink.Click.Add(fun _ -> services.Interrupt())
+        resetLink.Click.Add(fun _ -> services.Reset())
+
+        if not (String.IsNullOrEmpty cell.Code) then
+            actions.Children.Add(actionButton KnownMonikers.Refresh "Run again" (fun () -> services.Rerun cell)) |> ignore
+            actions.Children.Add(actionButton KnownMonikers.Edit "Edit in the input box" (fun () -> services.Edit cell.Code)) |> ignore
+            actions.Children.Add(actionButton KnownMonikers.Copy "Copy the code" (fun () -> Controls.copyToClipboard cell.Code)) |> ignore
+
+        right.Children.Add progress |> ignore
+        right.Children.Add statusIcon |> ignore
+        right.Children.Add statusText |> ignore
+        right.Children.Add interruptLink |> ignore
+        right.Children.Add resetLink |> ignore
+        right.Children.Add actions |> ignore
+        Grid.SetColumn(right, 2)
+        headerGrid.Children.Add right |> ignore
+        section.Blocks.Add(BlockUIContainer(headerGrid))
+
+    let codeParagraph () =
+        let p =
+            Paragraph(
+                Background = Palette.CodeBackground,
+                Padding = Thickness(8.0, 4.0, 8.0, 4.0),
+                Margin = Thickness(0.0),
+                FontFamily = Palette.CodeFont,
+                FontSize = Palette.CodeSize
+            )
+
+        let showAll () =
+            p.Inlines.Clear()
+            p.Inlines.AddRange(Controls.codeInlines (cell.Code.Replace("\r\n", "\n")))
+
+        let total = lineCount cell.Code
+
+        if total > codeLinesBeforeCollapse then
+            p.Inlines.AddRange(Controls.codeInlines (firstLines cell.Code codeLinesShown))
+            p.Inlines.Add(LineBreak())
+            let more = Button(Content = $"… {total - codeLinesShown} more lines", Style = Controls.style services.StyleOwner "Link", FontSize = 11.0)
+            more.Click.Add(fun _ -> showAll ())
+            p.Inlines.Add(InlineUIContainer(more, BaselineAlignment = BaselineAlignment.Center))
+        else
+            showAll ()
+
+        p
+
+    let runOf (segment: Terminal.Segment) (text: string) =
+        let run = Run(text)
+        let s = segment.Style
+
+        match Palette.terminalBrush s.Foreground with
+        | null -> if s.IsError then run.Foreground <- Palette.Error
+        | b -> run.Foreground <- b
+
+        match Palette.terminalBrush s.Background with
+        | null -> ()
+        | b -> run.Background <- b
+
+        if s.Bold then run.FontWeight <- FontWeights.Bold
+        if s.Italic then run.FontStyle <- FontStyles.Italic
+        if s.Underline then run.TextDecorations <- TextDecorations.Underline
+        run
+
+    let showTruncated () =
+        let hidden = cell.Output.Dropped + cell.Output.Lines.Count - shownLines
+
+        if isNull truncated then
+            truncated <- Paragraph(Margin = Thickness(0.0, 4.0, 0.0, 0.0), Foreground = Palette.Warning, FontSize = 11.0)
+            outputSection.Blocks.Add truncated
+
+        truncated.Inlines.Clear()
+        truncated.Inlines.Add(Run($"The output is long: the window shows its first {shownLines} lines ({hidden} more). "))
+        let openAll = Button(Content = "Open the output in an editor", Style = Controls.style services.StyleOwner "Link", FontSize = 11.0)
+        openAll.Click.Add(fun _ -> services.OpenText $"Output-{cell.Number}.txt" cell.Output.PlainText)
+        truncated.Inlines.Add(InlineUIContainer(openAll, BaselineAlignment = BaselineAlignment.Center))
+
+    let renderOutput () =
+        let output = cell.Output
+
+        if not output.IsEmpty && output.Version <> renderedVersion then
+            renderedVersion <- output.Version
+
+            if isNull outputParagraph then
+                outputParagraph <-
+                    Paragraph(Margin = Thickness(0.0, 4.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0), FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize)
+
+                outputSection.Blocks.Add outputParagraph
+
+            for i in outputTail do
+                outputParagraph.Inlines.Remove i |> ignore
+
+            outputTail.Clear()
+
+            let lines = output.Lines
+            let firstKept = output.Dropped
+            let limit = Settings.current.MaxOutputLines
+            let mutable i = max renderedLines firstKept
+            let batch = StringBuilder()
+            let mutable batchSegment = Unchecked.defaultof<Terminal.Segment>
+            let mutable hasBatch = false
+
+            let flush () =
+                if batch.Length > 0 then
+                    outputParagraph.Inlines.Add(runOf batchSegment (batch.ToString()))
+                    batch.Clear() |> ignore
+
+            let append (segment: Terminal.Segment) (text: string) =
+                if not hasBatch || segment.Style <> batchSegment.Style then
+                    flush ()
+                    batchSegment <- segment
+                    hasBatch <- true
+
+                batch.Append text |> ignore
+
+            while i < firstKept + lines.Count && shownLines < limit do
+                let line = lines[i - firstKept]
+
+                if renderedAny then
+                    append (if line.Length > 0 then line[0] else { Terminal.Text = ""; Terminal.Style = Terminal.plain }) "\n"
+
+                for segment in line do
+                    append segment segment.Text
+
+                renderedAny <- true
+                shownLines <- shownLines + 1
+                i <- i + 1
+
+            flush ()
+            renderedLines <- i
+
+            if shownLines >= limit then
+                if i < firstKept + lines.Count || not (Array.isEmpty output.Current) then
+                    showTruncated ()
+            else
+                let current = output.Current
+
+                if current.Length > 0 then
+                    if renderedAny then
+                        let separator = Run("\n")
+                        outputParagraph.Inlines.Add separator
+                        outputTail.Add separator
+
+                    for segment in current do
+                        let run = runOf segment segment.Text
+                        outputParagraph.Inlines.Add run
+                        outputTail.Add run
+
+    let renderInput () =
+        match cell.Input with
+        | null ->
+            if not (isNull inputBox) then
+                inputSection.Blocks.Clear()
+                inputBox <- null
+        | _ when not (isNull inputBox) -> ()
+        | _ ->
+            let panel = DockPanel(Margin = Thickness(8.0, 4.0, 0.0, 2.0))
+            let label = Controls.text "The program reads input:" Palette.Accent
+            label.Margin <- Thickness(0.0, 0.0, 8.0, 0.0)
+            DockPanel.SetDock(label, Dock.Left)
+            let box = TextBox(Style = Controls.style services.StyleOwner "InputBox", FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize, MinWidth = 200.0)
+            box.ToolTip <- "Enter sends the line. Esc sends end of input."
+
+            box.PreviewKeyDown.Add(fun e ->
+                match e.Key with
+                | Key.Enter ->
+                    e.Handled <- true
+                    services.ProvideInput cell box.Text
+                | Key.Escape ->
+                    e.Handled <- true
+                    services.ProvideInput cell null
+                | _ -> ())
+
+            panel.Children.Add label |> ignore
+            panel.Children.Add box |> ignore
+            inputSection.Blocks.Add(BlockUIContainer(panel))
+            inputBox <- box
+            box.Loaded.Add(fun _ -> box.Focus() |> ignore)
+
+    let table (handle: int) =
+        let host = StackPanel(Margin = Thickness(8.0, 4.0, 0.0, 4.0))
+        host.Children.Add(Controls.text "…" Palette.Dim) |> ignore
+
+        services.Table(handle).ContinueWith(
+            (fun (t: Task<TableResult>) ->
+                host.Children.Clear()
+
+                if t.IsFaulted || t.IsCanceled || isMissing (box t.Result) then
+                    host.Children.Add(Controls.text "Cannot show a table for this value." Palette.Error) |> ignore
+                else
+                    let result = t.Result
+
+                    let grid =
+                        DataGrid(
+                            AutoGenerateColumns = false,
+                            IsReadOnly = true,
+                            HeadersVisibility = DataGridHeadersVisibility.Column,
+                            GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
+                            HorizontalGridLinesBrush = Palette.CellBorder,
+                            Background = Palette.Background,
+                            RowBackground = Palette.Background,
+                            AlternatingRowBackground = Palette.HeaderBackground,
+                            Foreground = Palette.Foreground,
+                            BorderBrush = Palette.CellBorder,
+                            BorderThickness = Thickness 1.0,
+                            MaxHeight = 360.0,
+                            HorizontalAlignment = HorizontalAlignment.Left,
+                            FontFamily = Palette.CodeFont,
+                            FontSize = Palette.CodeSize,
+                            ColumnHeaderStyle = Controls.style services.StyleOwner "TableHeader",
+                            CellStyle = Controls.style services.StyleOwner "TableCell",
+                            SelectionUnit = DataGridSelectionUnit.CellOrRowHeader,
+                            ClipboardCopyMode = DataGridClipboardCopyMode.IncludeHeader
+                        )
+
+                    result.columns
+                    |> Array.iteri (fun i name ->
+                        grid.Columns.Add(DataGridTextColumn(Header = name, Binding = Data.Binding($"[{i}]"), MaxWidth = 480.0)))
+
+                    grid.ItemsSource <- result.rows
+                    host.Children.Add grid |> ignore
+
+                    if result.total > result.rows.Length then
+                        host.Children.Add(Controls.text $"The first {result.rows.Length} of {result.total} rows." Palette.Dim) |> ignore),
+            TaskScheduler.FromCurrentSynchronizationContext()
+        )
+        |> ignore
+
+        host
+
+    /// A chip after a `val` line that opens a block below the item's paragraph.
+    let toggleChip (label: string) (openLabel: string) (after: Paragraph) (create: unit -> FrameworkElement) =
+        let chip = Button(Content = label, Style = Controls.style services.StyleOwner "Chip")
+        let mutable shown: BlockUIContainer = null
+
+        chip.Click.Add(fun _ ->
+            if isNull shown then
+                shown <- BlockUIContainer(create (), Margin = Thickness(8.0, 2.0, 0.0, 4.0))
+                resultSection.Blocks.InsertAfter(after, shown)
+                chip.Content <- openLabel
+            else
+                resultSection.Blocks.Remove shown |> ignore
+                shown <- null
+                chip.Content <- label)
+
+        InlineUIContainer(chip, BaselineAlignment = BaselineAlignment.Center)
+
+    let renderDiagnostic (d: Diagnostic) =
+        let p = Paragraph(Margin = Thickness(0.0, 3.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0))
+        p.Inlines.Add(icon (severityMoniker d.severity))
+        p.Inlines.Add(Run(" "))
+
+        if d.code > 0 then
+            p.Inlines.Add(Run($"FS{d.code:D4}", Foreground = severityBrush d.severity, FontWeight = FontWeights.SemiBold))
+            p.Inlines.Add(Run(" "))
+
+        p.Inlines.Add(Run(d.message))
+        let isFile = not (String.IsNullOrEmpty d.fileName) && Path.IsPathRooted d.fileName && File.Exists d.fileName
+
+        if isFile then
+            let link = Hyperlink(Run($"{Path.GetFileName d.fileName}({d.startLine},{d.startColumn + 1})"), Foreground = Palette.Accent)
+            link.ToolTip <- d.fileName
+            link.Click.Add(fun _ -> services.Navigate d.fileName d.startLine d.startColumn)
+            p.Inlines.Add(Run("  "))
+            p.Inlines.Add link
+        elif d.startLine > 0 then
+            p.Inlines.Add(Run($"  ({d.startLine},{d.startColumn + 1})", Foreground = Palette.Dim))
+
+        resultSection.Blocks.Add p
+
+    let renderError (e: ErrorInfo) =
+        let p = Paragraph(Margin = Thickness(0.0, 3.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0))
+        p.Inlines.Add(icon KnownMonikers.StatusError)
+        p.Inlines.Add(Run(" " + shortTypeName e.typeName, Foreground = Palette.Error, FontWeight = FontWeights.SemiBold, ToolTip = e.typeName))
+        p.Inlines.Add(Run(": " + e.message))
+        resultSection.Blocks.Add p
+
+        if not (String.IsNullOrWhiteSpace e.text) && e.text.Trim() <> e.message.Trim() then
+            let details =
+                TextBox(
+                    Text = e.text,
+                    IsReadOnly = true,
+                    BorderThickness = Thickness 0.0,
+                    Background = Brushes.Transparent,
+                    Foreground = Palette.Dim,
+                    FontFamily = Palette.CodeFont,
+                    FontSize = Palette.CodeSize - 1.0,
+                    TextWrapping = TextWrapping.NoWrap,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    MaxHeight = 300.0,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                )
+
+            // A link that shows and hides the details: the stock Expander does not follow the theme.
+            details.Visibility <- Visibility.Collapsed
+            details.Margin <- Thickness(0.0, 2.0, 0.0, 0.0)
+            let toggle = Button(Content = "▸ Details and stack trace", Style = Controls.style services.StyleOwner "Link", FontSize = 11.0, HorizontalAlignment = HorizontalAlignment.Left)
+
+            toggle.Click.Add(fun _ ->
+                let show = details.Visibility <> Visibility.Visible
+                details.Visibility <- (if show then Visibility.Visible else Visibility.Collapsed)
+                toggle.Content <- (if show then "▾ Details and stack trace" else "▸ Details and stack trace"))
+
+            let panel = StackPanel()
+            panel.Children.Add toggle |> ignore
+            panel.Children.Add details |> ignore
+            resultSection.Blocks.Add(BlockUIContainer(panel, Margin = Thickness(26.0, 0.0, 0.0, 2.0)))
+
+    let renderEcho (r: ExecuteResult) =
+        let values = if isNull r.values then [||] else r.values
+
+        for item in Echo.split r.echo do
+            let p = Paragraph(Margin = Thickness(0.0, 3.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0), FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize)
+            p.Inlines.AddRange(Controls.codeInlines item.Text)
+            resultSection.Blocks.Add p
+
+            match values |> Array.tryFind (fun v -> v.name = item.ValueName) with
+            | Some v when v.handle > 0 ->
+                let label = if v.count >= 0 then $"▸ {v.count} items" else "▸ expand"
+                p.Inlines.Add(toggleChip label "▾ hide" p (fun () -> ValueTree.createExpanded services.Values v.handle :> FrameworkElement))
+
+                if v.tabular then
+                    p.Inlines.Add(toggleChip "⊞ table" "⊟ table" p (fun () -> table v.handle :> FrameworkElement))
+            | _ -> ()
+
+    let renderResult () =
+        resultSection.Blocks.Clear()
+
+        match cell.Result with
+        | None -> ()
+        | Some r ->
+            let diagnostics = if isNull r.diagnostics then [||] else r.diagnostics
+
+            for d in diagnostics |> Array.sortBy (fun d -> if d.severity = Severity.Error then 0 else 1) do
+                renderDiagnostic d
+
+            if not (isMissing (box r.error)) then
+                renderError r.error
+
+            renderEcho r
+
+            if r.cancelled then
+                let p = Paragraph(Margin = Thickness(0.0, 3.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0), Foreground = Palette.Warning)
+                p.Inlines.Add(icon KnownMonikers.StatusWarning)
+                p.Inlines.Add(Run(" Stopped."))
+                resultSection.Blocks.Add p
+
+    let updateStatus () =
+        let borderBrush: Brush =
+            match cell.State with
+            | Running -> Palette.Accent
+            | Failed -> Palette.Error
+            | Cancelled -> Palette.Warning
+            | Queued
+            | Succeeded -> Palette.CellBorder
+
+        section.BorderBrush <- borderBrush
+        progress.Visibility <- (if cell.State = Running then Visibility.Visible else Visibility.Collapsed)
+        interruptLink.Visibility <- (if cell.State = Running && not cell.InterruptRequested then Visibility.Visible else Visibility.Collapsed)
+        resetLink.Visibility <- (if cell.State = Running && cell.InterruptRequested then Visibility.Visible else Visibility.Collapsed)
+
+        statusIcon.Content <-
+            match cell.State with
+            | Succeeded when not (String.IsNullOrEmpty cell.Code) -> Controls.crisp KnownMonikers.StatusOK 14.0 :> obj
+            | Failed -> Controls.crisp KnownMonikers.StatusError 14.0 :> obj
+            | Cancelled -> Controls.crisp KnownMonikers.StatusWarning 14.0 :> obj
+            | _ -> null
+
+        statusText.Text <-
+            match cell.State with
+            | Queued -> "queued"
+            | Running when cell.InterruptRequested -> "stopping…"
+            | Running when not (isNull cell.Input) -> "waiting for input"
+            | Running -> Echo.elapsed cell.ElapsedMilliseconds
+            | _ when String.IsNullOrEmpty cell.Code -> ""
+            | _ when Settings.current.ShowTimings -> Echo.elapsed cell.ElapsedMilliseconds
+            | _ -> ""
+
+        resetLink.ToolTip <- "The code does not stop. Reset ends the session and starts a new one."
+
+    /// Puts the output, input and result sections in the cell, in that order, when they have
+    /// content: an empty Section still takes a line in a FlowDocument.
+    let placeParts () =
+        let parts = [ outputSection; inputSection; resultSection ]
+        let attached (s: Section) = obj.ReferenceEquals(s.Parent, section)
+
+        parts
+        |> List.iteri (fun i part ->
+            if part.Blocks.Count = 0 then
+                if attached part then
+                    section.Blocks.Remove part |> ignore
+            elif not (attached part) then
+                match parts |> List.skip (i + 1) |> List.tryFind attached with
+                | Some next -> section.Blocks.InsertBefore(next, part)
+                | None -> section.Blocks.Add part)
+
+    do
+        buildHeader ()
+
+        if not (String.IsNullOrEmpty cell.Code) then
+            section.Blocks.Add(codeParagraph ())
+        section.MouseEnter.Add(fun _ -> actions.Visibility <- Visibility.Visible)
+        section.MouseLeave.Add(fun _ -> actions.Visibility <- Visibility.Hidden)
+        updateStatus ()
+        renderOutput ()
+        placeParts ()
+
+    member _.Cell = cell
+    member _.Block = section :> Block
+
+    /// Shows new output.
+    member _.UpdateOutput() =
+        renderOutput ()
+        placeParts ()
+
+    /// Shows a new state, result or input request.
+    member _.Update() =
+        renderOutput ()
+        renderInput ()
+
+        if cell.State.IsFinished && shownState <> cell.State then
+            renderResult ()
+
+        shownState <- cell.State
+        placeParts ()
+        updateStatus ()
+
+    /// Refreshes the running time.
+    member _.Tick() =
+        if cell.State = Running then
+            updateStatus ()
+
+    member _.FocusInput() =
+        if not (isNull inputBox) then
+            inputBox.Focus() |> ignore

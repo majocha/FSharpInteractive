@@ -1,0 +1,22 @@
+<Project>
+  <ItemGroup>
+    <!--
+      Two FSharp.Core copies (docs/DESIGN.md, "FSharp.Core"):
+      - the VSIX package loads into devenv, which redirects FSharp.Core to its own copy, so it compiles
+        against one no newer than the oldest supported VS ships;
+      - the host process runs scripts and must match FSharp.Compiler.Service exactly.
+    -->
+    <PackageVersion Include="FSharp.Core" Version="10.0.100" />
+    <PackageVersion Include="FSharp.Compiler.Service" Version="43.14.102" />
+    <PackageVersion Include="StreamJsonRpc" Version="2.26.154" />
+
+    <PackageVersion Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" />
+    <PackageVersion Include="Microsoft.VSSDK.BuildTools" Version="18.9.820" />
+    <!-- Compile-time only: devenv provides the assemblies. -->
+    <PackageVersion Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" />
+
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+</Project>

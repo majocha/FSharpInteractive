@@ -1,0 +1,592 @@
+/// Commands: send code from F# editors, run and debug scripts, open the window. With the
+/// "replace built-in" option on, the old F# Interactive commands (Alt+Enter, Alt+', Ctrl+Alt+F,
+/// Debug In Interactive) come here through a priority command target.
+module FSharp.Interactive.Commands
+
+open System
+open System.ComponentModel.Design
+open System.IO
+open System.Threading.Tasks
+
+open Microsoft.VisualStudio
+open Microsoft.VisualStudio.ComponentModelHost
+open Microsoft.VisualStudio.Editor
+open Microsoft.VisualStudio.OLE.Interop
+open Microsoft.VisualStudio.Shell
+open Microsoft.VisualStudio.Shell.Interop
+open Microsoft.VisualStudio.Text
+open Microsoft.VisualStudio.Text.Editor
+open Microsoft.VisualStudio.TextManager.Interop
+
+open FSharp.Interactive.Editor
+open FSharp.Interactive.Logic
+open FSharp.Interactive.Ui
+
+module Ids =
+    /// This extension's commands (FSharpInteractive.vsct).
+    let CmdSet = Guid("3f0c9a6e-7d2b-4c1e-9b8a-5e4d3c2b1a09")
+
+    [<Literal>]
+    let OpenWindow = 0x0100
+
+    [<Literal>]
+    let SendToInteractive = 0x0101
+
+    [<Literal>]
+    let SendLine = 0x0102
+
+    [<Literal>]
+    let RunScript = 0x0103
+
+    [<Literal>]
+    let DebugInInteractive = 0x0104
+
+    [<Literal>]
+    let Reset = 0x0105
+
+    [<Literal>]
+    let Interrupt = 0x0106
+
+    [<Literal>]
+    let Clear = 0x0107
+
+    [<Literal>]
+    let Evaluate = 0x0108
+
+    // The commands of the built-in F# Interactive.
+    let VsStd11 = Guid("D63DB1F0-404E-4B21-9648-CA8D99245EC3")
+    let ExecuteSelectionInInteractive = 0x18u
+    let ExecuteLineInInteractive = 0x19u
+    let InteractiveSessionInterrupt = 0x1Au
+    let InteractiveSessionRestart = 0x1Bu
+    let FsiPackageCmdSet = Guid("0be3b0d7-4fc2-45bf-a168-957e8a8834d0")
+    let FsiToolWindow = 0x101u
+    let InteractiveCmdSet = Guid("8B9BF77B-AF94-4588-8847-2EB2BFFD29EB")
+    let DebugSelection = 0x01u
+
+    /// The .NET (CoreCLR) debug engine.
+    let CoreClrEngine = "{2E36F1D4-B23C-435D-AB41-18E608940038}"
+
+type SendMode =
+    /// The selection; without one, what the option says (block or line).
+    | Selection
+    | Line
+    | File
+
+let mutable private package: AsyncPackage = null
+
+let private componentModel () = Package.GetGlobalService(typeof<SComponentModel>) :?> IComponentModel
+
+let private dte () = Package.GetGlobalService(typeof<EnvDTE.DTE>) :?> EnvDTE80.DTE2
+
+//-------------------------------------------------------------------------------------------------
+// The window
+//-------------------------------------------------------------------------------------------------
+
+/// Shows the window; `activate` moves the focus to it.
+let showWindow (activate: bool) =
+    ThreadHelper.ThrowIfNotOnUIThread()
+
+    match package.FindToolWindow(typeof<InteractiveToolWindow>, 0, true) with
+    | :? InteractiveToolWindow as window when not (isNull window.Frame) ->
+        let frame = window.Frame :?> IVsWindowFrame
+
+        if activate then
+            frame.Show() |> ignore
+            match window.Control with
+            | null -> ()
+            | control -> control.FocusInput()
+        else
+            frame.ShowNoActivate() |> ignore
+
+        Some window
+    | _ -> None
+
+//-------------------------------------------------------------------------------------------------
+// The active F# editor
+//-------------------------------------------------------------------------------------------------
+
+/// The F# editor with the focus and its file, if any.
+let activeFSharpView () : (IWpfTextView * string) option =
+    try
+        match Package.GetGlobalService(typeof<SVsTextManager>) with
+        | :? IVsTextManager as manager ->
+            let mutable vsView: IVsTextView = null
+
+            if ErrorHandler.Succeeded(manager.GetActiveView(1, null, &vsView)) && not (isNull vsView) then
+                let adapters = componentModel().GetService<IVsEditorAdaptersFactoryService>()
+
+                match adapters.GetWpfTextView vsView with
+                | null -> None
+                | view when view.TextBuffer.ContentType.IsOfType ContentTypes.FSharp ->
+                    match view.TextBuffer.Properties.TryGetProperty<ITextDocument> typeof<ITextDocument> with
+                    | true, document -> Some(view, document.FilePath)
+                    | _ -> None
+                | _ -> None
+            else
+                None
+        | _ -> None
+    with e ->
+        Log.exn "active view" e
+        None
+
+//-------------------------------------------------------------------------------------------------
+// Debugging
+//-------------------------------------------------------------------------------------------------
+
+let mutable private attachedCheck = DateTime.MinValue
+let mutable private attachedCache = false
+
+/// The VS debugger is attached to the session's process.
+let isDebuggerAttached () =
+    if (DateTime.Now - attachedCheck).TotalMilliseconds < 900.0 then
+        attachedCache
+    else
+        attachedCheck <- DateTime.Now
+
+        attachedCache <-
+            match SessionManager.Instance with
+            | null -> false
+            | session ->
+                match session.ProcessId with
+                | None -> false
+                | Some pid ->
+                    try
+                        match dte().Debugger.DebuggedProcesses with
+                        | null -> false
+                        | processes -> processes |> Seq.cast<EnvDTE.Process> |> Seq.exists (fun p -> p.ProcessID = pid)
+                    with _ ->
+                        false
+
+        attachedCache
+
+/// Completes when the session is ready (true) or did not start (false).
+let private whenReady (session: SessionManager) =
+    let ready = TaskCompletionSource<bool>()
+
+    let check () =
+        match session.State with
+        | Ready
+        | Busy -> ready.TrySetResult true |> ignore
+        | Stopped -> ready.TrySetResult false |> ignore
+        | Starting -> ()
+
+    let subscription = session.StateChanged.Subscribe(fun _ -> check ())
+    check ()
+    ready.Task.ContinueWith(fun (t: Task<bool>) ->
+        subscription.Dispose()
+        t.Result)
+
+/// Attaches the debugger to the session, with debug information on: restarts the session when
+/// it runs optimized code (its values are lost; the transcript says so). Returns true when attached.
+let attachDebugger () : Task<bool> =
+    task {
+        let session = SessionManager.Instance
+
+        if session.State = Stopped then
+            session.Start()
+
+        let! ready = whenReady session
+
+        let! ready =
+            if ready && not session.IsDebuggable then
+                session.Reset(true)
+                whenReady session
+            else
+                Task.FromResult ready
+
+        match session.ProcessId with
+        | Some pid when ready ->
+            attachedCheck <- DateTime.MinValue
+
+            if isDebuggerAttached () then
+                return true
+            else
+                try
+                    let debugger = dte().Debugger :?> EnvDTE80.Debugger2
+
+                    match debugger.LocalProcesses |> Seq.cast<EnvDTE80.Process2> |> Seq.tryFind (fun p -> p.ProcessID = pid) with
+                    | Some p -> p.Attach2(Ids.CoreClrEngine)
+                    | None -> Log.write $"process {pid} not in the debugger's list"
+                with e ->
+                    Log.exn "attach" e
+
+                // The attach is done when the debugger lists the process: code sent before that
+                // would miss its breakpoints.
+                let mutable attached = false
+                let mutable tries = 0
+
+                while not attached && tries < 100 do
+                    attachedCheck <- DateTime.MinValue
+                    attached <- isDebuggerAttached ()
+
+                    if not attached then
+                        do! Task.Delay 100
+
+                    tries <- tries + 1
+
+                return attached
+        | _ -> return false
+    }
+
+let detachDebugger () =
+    match SessionManager.Instance.ProcessId with
+    | Some pid ->
+        try
+            match dte().Debugger.DebuggedProcesses with
+            | null -> ()
+            | processes ->
+                for p in processes |> Seq.cast<EnvDTE.Process> do
+                    if p.ProcessID = pid then
+                        p.Detach(false)
+        with e ->
+            Log.exn "detach" e
+
+        attachedCheck <- DateTime.MinValue
+    | None -> ()
+
+/// Each submission is its own module with the script as its document. In a module without code
+/// on a breakpoint's line, VS binds the breakpoint to the next line with code: a breakpoint inside
+/// `fib` also stops on `fib 20` when that runs as a later submission. When a breakpoint stops at
+/// such a moved location and also has a location on its own line, this disables the moved
+/// location and continues. A breakpoint on a line without any code keeps the usual behavior.
+let private skipMovedBinding (reason: EnvDTE.dbgEventReason) (action: byref<EnvDTE.dbgExecutionAction>) =
+    if reason = EnvDTE.dbgEventReason.dbgEventReasonBreakpoint then
+        try
+            let debugger = dte().Debugger
+
+            let inSession =
+                match SessionManager.Instance, debugger.CurrentProcess with
+                | null, _
+                | _, null -> false
+                | session, current -> session.ProcessId = Some current.ProcessID
+
+            match debugger.BreakpointLastHit with
+            | null -> ()
+            | hit when inSession ->
+                match hit.Parent with
+                | null -> ()
+                | parent when hit.FileLine <> parent.FileLine ->
+                    let exact =
+                        parent.Children |> Seq.cast<EnvDTE.Breakpoint> |> Seq.exists (fun b -> b.FileLine = parent.FileLine)
+
+                    if exact then
+                        Log.write $"skipped a moved breakpoint location: line {parent.FileLine} bound at {hit.FileLine} in {hit.FunctionName}"
+                        hit.Enabled <- false
+                        action <- EnvDTE.dbgExecutionAction.dbgExecutionActionGo
+                | _ -> ()
+            | _ -> ()
+        with e ->
+            Log.exn "breakpoint filter" e
+
+let mutable private debuggerEvents: EnvDTE.DebuggerEvents = null
+
+let private saveDocument (path: string) =
+    try
+        for document in dte().Documents |> Seq.cast<EnvDTE.Document> do
+            if String.Equals(document.FullName, path, StringComparison.OrdinalIgnoreCase) && not document.Saved then
+                document.Save() |> ignore
+    with e ->
+        Log.exn "save" e
+
+let private hasBreakpoint (path: string) (first: int) (last: int) =
+    try
+        dte().Debugger.Breakpoints
+        |> Seq.cast<EnvDTE.Breakpoint>
+        |> Seq.exists (fun b -> b.Enabled && String.Equals(b.File, path, StringComparison.OrdinalIgnoreCase) && b.FileLine >= first && b.FileLine <= last)
+    with _ ->
+        false
+
+/// Adds a breakpoint on the first line of the code to send. It must exist before the code is
+/// sent: the debugger binds breakpoints when the submission's module loads. Returns a function
+/// that removes it when the cell finishes.
+let private temporaryBreakpoint (path: string) (line: int) : Cell -> unit =
+    try
+        let added = dte().Debugger.Breakpoints.Add(File = path, Line = line)
+        let breakpoints = added |> Seq.cast<EnvDTE.Breakpoint> |> Seq.toArray
+
+        let remove () =
+            for b in breakpoints do
+                try
+                    b.Delete()
+                with _ ->
+                    ()
+
+        fun (cell: Cell) ->
+            if cell.State.IsFinished then
+                remove ()
+            else
+                cell.Changed.Add(fun () ->
+                    if cell.State.IsFinished then
+                        remove ())
+    with e ->
+        Log.exn "breakpoint" e
+        ignore
+
+//-------------------------------------------------------------------------------------------------
+// Sending code
+//-------------------------------------------------------------------------------------------------
+
+/// The text to send from `view` and whether the caret moves past it afterwards.
+let private sendSpan (view: IWpfTextView) (mode: SendMode) : (SnapshotSpan * bool) option =
+    let snapshot = view.TextSnapshot
+    let selection = view.Selection
+    let caret = view.Caret.Position.BufferPosition
+    let caretLine = caret.GetContainingLine()
+
+    match mode with
+    | File -> Some(SnapshotSpan(snapshot, 0, snapshot.Length), false)
+    | Selection when not selection.IsEmpty ->
+        let spans = selection.SelectedSpans
+        Some(SnapshotSpan(spans[0].Start, spans[spans.Count - 1].End), false)
+    | Line -> Some(caretLine.Extent, true)
+    | Selection ->
+        match Settings.current.SendWithoutSelection with
+        | Settings.Line -> Some(caretLine.Extent, true)
+        | Settings.Block ->
+            let lines = [| for l in snapshot.Lines -> l.GetText() |]
+
+            match Blocks.find lines caretLine.LineNumber with
+            | Some(first, last) ->
+                let start = snapshot.GetLineFromLineNumber(first).Start
+                let finish = snapshot.GetLineFromLineNumber(last).End
+                Some(SnapshotSpan(start, finish), true)
+            | None -> None
+
+let private moveCaretPast (view: IWpfTextView) (span: SnapshotSpan) =
+    let snapshot = view.TextSnapshot
+    let lines = [| for l in snapshot.Lines -> l.GetText() |]
+    let last = snapshot.GetLineNumberFromPosition(max span.Start.Position (span.End.Position - (if span.Length > 0 then 1 else 0)))
+    let next = Blocks.nextCodeLine lines last
+    let line = snapshot.GetLineFromLineNumber next
+    let text = line.GetText()
+    let indent = text.Length - text.TrimStart().Length
+    view.Caret.MoveTo(SnapshotPoint(snapshot, line.Start.Position + (if next = last then line.Length else indent))) |> ignore
+    view.Selection.Clear()
+    view.Caret.EnsureVisible()
+
+let private run (view: IWpfTextView) (path: string) (span: SnapshotSpan) (debug: bool) =
+    let snapshot = span.Snapshot
+    let first = snapshot.GetLineNumberFromPosition span.Start.Position + 1
+    let last = snapshot.GetLineNumberFromPosition(max span.Start.Position (span.End.Position - (if span.Length > 0 then 1 else 0))) + 1
+    let code = span.GetText()
+    let origin = Origin(path, first, last)
+    let cell = SessionManager.Instance.Execute(code, origin, debug)
+
+    match InlineResults.TryGet view with
+    | null -> ()
+    | results -> results.Sent(cell, span)
+
+    cell
+
+/// Sends code from the active F# editor to the session.
+let send (mode: SendMode) =
+    match activeFSharpView () with
+    | None -> ()
+    | Some(view, path) ->
+        match sendSpan view mode with
+        | Some(span, move) when not (String.IsNullOrWhiteSpace(span.GetText())) ->
+            showWindow false |> ignore
+            run view path span false |> ignore
+
+            if move && Settings.current.MoveCaretAfterSend then
+                moveCaretPast view span
+        | _ -> ()
+
+/// Debug in F# Interactive: saves the file (so the debugger trusts its symbols), attaches the
+/// debugger, waits until it is attached, stops on the first line unless a breakpoint is already
+/// in the code, then runs it.
+let debug (mode: SendMode) =
+    match activeFSharpView () with
+    | None -> ()
+    | Some(view, path) ->
+        match sendSpan view mode with
+        | Some(span, _) when not (String.IsNullOrWhiteSpace(span.GetText())) ->
+            saveDocument path
+            showWindow false |> ignore
+            let tracking = span.Snapshot.CreateTrackingSpan(span.Span, SpanTrackingMode.EdgeInclusive)
+
+            task {
+                let! attached = attachDebugger ()
+
+                if not attached then
+                    VsShellUtilities.ShowMessageBox(
+                        ServiceProvider.GlobalProvider,
+                        "The debugger could not attach to the F# Interactive session. The F# Interactive log has details.",
+                        "F# Interactive",
+                        OLEMSGICON.OLEMSGICON_WARNING,
+                        OLEMSGBUTTON.OLEMSGBUTTON_OK,
+                        OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST
+                    )
+                    |> ignore
+                else
+                    let span = tracking.GetSpan view.TextSnapshot
+                    let snapshot = span.Snapshot
+                    let lines = [| for l in snapshot.Lines -> l.GetText() |]
+                    let first = snapshot.GetLineNumberFromPosition span.Start.Position
+                    let last = snapshot.GetLineNumberFromPosition(max span.Start.Position (span.End.Position - 1))
+                    let codeLine = if String.IsNullOrWhiteSpace lines[first] then Blocks.nextCodeLine lines first else first
+                    let removeWhenDone =
+                        if hasBreakpoint path (first + 1) (last + 1) then ignore
+                        else temporaryBreakpoint path (codeLine + 1)
+
+                    run view path span true |> removeWhenDone
+            }
+            |> ignore
+        | _ -> ()
+
+//-------------------------------------------------------------------------------------------------
+// Commands
+//-------------------------------------------------------------------------------------------------
+
+/// FSharpInteractive.Evaluate in the Command Window: runs its argument as if it were typed in the
+/// input. Without an argument, shows the window.
+let evaluate (code: string) =
+    if String.IsNullOrWhiteSpace code then
+        showWindow true |> ignore
+    else
+        match showWindow false with
+        | Some window when not (isNull window.Control) -> window.Control.Run code
+        | _ -> SessionManager.Instance.Execute(code, null, false) |> ignore
+
+let private openSettings () =
+    try
+        dte().ExecuteCommand("Tools.Options", Settings.Category)
+    with _ ->
+        try
+            dte().ExecuteCommand("Tools.Options")
+        with e ->
+            Log.exn "settings" e
+
+/// The built-in F# Interactive's commands, taken over while the option is on.
+type private PriorityTarget() =
+    let handles (group: Guid) (id: uint32) =
+        Settings.current.ReplaceBuiltIn
+        && ((group = Ids.VsStd11
+             && ((id = Ids.ExecuteSelectionInInteractive || id = Ids.ExecuteLineInInteractive) && (activeFSharpView ()).IsSome
+                 || id = Ids.InteractiveSessionInterrupt
+                 || id = Ids.InteractiveSessionRestart))
+            || (group = Ids.FsiPackageCmdSet && id = Ids.FsiToolWindow)
+            || (group = Ids.InteractiveCmdSet && id = Ids.DebugSelection && (activeFSharpView ()).IsSome))
+
+    let isOurs (group: Guid) = group = Ids.VsStd11 || group = Ids.FsiPackageCmdSet || group = Ids.InteractiveCmdSet
+
+    interface IOleCommandTarget with
+        member _.QueryStatus(pguidCmdGroup: byref<Guid>, cCmds: uint32, prgCmds: OLECMD[], _pCmdText: nativeint) =
+            if isOurs pguidCmdGroup && cCmds > 0u && handles pguidCmdGroup prgCmds[0].cmdID then
+                prgCmds[0].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
+                VSConstants.S_OK
+            else
+                int Constants.OLECMDERR_E_NOTSUPPORTED
+
+        member _.Exec(pguidCmdGroup: byref<Guid>, nCmdID: uint32, _nCmdexecopt: uint32, _pvaIn: nativeint, _pvaOut: nativeint) =
+            if isOurs pguidCmdGroup && handles pguidCmdGroup nCmdID then
+                try
+                    let group = pguidCmdGroup
+
+                    if group = Ids.VsStd11 then
+                        if nCmdID = Ids.ExecuteSelectionInInteractive then send Selection
+                        elif nCmdID = Ids.ExecuteLineInInteractive then send Line
+                        elif nCmdID = Ids.InteractiveSessionInterrupt then SessionManager.Instance.Interrupt()
+                        else SessionManager.Instance.Reset()
+                    elif group = Ids.FsiPackageCmdSet then
+                        showWindow true |> ignore
+                    else
+                        debug Selection
+                with e ->
+                    Log.exn "takeover" e
+
+                VSConstants.S_OK
+            else
+                int Constants.OLECMDERR_E_NOTSUPPORTED
+
+let private addCommand (service: OleMenuCommandService) (id: int) (handler: unit -> unit) (status: (OleMenuCommand -> unit) option) =
+    let command = OleMenuCommand((fun _ _ -> (try handler () with e -> Log.exn $"command {id}" e)), CommandID(Ids.CmdSet, id))
+
+    match status with
+    | Some update -> command.BeforeQueryStatus.Add(fun _ -> update command)
+    | None -> ()
+
+    service.AddCommand command
+
+/// Registers the commands and the takeover. Call on the UI thread.
+let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
+    ThreadHelper.ThrowIfNotOnUIThread()
+    package <- owner
+
+    let inFSharpEditor (command: OleMenuCommand) =
+        let visible = (activeFSharpView ()).IsSome
+        command.Visible <- visible
+        command.Enabled <- visible
+
+    let notTakenOver (command: OleMenuCommand) =
+        // With the takeover on, the shell's own "Execute In Interactive" items do this.
+        let visible = (activeFSharpView ()).IsSome && not Settings.current.ReplaceBuiltIn
+        command.Visible <- visible
+        command.Enabled <- visible
+
+    let inScript (command: OleMenuCommand) =
+        let visible =
+            match activeFSharpView () with
+            | Some(_, path) -> path.EndsWith(".fsx", StringComparison.OrdinalIgnoreCase)
+            | None -> false
+
+        command.Visible <- visible
+        command.Enabled <- visible
+
+    addCommand service Ids.OpenWindow (fun () -> showWindow true |> ignore) None
+    addCommand service Ids.SendToInteractive (fun () -> send Selection) (Some notTakenOver)
+    addCommand service Ids.SendLine (fun () -> send Line) (Some notTakenOver)
+    addCommand service Ids.RunScript (fun () -> send File) (Some inScript)
+    addCommand service Ids.DebugInInteractive (fun () -> debug Selection) (Some notTakenOver)
+    addCommand service Ids.Reset (fun () -> SessionManager.Instance.Reset()) None
+    addCommand service Ids.Interrupt (fun () -> SessionManager.Instance.Interrupt()) None
+    addCommand service Ids.Clear (fun () -> SessionManager.Instance.Clear()) None
+
+    let evaluateCommand =
+        OleMenuCommand(
+            (fun _ args ->
+                try
+                    match args with
+                    | :? OleMenuCmdEventArgs as a ->
+                        match a.InValue with
+                        | :? string as code -> evaluate code
+                        | _ -> evaluate ""
+                    | _ -> evaluate ""
+                with e ->
+                    Log.exn "evaluate" e),
+            CommandID(Ids.CmdSet, Ids.Evaluate),
+            ParametersDescription = "$"
+        )
+
+    service.AddCommand evaluateCommand
+    ignore inFSharpEditor
+
+    ToolWindowIds.host <-
+        {
+            AttachDebugger = fun () -> attachDebugger () |> ignore
+            DetachDebugger = detachDebugger
+            IsDebuggerAttached = isDebuggerAttached
+            IsPausedInDebugger =
+                fun () ->
+                    try
+                        isDebuggerAttached () && dte().Debugger.CurrentMode = EnvDTE.dbgDebugMode.dbgBreakMode
+                    with _ ->
+                        false
+            OpenSettings = openSettings
+        }
+
+    InlineResults.OnClick <- fun _ -> showWindow true |> ignore
+
+    try
+        // Keep a reference: DTE events stop when their object is collected.
+        debuggerEvents <- dte().Events.DebuggerEvents
+        debuggerEvents.add_OnEnterBreakMode(EnvDTE._dispDebuggerEvents_OnEnterBreakModeEventHandler(fun reason action -> skipMovedBinding reason &action))
+    with e ->
+        Log.exn "debugger events" e
+
+    match Package.GetGlobalService(typeof<SVsRegisterPriorityCommandTarget>) with
+    | :? IVsRegisterPriorityCommandTarget as register ->
+        let mutable cookie = 0u
+        register.RegisterPriorityCommandTarget(0u, PriorityTarget(), &cookie) |> ignore
+    | _ -> Log.write "no priority command target service"

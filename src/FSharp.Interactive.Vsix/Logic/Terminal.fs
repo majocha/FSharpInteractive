@@ -1,0 +1,266 @@
+/// Console output as a terminal shows it: ANSI colors (SGR), carriage return that rewrites the line
+/// (progress bars), backspace. Other escape sequences are removed.
+module FSharp.Interactive.Logic.Terminal
+
+open System
+open System.Text
+open System.Collections.Generic
+
+/// A color: the default, one of the 256 ANSI palette entries, or RGB (0xRRGGBB).
+[<Struct>]
+type Color =
+    | Default
+    | Palette of index: int
+    | Rgb of rgb: int
+
+[<Struct>]
+type Style =
+    {
+        Foreground: Color
+        Background: Color
+        Bold: bool
+        Italic: bool
+        Underline: bool
+        /// Text from the error stream.
+        IsError: bool
+    }
+
+let plain = { Foreground = Default; Background = Default; Bold = false; Italic = false; Underline = false; IsError = false }
+
+[<Struct>]
+type Segment = { Text: string; Style: Style }
+
+/// One line of output: runs of text with one style each.
+type Line = Segment[]
+
+let private applySgr (style: Style) (parameters: int list) =
+    let rec go (s: Style) ps =
+        match ps with
+        | [] -> s
+        | 0 :: rest -> go { plain with IsError = s.IsError } rest
+        | 1 :: rest -> go { s with Bold = true } rest
+        | 3 :: rest -> go { s with Italic = true } rest
+        | 4 :: rest -> go { s with Underline = true } rest
+        | 22 :: rest -> go { s with Bold = false } rest
+        | 23 :: rest -> go { s with Italic = false } rest
+        | 24 :: rest -> go { s with Underline = false } rest
+        | 39 :: rest -> go { s with Foreground = Default } rest
+        | 49 :: rest -> go { s with Background = Default } rest
+        | 38 :: 5 :: n :: rest -> go { s with Foreground = Palette(n &&& 255) } rest
+        | 48 :: 5 :: n :: rest -> go { s with Background = Palette(n &&& 255) } rest
+        | 38 :: 2 :: r :: g :: b :: rest -> go { s with Foreground = Rgb(((r &&& 255) <<< 16) ||| ((g &&& 255) <<< 8) ||| (b &&& 255)) } rest
+        | 48 :: 2 :: r :: g :: b :: rest -> go { s with Background = Rgb(((r &&& 255) <<< 16) ||| ((g &&& 255) <<< 8) ||| (b &&& 255)) } rest
+        | n :: rest when n >= 30 && n <= 37 -> go { s with Foreground = Palette(n - 30) } rest
+        | n :: rest when n >= 90 && n <= 97 -> go { s with Foreground = Palette(n - 90 + 8) } rest
+        | n :: rest when n >= 40 && n <= 47 -> go { s with Background = Palette(n - 40) } rest
+        | n :: rest when n >= 100 && n <= 107 -> go { s with Background = Palette(n - 100 + 8) } rest
+        | _ :: rest -> go s rest
+
+    go style (if parameters.IsEmpty then [ 0 ] else parameters)
+
+/// The output of one cell. Completed lines do not change; only the current (last) line can,
+/// through carriage return and backspace.
+type TerminalText(maxLines: int) =
+    let lines = List<Line>()
+    let current = List<struct (char * Style)>()
+    let mutable column = 0
+    let mutable style = plain
+    let mutable errorStyle = { plain with IsError = true }
+    let mutable dropped = 0
+    let mutable totalChars = 0L
+    // An escape sequence split between two writes.
+    let pending = StringBuilder()
+    let mutable version = 0
+
+    let segmentsOf (chars: List<struct (char * Style)>) : Line =
+        if chars.Count = 0 then
+            [||]
+        else
+            let result = List<Segment>()
+            let sb = StringBuilder()
+            let mutable runStyle = (let struct (_, s) = chars[0] in s)
+
+            for struct (c, s) in chars do
+                if s <> runStyle then
+                    result.Add { Text = sb.ToString(); Style = runStyle }
+                    sb.Clear() |> ignore
+                    runStyle <- s
+
+                sb.Append c |> ignore
+
+            result.Add { Text = sb.ToString(); Style = runStyle }
+            result.ToArray()
+
+    let newLine () =
+        lines.Add(segmentsOf current)
+        current.Clear()
+        column <- 0
+
+        if lines.Count > maxLines then
+            lines.RemoveAt 0
+            dropped <- dropped + 1
+
+    let put (c: char) (s: Style) =
+        if column < current.Count then current[column] <- struct (c, s) else current.Add(struct (c, s))
+        column <- column + 1
+
+    /// Handles one escape sequence at `i` (text[i] = ESC); returns the index after it, or -1 when
+    /// the sequence is not complete yet.
+    let escape (text: string) (i: int) (isError: bool) =
+        let n = text.Length
+
+        if i + 1 >= n then
+            -1
+        else
+            match text[i + 1] with
+            | '[' ->
+                // CSI: parameters, then a final byte in @..~
+                let mutable j = i + 2
+
+                while j < n && not (text[j] >= '@' && text[j] <= '~') do
+                    j <- j + 1
+
+                if j >= n then
+                    -1
+                else
+                    let body = text.Substring(i + 2, j - i - 2)
+
+                    match text[j] with
+                    | 'm' ->
+                        let parameters =
+                            body.Split([| ';'; ':' |], StringSplitOptions.None)
+                            |> Array.map (fun p -> match Int32.TryParse p with | true, v -> v | _ -> 0)
+                            |> List.ofArray
+
+                        if isError then errorStyle <- applySgr errorStyle parameters
+                        else style <- applySgr style parameters
+                    | 'K' ->
+                        // Erase in line: from the cursor (0), to the cursor (1), the whole line (2).
+                        match body with
+                        | "" | "0" -> if column < current.Count then current.RemoveRange(column, current.Count - column)
+                        | "2" ->
+                            current.Clear()
+                            column <- 0
+                        | _ -> ()
+                    | 'G' ->
+                        // Cursor to column n (1-based).
+                        let n = match Int32.TryParse body with | true, v -> max 1 v | _ -> 1
+                        column <- min (n - 1) current.Count
+                    | _ -> ()
+
+                    j + 1
+            | ']' ->
+                // OSC (hyperlinks, titles): up to BEL or ESC \
+                let bel = text.IndexOf('\a', i + 2)
+                let st = text.IndexOf("\x1b\\", i + 2, StringComparison.Ordinal)
+
+                match bel, st with
+                | -1, -1 -> -1
+                | b, -1 -> b + 1
+                | -1, s -> s + 2
+                | b, s -> if b < s then b + 1 else s + 2
+            | _ -> i + 2
+
+    /// The completed lines kept (the oldest ones go after maxLines).
+    member _.Lines: IReadOnlyList<Line> = lines
+
+    /// The line being written.
+    member _.Current: Line = segmentsOf current
+
+    /// Completed lines removed to stay under maxLines.
+    member _.Dropped = dropped
+
+    member _.TotalChars = totalChars
+
+    /// Changes on every write; views compare it to know what to redraw.
+    member _.Version = version
+
+    member _.IsEmpty = lines.Count = 0 && current.Count = 0
+
+    member _.Write(text: string, isError: bool) =
+        if not (String.IsNullOrEmpty text) then
+            version <- version + 1
+            totalChars <- totalChars + int64 text.Length
+
+            let text =
+                if pending.Length > 0 then
+                    let t = pending.ToString() + text
+                    pending.Clear() |> ignore
+                    t
+                else
+                    text
+
+            let n = text.Length
+            let mutable i = 0
+
+            while i < n do
+                match text[i] with
+                | '\n' ->
+                    newLine ()
+                    i <- i + 1
+                | '\r' ->
+                    if i + 1 < n && text[i + 1] = '\n' then
+                        newLine ()
+                        i <- i + 2
+                    elif i + 1 = n then
+                        // Maybe the \n comes in the next write: keep it for then.
+                        pending.Append '\r' |> ignore
+                        i <- i + 1
+                    else
+                        column <- 0
+                        i <- i + 1
+                | '\b' ->
+                    column <- max 0 (column - 1)
+                    i <- i + 1
+                | '\x1b' ->
+                    match escape text i isError with
+                    | -1 ->
+                        pending.Append(text, i, n - i) |> ignore
+                        i <- n
+                    | next -> i <- next
+                | '\a' -> i <- i + 1
+                | c ->
+                    put c (if isError then errorStyle else style)
+                    i <- i + 1
+
+    /// A lone \r at the very end means "back to the line start" once nothing more arrives.
+    member _.Flush() =
+        if pending.Length > 0 && pending.ToString() = "\r" then
+            pending.Clear() |> ignore
+            column <- 0
+
+    /// All text without styles, for copying.
+    member _.PlainText =
+        let sb = StringBuilder()
+
+        for line in lines do
+            for s in line do
+                sb.Append s.Text |> ignore
+
+            sb.Append(Environment.NewLine) |> ignore
+
+        for struct (c, _) in current do
+            sb.Append c |> ignore
+
+        sb.ToString()
+
+/// The 16 basic ANSI colors, as 0xRRGGBB, for dark and light backgrounds.
+let basicColors (dark: bool) =
+    if dark then
+        [| 0x000000; 0xCD3131; 0x0DBC79; 0xE5E510; 0x2472C8; 0xBC3FBC; 0x11A8CD; 0xE5E5E5
+           0x666666; 0xF14C4C; 0x23D18B; 0xF5F543; 0x3B8EEA; 0xD670D6; 0x29B8DB; 0xFFFFFF |]
+    else
+        [| 0x000000; 0xCD3131; 0x00BC00; 0x949800; 0x0451A5; 0xBC05BC; 0x0598BC; 0x555555
+           0x666666; 0xCD3131; 0x14CE14; 0xB5BA00; 0x0451A5; 0xBC05BC; 0x0598BC; 0xA5A5A5 |]
+
+/// The RGB value of a palette entry (0-255).
+let paletteColor (dark: bool) (index: int) =
+    if index < 16 then
+        (basicColors dark)[index]
+    elif index < 232 then
+        let i = index - 16
+        let level v = if v = 0 then 0 else 55 + v * 40
+        (level (i / 36) <<< 16) ||| (level ((i / 6) % 6) <<< 8) ||| level (i % 6)
+    else
+        let v = 8 + (index - 232) * 10
+        (v <<< 16) ||| (v <<< 8) ||| v

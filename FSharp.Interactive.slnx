@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FSharp.Compiler.Interactive.Settings/FSharp.Compiler.Interactive.Settings.fsproj" />
+    <Project Path="src/FSharp.Interactive.Host/FSharp.Interactive.Host.fsproj" />
+    <Project Path="src/FSharp.Interactive.Vsix/FSharp.Interactive.Vsix.fsproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FSharp.Interactive.Host.Tests/FSharp.Interactive.Host.Tests.fsproj" />
+  </Folder>
+</Solution>

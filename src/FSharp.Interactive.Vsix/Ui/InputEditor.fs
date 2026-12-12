@@ -1,0 +1,309 @@
+/// The input box: a real Visual Studio editor (selection, undo, multi-caret, completion, Quick
+/// Info) with REPL keys: Enter runs complete code, Shift+Enter starts a new line, Ctrl+Enter
+/// always runs, Up/Down at the first/last line go through the history, Esc clears.
+module FSharp.Interactive.Ui.InputEditor
+
+open System
+open System.IO
+open System.Windows
+open System.Windows.Controls
+open System.Windows.Input
+open System.Windows.Media
+
+open Microsoft.VisualStudio
+open Microsoft.VisualStudio.ComponentModelHost
+open Microsoft.VisualStudio.Editor
+open Microsoft.VisualStudio.Language.Intellisense
+open Microsoft.VisualStudio.Language.Intellisense.AsyncCompletion
+open Microsoft.VisualStudio.OLE.Interop
+open Microsoft.VisualStudio.Shell
+open Microsoft.VisualStudio.Text
+open Microsoft.VisualStudio.Text.Editor
+open Microsoft.VisualStudio.TextManager.Interop
+open Microsoft.VisualStudio.Utilities
+
+open FSharp.Interactive
+open FSharp.Interactive.Editor
+open FSharp.Interactive.Logic
+open FSharp.Interactive.Logic.History
+
+let historyPath = Path.Combine(Log.folder, "history.txt")
+
+let private maxLines = 14
+
+type private Filter(handler: Guid -> uint32 -> bool) =
+    member val Next: IOleCommandTarget = null with get, set
+
+    interface IOleCommandTarget with
+        member this.QueryStatus(pguidCmdGroup: byref<Guid>, cCmds: uint32, prgCmds: OLECMD[], pCmdText: nativeint) =
+            this.Next.QueryStatus(&pguidCmdGroup, cCmds, prgCmds, pCmdText)
+
+        member this.Exec(pguidCmdGroup: byref<Guid>, nCmdID: uint32, nCmdexecopt: uint32, pvaIn: nativeint, pvaOut: nativeint) =
+            if handler pguidCmdGroup nCmdID then
+                VSConstants.S_OK
+            else
+                this.Next.Exec(&pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut)
+
+[<AllowNullLiteral>]
+type InputEditor(onSubmit: string -> unit) =
+    let componentModel = Package.GetGlobalService(typeof<SComponentModel>) :?> IComponentModel
+    let adapters = componentModel.GetService<IVsEditorAdaptersFactoryService>()
+    let factory = componentModel.GetService<ITextEditorFactoryService>()
+    let contentTypes = componentModel.GetService<IContentTypeRegistryService>()
+    let completion = componentModel.GetService<IAsyncCompletionBroker>()
+    let quickInfo = componentModel.GetService<IAsyncQuickInfoBroker>()
+    let oleProvider = Package.GetGlobalService(typeof<Microsoft.VisualStudio.OLE.Interop.IServiceProvider>) :?> Microsoft.VisualStudio.OLE.Interop.IServiceProvider
+
+    let history = History(500)
+    do (try history.Load historyPath with e -> Log.exn "history" e)
+
+    let bufferAdapter = adapters.CreateVsTextBufferAdapter(oleProvider, contentTypes.GetContentType ContentTypes.Input)
+    do bufferAdapter.InitializeContent("", 0) |> ignore
+
+    let roles =
+        factory.CreateTextViewRoleSet(
+            PredefinedTextViewRoles.Editable,
+            PredefinedTextViewRoles.Interactive,
+            PredefinedTextViewRoles.Analyzable,
+            ContentTypes.InputRole
+        )
+
+    let viewAdapter = adapters.CreateVsTextViewAdapter(oleProvider, roles)
+
+    do
+        let flags =
+            uint32 TextViewInitFlags.VIF_HSCROLL
+            ||| uint32 TextViewInitFlags.VIF_VSCROLL
+            ||| uint32 TextViewInitFlags2.VIF_SUPPRESSBORDER
+            ||| uint32 TextViewInitFlags2.VIF_SUPPRESS_STATUS_BAR_UPDATE
+            ||| uint32 TextViewInitFlags2.VIF_SUPPRESSTRACKCHANGES
+            ||| uint32 TextViewInitFlags3.VIF_NO_HWND_SUPPORT
+
+        let init = INITVIEW(fSelectionMargin = 0u, fWidgetMargin = 0u, fVirtualSpace = 0u, fDragDropMove = 1u)
+        viewAdapter.Initialize(bufferAdapter :?> IVsTextLines, IntPtr.Zero, flags, [| init |]) |> ignore
+
+    let host = adapters.GetWpfTextViewHost viewAdapter
+    let view = host.TextView
+
+    do
+        let options = view.Options
+
+        let set (key: EditorOptionKey<'T>) (value: 'T) =
+            try
+                options.SetOptionValue(key, value)
+            with _ ->
+                ()
+
+        let setNamed (name: string) (value: obj) =
+            try
+                if options.IsOptionDefined(name, false) then
+                    options.SetOptionValue(name, value)
+            with _ ->
+                ()
+
+        set DefaultTextViewHostOptions.LineNumberMarginId false
+        set DefaultTextViewHostOptions.GlyphMarginId false
+        set DefaultTextViewHostOptions.SelectionMarginId false
+        set DefaultTextViewHostOptions.OutliningMarginId false
+        set DefaultTextViewHostOptions.ChangeTrackingId false
+        set DefaultTextViewHostOptions.ZoomControlId false
+        set DefaultTextViewHostOptions.HorizontalScrollBarId false
+        set DefaultTextViewHostOptions.ShowEnhancedScrollBarOptionId false
+        set DefaultTextViewHostOptions.ShowScrollBarAnnotationsOptionId false
+        setNamed "TextViewHost/FileHealthIndicator" false
+        setNamed "TextViewHost/EditingState" false
+        setNamed "TextViewHost/ShowNavigationBar" false
+        set DefaultTextViewOptions.WordWrapStyleId (WordWrapStyles.WordWrap ||| WordWrapStyles.AutoIndent)
+        set DefaultWpfViewOptions.EnableHighlightCurrentLineId false
+        set DefaultOptions.ConvertTabsToSpacesOptionId true
+        set DefaultOptions.IndentSizeOptionId 4
+        set DefaultOptions.TabSizeOptionId 4
+
+    let placeholder =
+        TextBlock(
+            Text = "F# code — Enter runs it, Shift+Enter adds a line",
+            IsHitTestVisible = false,
+            Foreground = Palette.Dim,
+            FontFamily = Palette.CodeFont,
+            FontSize = Palette.CodeSize,
+            Margin = Thickness(2.0, 1.0, 0.0, 0.0),
+            VerticalAlignment = VerticalAlignment.Top
+        )
+
+    let root = Grid()
+    do root.Children.Add host.HostControl |> ignore
+    do root.Children.Add placeholder |> ignore
+
+    let mutable settingText = false
+
+    let text () = view.TextBuffer.CurrentSnapshot.GetText()
+
+    let setText (value: string) (caretAtEnd: bool) =
+        settingText <- true
+
+        try
+            let snapshot = view.TextBuffer.CurrentSnapshot
+            use edit = view.TextBuffer.CreateEdit()
+            edit.Replace(0, snapshot.Length, (if isNull value then "" else value)) |> ignore
+            edit.Apply() |> ignore
+            let snapshot = view.TextBuffer.CurrentSnapshot
+            let position = if caretAtEnd then snapshot.Length else snapshot.GetLineFromLineNumber(0).End.Position
+            view.Caret.MoveTo(SnapshotPoint(snapshot, position)) |> ignore
+            view.Caret.EnsureVisible()
+        finally
+            settingText <- false
+
+    let updateHeight () =
+        try
+            let snapshot = view.TextSnapshot
+            let lines = view.TextViewLines
+
+            let visual =
+                if not (isNull lines) && lines.FormattedSpan.Start.Position = 0 && lines.FormattedSpan.End.Position = snapshot.Length then
+                    lines.Count
+                else
+                    snapshot.LineCount
+
+            let wanted = max visual snapshot.LineCount
+            let count = max 1 (min maxLines wanted)
+            let lineHeight = if view.LineHeight > 0.0 then view.LineHeight else 16.0
+            let height = float count * lineHeight + 6.0
+
+            // Height starts as NaN, and a comparison with NaN is false.
+            if Double.IsNaN host.HostControl.Height || abs (host.HostControl.Height - height) > 0.5 then
+                host.HostControl.Height <- height
+
+            // The scroll bar only when the input is taller than the box.
+            let scroll = wanted > maxLines
+
+            if view.Options.GetOptionValue DefaultTextViewHostOptions.VerticalScrollBarId <> scroll then
+                view.Options.SetOptionValue(DefaultTextViewHostOptions.VerticalScrollBarId, scroll)
+
+            placeholder.Visibility <- (if snapshot.Length = 0 then Visibility.Visible else Visibility.Collapsed)
+        with e ->
+            Log.exn "input height" e
+
+    let caretLine () = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber
+    let isPopupOpen () = completion.IsCompletionActive view || quickInfo.IsQuickInfoActive view
+
+    let submit (force: bool) =
+        let code = Submission.stripDoubleSemicolon (text ())
+
+        if not (String.IsNullOrWhiteSpace code) then
+            history.Add code
+
+            try
+                history.Save historyPath
+            with e ->
+                Log.exn "history" e
+
+            setText "" true
+            onSubmit code
+        elif force then
+            setText "" true
+
+    let onReturn () =
+        let modifiers = Keyboard.Modifiers
+
+        if completion.IsCompletionActive view then
+            false
+        elif modifiers.HasFlag ModifierKeys.Control then
+            submit true
+            true
+        elif modifiers.HasFlag ModifierKeys.Shift || not Settings.current.EnterRuns then
+            false
+        else
+            let snapshot = view.TextSnapshot
+            let content = snapshot.GetText()
+
+            if String.IsNullOrWhiteSpace content then
+                true
+            elif caretLine () = snapshot.LineCount - 1 && Submission.isComplete content then
+                submit false
+                true
+            else
+                false
+
+    let handle (group: Guid) (id: uint32) =
+        if group = VSConstants.VSStd2K then
+            match enum<VSConstants.VSStd2KCmdID> (int id) with
+            | VSConstants.VSStd2KCmdID.RETURN -> onReturn ()
+            | VSConstants.VSStd2KCmdID.OPENLINEABOVE
+            | VSConstants.VSStd2KCmdID.OPENLINEBELOW when not (completion.IsCompletionActive view) ->
+                // Ctrl+Enter and Ctrl+Shift+Enter
+                submit true
+                true
+            | VSConstants.VSStd2KCmdID.UP when not (isPopupOpen ()) && caretLine () = 0 && view.Selection.IsEmpty ->
+                match history.Previous(text ()) with
+                | Some entry -> setText entry true
+                | None -> ()
+
+                true
+            | VSConstants.VSStd2KCmdID.DOWN when not (isPopupOpen ()) && history.IsNavigating && caretLine () = view.TextSnapshot.LineCount - 1 && view.Selection.IsEmpty ->
+                match history.Next() with
+                | Some entry -> setText entry true
+                | None -> ()
+
+                true
+            | VSConstants.VSStd2KCmdID.CANCEL when not (isPopupOpen ()) && view.TextSnapshot.Length > 0 ->
+                history.StopNavigating()
+                setText "" true
+                true
+            | _ -> false
+        else
+            false
+
+    do
+        let filter = Filter(handle)
+        let mutable next = null
+        viewAdapter.AddCommandFilter(filter, &next) |> ignore
+        filter.Next <- next
+
+        view.TextBuffer.Changed.Add(fun _ ->
+            if not settingText then
+                history.StopNavigating()
+
+            updateHeight ())
+
+        view.LayoutChanged.Add(fun _ -> updateHeight ())
+        updateHeight ()
+
+    member _.Control = root :> FrameworkElement
+    member _.View = view
+    member _.VsTextView = viewAdapter
+    member _.History = history
+    member _.Text = text ()
+    member _.HasFocus = host.HostControl.IsKeyboardFocusWithin
+
+    member _.SetText(value: string) = setText value true
+
+    member _.Focus() =
+        Keyboard.Focus(view.VisualElement) |> ignore
+
+    /// Types text at the caret.
+    member _.Insert(value: string) =
+        let position = view.Caret.Position.BufferPosition.Position
+        view.TextBuffer.Insert(position, value) |> ignore
+        Keyboard.Focus(view.VisualElement) |> ignore
+
+    /// Runs code as if it were typed here: it goes into the history. The input keeps its text.
+    member _.Run(code: string) =
+        let code = Submission.stripDoubleSemicolon code
+
+        if not (String.IsNullOrWhiteSpace code) then
+            history.Add code
+
+            try
+                history.Save historyPath
+            with e ->
+                Log.exn "history" e
+
+            onSubmit code
+
+    member _.Submit() = submit true
+
+    member _.Close() =
+        try
+            view.Close()
+        with _ ->
+            ()

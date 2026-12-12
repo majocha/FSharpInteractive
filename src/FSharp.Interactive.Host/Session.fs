@@ -1,0 +1,694 @@
+/// The F# Interactive session: an FsiEvaluationSession and the threads around it.
+///
+/// - Evaluation runs on one dedicated STA thread, in submission order. Each submission runs under
+///   System.Runtime.ControlledExecution, so an interrupt can stop code that never returns, as the
+///   F# Interactive console does (its own interrupt only works inside its console loop).
+/// - Completion, Quick Info and diagnostics run on a second thread, against the session's current
+///   state, so they answer while a submission runs.
+/// - Expanding values runs on the thread pool: it reads values the program already made.
+module internal FSharp.Interactive.Host.Session
+
+open System
+open System.Collections.Concurrent
+open System.Collections.Generic
+open System.Diagnostics
+open System.IO
+open System.Reflection
+open System.Runtime.InteropServices
+open System.Threading
+open System.Threading.Tasks
+open System.Xml.Linq
+
+open FSharp.Compiler.Diagnostics
+open FSharp.Compiler.EditorServices
+open FSharp.Compiler.Interactive.Shell
+open FSharp.Compiler.Symbols
+open FSharp.Compiler.Text
+open FSharp.Compiler.Tokenization
+
+open FSharp.Interactive.Protocol
+open FSharp.Interactive.Host.ConsoleCapture
+
+/// File name for code typed into the window: diagnostics in it point into the submission itself.
+[<Literal>]
+let InputFileName = "stdin.fsx"
+
+let private verbatim (text: string) = "@\"" + text.Replace("\"", "\"\"") + "\""
+
+let private normalize (code: string) = code.Replace("\r\n", "\n").Replace('\r', '\n')
+
+let private severity (s: FSharpDiagnosticSeverity) =
+    match s with
+    | FSharpDiagnosticSeverity.Error -> Severity.Error
+    | FSharpDiagnosticSeverity.Warning -> Severity.Warning
+    | _ -> Severity.Info
+
+let toDiagnostic (d: FSharpDiagnostic) =
+    {
+        severity = severity d.Severity
+        message = d.Message
+        code = d.ErrorNumber
+        fileName = d.FileName
+        startLine = d.StartLine
+        startColumn = d.StartColumn
+        endLine = d.EndLine
+        endColumn = d.EndColumn
+    }
+
+let private diagnostics (ds: FSharpDiagnostic seq) =
+    ds
+    |> Seq.filter (fun d -> d.Severity <> FSharpDiagnosticSeverity.Hidden)
+    |> Seq.distinctBy (fun d -> d.ErrorNumber, d.Message, d.StartLine, d.StartColumn, d.FileName)
+    |> Seq.map toDiagnostic
+    |> Seq.toArray
+
+let private stripReflection (e: exn) =
+    let rec strip (e: exn) =
+        match e with
+        | :? TargetInvocationException as t when not (isNull t.InnerException) -> strip t.InnerException
+        | :? AggregateException as a when a.InnerExceptions.Count = 1 -> strip a.InnerExceptions[0]
+        | e -> e
+
+    strip e
+
+/// Protocol records travel as null when absent.
+let inline private isMissing (value: 'T) = isNull (box value)
+
+let private errorInfo (e: exn) =
+    let e = stripReflection e
+
+    {
+        typeName = e.GetType().FullName
+        message = e.Message
+        text = (try e.ToString() with _ -> e.Message)
+    }
+
+//-------------------------------------------------------------------------------------------------
+// XML documentation for Quick Info and completion details
+//-------------------------------------------------------------------------------------------------
+
+module private XmlDocs =
+    let private files = ConcurrentDictionary<string, Dictionary<string, XElement>>(StringComparer.OrdinalIgnoreCase)
+
+    let private load (xmlPath: string) =
+        files.GetOrAdd(
+            xmlPath,
+            fun path ->
+                let members = Dictionary<string, XElement>(StringComparer.Ordinal)
+
+                try
+                    if File.Exists path then
+                        for m in XDocument.Load(path).Descendants(XName.Get "member") do
+                            match m.Attribute(XName.Get "name") with
+                            | null -> ()
+                            | name -> members[name.Value] <- m
+                with e ->
+                    Log.exn $"loading {path}" e
+
+                members
+        )
+
+    /// The summary of a documentation element as plain text: <see cref="T:System.String"/> as String.
+    let private text (element: XElement) =
+        let sb = Text.StringBuilder()
+
+        let rec walk (node: XNode) =
+            match node with
+            | :? XText as t -> sb.Append(t.Value) |> ignore
+            | :? XElement as e ->
+                match e.Name.LocalName with
+                | "see"
+                | "seealso" ->
+                    let target =
+                        [ "cref"; "langword"; "href" ]
+                        |> List.tryPick (fun a -> match e.Attribute(XName.Get a) with null -> None | v -> Some v.Value)
+                        |> Option.defaultValue ""
+
+                    let shown =
+                        if e.Nodes() |> Seq.isEmpty then
+                            let t = if target.Length > 2 && target[1] = ':' then target.Substring 2 else target
+                            let t = match t.IndexOf '(' with -1 -> t | i -> t.Substring(0, i)
+                            t.Substring(t.LastIndexOf('.') + 1).Replace("`1", "").Replace("`2", "")
+                        else
+                            String.Concat(e.Nodes() |> Seq.map string)
+
+                    sb.Append(shown) |> ignore
+                | "paramref"
+                | "typeparamref" -> sb.Append(e.Attribute(XName.Get "name") |> Option.ofObj |> Option.map _.Value |> Option.defaultValue "") |> ignore
+                | "para"
+                | "br" ->
+                    sb.Append("\n") |> ignore
+                    for n in e.Nodes() do
+                        walk n
+                    sb.Append("\n") |> ignore
+                | _ ->
+                    for n in e.Nodes() do
+                        walk n
+            | _ -> ()
+
+        for n in element.Nodes() do
+            walk n
+
+        Text.RegularExpressions.Regex.Replace(sb.ToString(), @"[ \t]*\n[ \t]*", "\n").Trim()
+        |> fun s -> Text.RegularExpressions.Regex.Replace(s, @"(?<!\n)\n(?!\n)", " ")
+
+    let private summaryOf (element: XElement) =
+        let part name =
+            match element.Element(XName.Get name) with
+            | null -> ""
+            | e -> text e
+
+        let summary = part "summary"
+        let returns = part "returns"
+
+        match summary, returns with
+        | "", "" -> ""
+        | s, "" -> s
+        | "", r -> $"Returns: {r}"
+        | s, r -> $"{s}\nReturns: {r}"
+
+    let ofText (lines: string[]) =
+        try
+            let element = XElement.Parse("<doc>" + String.Join("\n", lines) + "</doc>")
+
+            match element.Element(XName.Get "summary") with
+            | null -> String.Join(" ", lines).Trim()
+            | _ -> summaryOf element
+        with _ ->
+            String.Join(" ", lines).Trim()
+
+    let ofFile (dll: string) (signature: string) =
+        let candidates =
+            [
+                Path.ChangeExtension(dll, ".xml")
+                // Reference packs keep the documentation next to the reference assembly; the
+                // compiler may have resolved the implementation one.
+                Path.Combine(Path.GetDirectoryName dll, "ref", Path.GetFileNameWithoutExtension dll + ".xml")
+            ]
+
+        candidates
+        |> List.tryPick (fun path ->
+            match (load path).TryGetValue signature with
+            | true, element -> Some(summaryOf element)
+            | _ -> None)
+        |> Option.defaultValue ""
+
+let private documentation (doc: FSharpXmlDoc) =
+    match doc with
+    | FSharpXmlDoc.FromXmlText xml -> XmlDocs.ofText xml.UnprocessedLines
+    | FSharpXmlDoc.FromXmlFile(dll, signature) -> XmlDocs.ofFile dll signature
+    | FSharpXmlDoc.None -> ""
+
+let private richText (text: RichText) = text.Text
+
+/// A tooltip as (signature, documentation). Overloads beyond the first few are counted, not listed.
+let private renderTip (ToolTipText elements) =
+    let signatures = ResizeArray<string>()
+    let docs = ResizeArray<string>()
+
+    for element in elements do
+        match element with
+        | ToolTipElement.Group datas ->
+            for data in datas |> List.truncate 4 do
+                let main = richText data.MainDescription
+
+                let mapping =
+                    data.TypeMapping |> List.map richText |> List.filter (String.IsNullOrWhiteSpace >> not)
+
+                signatures.Add(String.Join("\n", main :: mapping))
+
+                match documentation data.XmlDoc with
+                | "" -> ()
+                | d when not (docs.Contains d) -> docs.Add d
+                | _ -> ()
+
+            if datas.Length > 4 then
+                signatures.Add($"(+{datas.Length - 4} overloads)")
+        | ToolTipElement.CompositionError e -> signatures.Add e
+        | ToolTipElement.None -> ()
+
+    String.Join("\n", signatures), String.Join("\n\n", docs |> Seq.truncate 1)
+
+//-------------------------------------------------------------------------------------------------
+// Completion kinds
+//-------------------------------------------------------------------------------------------------
+
+let private kindOf (glyph: FSharpGlyph) =
+    match glyph with
+    | FSharpGlyph.Class -> "type"
+    | FSharpGlyph.Constant -> "constant"
+    | FSharpGlyph.Delegate -> "delegate"
+    | FSharpGlyph.Enum -> "enum"
+    | FSharpGlyph.EnumMember -> "enumMember"
+    | FSharpGlyph.Event -> "event"
+    | FSharpGlyph.Exception -> "exception"
+    | FSharpGlyph.Field -> "field"
+    | FSharpGlyph.Interface -> "interface"
+    | FSharpGlyph.Method
+    | FSharpGlyph.OverridenMethod
+    | FSharpGlyph.ExtensionMethod -> "method"
+    | FSharpGlyph.Module -> "module"
+    | FSharpGlyph.NameSpace -> "namespace"
+    | FSharpGlyph.Property -> "property"
+    | FSharpGlyph.Struct -> "struct"
+    | FSharpGlyph.Typedef
+    | FSharpGlyph.Type -> "type"
+    | FSharpGlyph.Union -> "union"
+    | FSharpGlyph.Variable -> "variable"
+    | FSharpGlyph.TypeParameter -> "typeParameter"
+    | FSharpGlyph.Error -> "other"
+
+let private directives =
+    [|
+        "r", "Reference an assembly or a NuGet package: #r \"nuget: Package, 1.0\""
+        "load", "Load and run a source file: #load \"file.fsx\""
+        "I", "Add a folder to the search path for #r and #load"
+        "time", "Show the time each submission takes: #time \"on\""
+        "help", "Show help"
+        "nowarn", "Turn off a warning: #nowarn \"40\""
+        "warnon", "Turn on a warning"
+        "i", "Add a NuGet package source: #i \"nuget: https://source\""
+        "cd", "Change the folder for relative paths in #r and #load"
+        "clear", "Clear the window"
+        "quit", "End the session"
+        "help", "Show help for directives and fsi"
+    |]
+    |> Array.distinctBy fst
+
+//-------------------------------------------------------------------------------------------------
+// The session
+//-------------------------------------------------------------------------------------------------
+
+type private Job = unit -> unit
+
+/// A thread with a queue: jobs run one at a time, in order.
+[<Sealed>]
+type private Worker(name: string, apartment: ApartmentState, stackSize: int) =
+    let jobs = new BlockingCollection<Job>()
+
+    let thread =
+        Thread(
+            (fun () ->
+                for job in jobs.GetConsumingEnumerable() do
+                    try
+                        job ()
+                    with e ->
+                        Log.exn name e),
+            stackSize,
+            Name = name,
+            IsBackground = true
+        )
+
+    do
+        if RuntimeInformation.IsOSPlatform OSPlatform.Windows then
+            thread.SetApartmentState apartment
+
+        thread.Start()
+
+    member _.Run(f: unit -> 'T) : Task<'T> =
+        let completion = TaskCompletionSource<'T>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+        jobs.Add(fun () ->
+            try
+                completion.TrySetResult(f ()) |> ignore
+            with e ->
+                completion.TrySetException(stripReflection e) |> ignore)
+
+        completion.Task
+
+/// Startup files the window passes as --use: or --load:, which a hosted session does not run itself.
+let private splitStartupFiles (args: string[]) =
+    let isStartup (a: string) =
+        a.StartsWith("--use:", StringComparison.OrdinalIgnoreCase)
+        || a.StartsWith("--load:", StringComparison.OrdinalIgnoreCase)
+
+    let files =
+        args
+        |> Array.filter isStartup
+        |> Array.map (fun a ->
+            let i = a.IndexOf ':'
+            let kind = a.Substring(2, i - 2).ToLowerInvariant()
+            kind, a.Substring(i + 1).Trim('"'))
+
+    files, args |> Array.filter (isStartup >> not)
+
+[<Sealed>]
+type HostSession(arguments: string[], output: OutputChannel) =
+    let evaluation = Worker("FSI evaluation", ApartmentState.STA, 64 * 1024 * 1024)
+    let service = Worker("FSI language service", ApartmentState.MTA, 16 * 1024 * 1024)
+    let registry = Values.Registry()
+    let echo = new EchoWriter()
+    let echoErrors = new EchoWriter()
+    let collected = ResizeArray<ValueInfo>()
+    let interruptGate = obj ()
+    let mutable current: CancellationTokenSource = null
+    let mutable session: FsiEvaluationSession = Unchecked.defaultof<_>
+    let mutable lastCompletions: struct (int * DeclarationListItem[]) = struct (0, [||])
+    let mutable nextListId = 0
+    let startupFiles, sessionArguments = splitStartupFiles arguments
+
+    let isUserBinding (evaluation: EvaluationEventArgs) =
+        match evaluation.Symbol with
+        | :? FSharpMemberOrFunctionOrValue as value -> not value.IsCompilerGenerated
+        | _ -> true
+
+    let formatType (fsharpType: FSharpType) (context: FSharpDisplayContext) (fallback: Type) =
+        try
+            fsharpType.Format(context.WithShortTypeNames true)
+        with _ ->
+            TypeNames.format fallback
+
+    let create () =
+        let watch = Stopwatch.StartNew()
+        let config = FsiEvaluationSession.GetDefaultConfiguration(FSharp.Compiler.Interactive.Settings.fsi, true)
+
+        config.OnEvaluation.Add(fun e ->
+            match e.FsiValue with
+            | Some value when isUserBinding e ->
+                let typeName = formatType value.FSharpType e.SymbolUse.DisplayContext value.ReflectionType
+                lock collected (fun () -> collected.Add(Values.describe registry e.Name value.ReflectionValue value.ReflectionType typeName))
+            | _ -> ())
+
+        // --noninteractive: the session does not wrap evaluation in ControlledExecution itself,
+        // which this host does, and which cannot be nested.
+        let argv =
+            [| "fsi.exe"; "--noninteractive"; "--nologo"; "--gui-"; yield! sessionArguments |]
+
+        Log.write $"""creating session: {String.Join(" ", argv)}"""
+        session <- FsiEvaluationSession.Create(config, argv, new StringReader(""), echo, echoErrors, collectible = false)
+
+        // The first submission compiles a lot of the compiler; do it now rather than on the user's.
+        session.EvalInteractionNonThrowing("do ()", InputFileName) |> ignore
+        echo.Take() |> ignore
+
+        let startupDiagnostics = ResizeArray<Diagnostic>()
+
+        for kind, file in startupFiles do
+            let code =
+                if kind = "use" then
+                    try File.ReadAllText file with e -> $"printfn \"%%s\" {verbatim e.Message}"
+                else
+                    $"#load {verbatim file}"
+
+            let _, ds = session.EvalInteractionNonThrowing(code, file)
+            startupDiagnostics.AddRange(diagnostics ds)
+
+        output.Flush()
+        let startupOutput = echo.Take() + echoErrors.Take()
+        lock collected collected.Clear
+        Log.write $"session ready in {watch.ElapsedMilliseconds} ms"
+        watch.Elapsed.TotalMilliseconds, startupOutput, startupDiagnostics.ToArray()
+
+    let ready = evaluation.Run create
+
+    // Warm the language service up too: the first completion list otherwise takes seconds.
+    do
+        task {
+            try
+                let! _ = ready
+
+                do!
+                    service.Run(fun () ->
+                        let parse, check, _ = session.ParseAndCheckInteraction("List.ma")
+                        check.GetDeclarationListInfo(Some parse, 1, "List.ma", QuickParse.GetPartialLongNameEx("List.ma", 6)) |> ignore)
+            with e ->
+                Log.exn "warm-up" e
+        }
+        |> ignore
+
+    /// Runs on the language service thread once the session exists.
+    let onService (f: unit -> 'T) =
+        service.Run(fun () ->
+            ready.Wait()
+            f ())
+
+    let samePath (a: string) (b: string) =
+        String.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)
+
+    let execute (request: ExecuteRequest) =
+        let watch = Stopwatch.StartNew()
+        echo.Take() |> ignore
+        echoErrors.Take() |> ignore
+        lock collected collected.Clear
+
+        // Relative #load, #r and file paths resolve against the script's folder, as when it runs.
+        if not (String.IsNullOrWhiteSpace request.directory) && Directory.Exists request.directory then
+            if not (samePath request.directory (Directory.GetCurrentDirectory())) then
+                try
+                    Directory.SetCurrentDirectory request.directory
+                with e ->
+                    Log.exn "cd" e
+
+            session.EvalInteractionNonThrowing($"#silentCd {verbatim request.directory}", InputFileName) |> ignore
+            echo.Take() |> ignore
+
+        let hasSource = not (String.IsNullOrEmpty request.sourcePath) && request.startLine > 0
+
+        let text =
+            String.Join(
+                "\n",
+                [
+                    if request.debugBreak then "#dbgbreak"
+                    if hasSource then $"# {request.startLine} {verbatim request.sourcePath}"
+                    request.code
+                ]
+            )
+
+        let scriptName = if hasSource then request.sourcePath else InputFileName
+        let cancellation = new CancellationTokenSource()
+        lock interruptGate (fun () -> current <- cancellation)
+
+        let mutable outcome: Choice<FsiValue option, exn> * FSharpDiagnostic[] = Choice1Of2 None, [||]
+        let mutable cancelled = false
+
+        try
+            try
+                System.Runtime.ControlledExecution.Run(
+                    (fun () -> outcome <- session.EvalInteractionNonThrowing(text, scriptName, cancellation.Token)),
+                    cancellation.Token
+                )
+            with
+            | :? OperationCanceledException
+            | :? ThreadInterruptedException -> cancelled <- true
+            | e when cancellation.IsCancellationRequested -> cancelled <- true
+        finally
+            lock interruptGate (fun () -> current <- null)
+            cancellation.Dispose()
+
+        output.Flush()
+        let result, ds = outcome
+        let ds = diagnostics ds
+        let hasErrors = ds |> Array.exists (fun d -> d.severity = Severity.Error)
+
+        let error =
+            match result with
+            | Choice2Of2 e when not hasErrors && not cancelled ->
+                match stripReflection e with
+                | :? OperationCanceledException -> Unchecked.defaultof<ErrorInfo>
+                | :? FsiCompilationException -> Unchecked.defaultof<ErrorInfo>
+                | e -> errorInfo e
+            | _ -> Unchecked.defaultof<ErrorInfo>
+
+        let cancelled = cancelled || (match result with Choice2Of2 e -> (stripReflection e :? OperationCanceledException) | _ -> false)
+
+        // Text F# Interactive printed to its error stream, other than diagnostics it also returned,
+        // goes to the window's error output.
+        match echoErrors.Take() with
+        | "" -> ()
+        | text when ds.Length = 0 && isMissing error -> output.Write("err", text)
+        | _ -> ()
+
+        output.Flush()
+
+        let values = lock collected (fun () -> collected.ToArray())
+
+        {
+            success = not hasErrors && isMissing error && not cancelled
+            cancelled = cancelled
+            diagnostics = ds
+            error = error
+            echo = echo.Take()
+            values = values
+            elapsedMilliseconds = watch.Elapsed.TotalMilliseconds
+            workingDirectory = Directory.GetCurrentDirectory()
+            outputSequence = output.Sequence
+        }
+
+    let lines (code: string) = (normalize code).Split('\n')
+
+    let lineAt (code: string) (line: int) =
+        let all = lines code
+        if line >= 0 && line < all.Length then all[line] else ""
+
+    member _.Ready = ready
+
+    member _.Initialize() : Task<InitializeResult> =
+        task {
+            let! elapsed, startupOutput, startupDiagnostics = ready
+            let compiler = typeof<FsiEvaluationSession>.Assembly
+
+            let version =
+                match compiler.GetCustomAttribute<AssemblyInformationalVersionAttribute>() with
+                | null -> string (compiler.GetName().Version)
+                | a -> a.InformationalVersion.Split('+')[0]
+
+            let core = typeof<list<int>>.Assembly.GetName().Version
+
+            return
+                {
+                    processId = Environment.ProcessId
+                    runtime = RuntimeInformation.FrameworkDescription
+                    architecture = string RuntimeInformation.ProcessArchitecture
+                    compilerVersion = version
+                    languageVersion = $"{core.Major}.{core.Minor}"
+                    workingDirectory = Directory.GetCurrentDirectory()
+                    startupMilliseconds = elapsed
+                    startupOutput = startupOutput
+                    startupDiagnostics = startupDiagnostics
+                }
+        }
+
+    member _.Execute(request: ExecuteRequest) : Task<ExecuteResult> =
+        if isNull request.code then
+            invalidArg "code" "'code' is required."
+
+        // Jobs run in order and the session's creation was the first, so this runs after it; if
+        // creation failed, the submission fails with the same error.
+        evaluation.Run(fun () ->
+            if ready.IsFaulted then raise (stripReflection ready.Exception)
+            execute request)
+
+    /// Stops the submission that is running; false when none is.
+    member _.Interrupt() : InterruptResult =
+        lock interruptGate (fun () ->
+            match current with
+            | null -> { interrupted = false }
+            | cancellation ->
+                try
+                    cancellation.Cancel()
+                with e ->
+                    Log.exn "interrupt" e
+
+                { interrupted = true })
+
+    member _.Complete(position: TextPosition) : Task<CompletionList> =
+        onService (fun () ->
+            let lineText = lineAt position.code position.line
+            let before = lineText.Substring(0, min position.column lineText.Length)
+
+            if before.TrimStart().StartsWith("#", StringComparison.Ordinal) && not (before.Contains " ") then
+                {
+                    listId = 0
+                    items = directives |> Array.mapi (fun i (name, _) -> { label = "#" + name; insertText = "#" + name; kind = "keyword"; index = -1 - i })
+                }
+            else
+                let parse, check, _ = session.ParseAndCheckInteraction(normalize position.code)
+                let partial = QuickParse.GetPartialLongNameEx(lineText, position.column - 1)
+                let decls = check.GetDeclarationListInfo(Some parse, position.line + 1, lineText, partial)
+                nextListId <- nextListId + 1
+                lastCompletions <- struct (nextListId, decls.Items)
+
+                let items =
+                    decls.Items
+                    |> Array.mapi (fun i item ->
+                        {
+                            label = item.NameInList
+                            insertText = item.NameInCode
+                            kind = kindOf item.Glyph
+                            index = i
+                        })
+
+                let keywords =
+                    if partial.QualifyingIdents.IsEmpty && not decls.IsForType then
+                        FSharpKeywords.KeywordsWithDescription
+                        |> List.filter (fun (k, _) -> Char.IsLetter k[0])
+                        |> List.mapi (fun i (k, _) -> { label = k; insertText = k; kind = "keyword"; index = -1000 - i })
+                        |> List.toArray
+                    else
+                        [||]
+
+                let known = HashSet(items |> Seq.map _.label)
+                { listId = nextListId; items = Array.append items (keywords |> Array.filter (fun k -> not (known.Contains k.label))) })
+
+    member _.CompletionDetail(request: CompletionDetailRequest) : Task<QuickInfoResult> =
+        onService (fun () ->
+            let tip signature documentation =
+                { signature = signature; documentation = documentation; startColumn = 0; endColumn = 0 }
+
+            match request.index with
+            | i when i <= -1000 ->
+                let keyword, description = FSharpKeywords.KeywordsWithDescription |> List.filter (fun (k, _) -> Char.IsLetter k[0]) |> List.item (-1000 - i)
+                tip keyword description
+            | i when i < 0 ->
+                let name, description = directives[-1 - i]
+                tip ("#" + name) description
+            | i ->
+                let struct (listId, items) = lastCompletions
+
+                if listId = request.listId && i < items.Length then
+                    let signature, doc = renderTip items[i].Description
+                    tip signature doc
+                else
+                    tip "" "")
+
+    member _.QuickInfo(position: TextPosition) : Task<QuickInfoResult> =
+        onService (fun () ->
+            let lineText = lineAt position.code position.line
+
+            match QuickParse.GetCompleteIdentifierIsland false lineText position.column with
+            | None -> Unchecked.defaultof<QuickInfoResult>
+            | Some(island, endColumn, _) ->
+                let _, check, _ = session.ParseAndCheckInteraction(normalize position.code)
+
+                let names =
+                    island.Split('.') |> Array.map (fun n -> n.Trim('`')) |> Array.filter (String.IsNullOrEmpty >> not) |> List.ofArray
+
+                let signature, doc =
+                    match renderTip (check.GetToolTip(position.line + 1, endColumn, lineText, names, FSharpTokenTag.Identifier)) with
+                    | "", _ when FSharpKeywords.KeywordNames |> List.contains island -> renderTip (check.GetKeywordTooltip [ island ])
+                    | tip -> tip
+
+                if String.IsNullOrWhiteSpace signature then
+                    Unchecked.defaultof<QuickInfoResult>
+                else
+                    {
+                        signature = signature
+                        documentation = doc
+                        // Only the identifier under the mouse, not the names that qualify it.
+                        startColumn = max 0 (endColumn - (island.Split('.') |> Array.last).Length)
+                        endColumn = endColumn
+                    })
+
+    member _.Check(code: string) : Task<Diagnostic[]> =
+        onService (fun () ->
+            let parse, check, _ = session.ParseAndCheckInteraction(normalize code)
+            diagnostics (Seq.append parse.Diagnostics check.Diagnostics))
+
+    member _.Expand(handle: int) : Task<ValueInfo[]> =
+        Task.Run(fun () ->
+            match registry.TryGet handle with
+            | ValueSome(struct (value, t)) -> Values.children registry value t
+            | ValueNone -> [||])
+
+    member _.Table(handle: int) : Task<TableResult> =
+        Task.Run(fun () ->
+            match registry.TryGet handle with
+            | ValueSome(struct (value, t)) -> Values.table value t 1000
+            | ValueNone -> { columns = [||]; rows = [||]; total = 0 })
+
+    member _.Variables() : Task<ValueInfo[]> =
+        task {
+            let! _ = ready
+
+            return
+                session.GetBoundValues()
+                |> List.map (fun bound ->
+                    let value = bound.Value
+                    let typeName = formatType value.FSharpType FSharpDisplayContext.Empty value.ReflectionType
+                    Values.describe registry bound.Name value.ReflectionValue value.ReflectionType typeName)
+                |> List.sortBy (fun v -> if v.name = "it" then 1 else 0)
+                |> List.toArray
+        }
+
+    /// What F# Interactive printed to its error stream during startup, for a session that failed to start.
+    member _.StartupErrors = echoErrors.Take()

@@ -1,0 +1,68 @@
+/// The text F# Interactive prints for what code declared ("val x: int = 1", "type T = ..."), cut
+/// into one item per declaration, and small text helpers for the window.
+module FSharp.Interactive.Logic.Echo
+
+open System
+open System.Text.RegularExpressions
+
+type EchoItem =
+    {
+        /// The item's text; continuation lines keep their indentation.
+        Text: string
+        /// The bound name for a `val` item, else null.
+        ValueName: string
+    }
+
+let private valPattern = Regex(@"^val\s+(?:(?:mutable|inline|private|internal)\s+)*(``[^`]+``|[^\s:<(]+)", RegexOptions.Compiled)
+
+/// `val it: unit = ()` says nothing: it follows every printfn.
+let private isUnitIt (text: string) =
+    text.Trim() = "val it: unit = ()"
+
+let split (echo: string) : EchoItem list =
+    if String.IsNullOrWhiteSpace echo then
+        []
+    else
+        let lines = echo.Replace("\r\n", "\n").TrimEnd('\n').Split('\n')
+        let items = Collections.Generic.List<string list>()
+
+        for line in lines do
+            if items.Count = 0 || (line.Length > 0 && not (Char.IsWhiteSpace line[0])) then
+                items.Add [ line ]
+            else
+                items[items.Count - 1] <- line :: items[items.Count - 1]
+
+        [
+            for item in items do
+                let text = String.Join(Environment.NewLine, List.rev item |> List.map _.TrimEnd())
+
+                if not (String.IsNullOrWhiteSpace text) && not (isUnitIt text) then
+                    let m = valPattern.Match text
+                    { Text = text; ValueName = (if m.Success then m.Groups[1].Value.Trim('`') else null) }
+        ]
+
+/// "12 ms", "1.3 s", "2 min 5 s".
+let elapsed (milliseconds: float) =
+    if milliseconds < 1.0 then "<1 ms"
+    elif milliseconds < 1000.0 then $"{int (Math.Round milliseconds)} ms"
+    elif milliseconds < 60000.0 then (milliseconds / 1000.0).ToString("0.0", Globalization.CultureInfo.InvariantCulture) + " s"
+    else
+        let total = int (milliseconds / 1000.0)
+        $"{total / 60} min {total % 60} s"
+
+/// "Script.fsx:12" or "Script.fsx:12-18" (1-based lines).
+let origin (path: string) (firstLine: int) (lastLine: int) =
+    let name = IO.Path.GetFileName path
+    if lastLine > firstLine then $"{name}:{firstLine}–{lastLine}" else $"{name}:{firstLine}"
+
+/// The first line of `text`, shortened to `max` characters.
+let summary (max: int) (text: string) =
+    if String.IsNullOrEmpty text then
+        ""
+    else
+        let line =
+            let t = text.Replace("\r\n", "\n").Trim()
+            let i = t.IndexOf '\n'
+            if i >= 0 then t.Substring(0, i).TrimEnd() + " …" else t
+
+        if line.Length > max then line.Substring(0, max - 1) + "…" else line

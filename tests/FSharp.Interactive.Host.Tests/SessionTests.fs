@@ -1,0 +1,147 @@
+module FSharp.Interactive.Host.Tests.SessionTests
+
+open System
+open System.Diagnostics
+open System.IO
+open System.Threading
+open Xunit
+
+open FSharp.Interactive.Protocol
+open FSharp.Interactive.Host.Tests.Harness
+
+type SessionTests(fixture: SessionFixture) =
+    let s = fixture.Get
+
+    interface IClassFixture<SessionFixture>
+
+    [<Fact>]
+    member _.``an expression binds it and is echoed``() =
+        let r = s.Run "1 + 1"
+        Assert.True(r.success, sprintf "%A" r)
+        Assert.Equal("2", (s.Value(r, "it")).text)
+        Assert.Contains("val it: int = 2", r.echo)
+
+    [<Fact>]
+    member _.``let bindings come back as values with types``() =
+        let r = s.Run "let xs = [1; 2; 3]"
+        let xs = s.Value(r, "xs")
+        Assert.Equal("int list", xs.typeName)
+        Assert.Equal(3, xs.count)
+        let rows = wait (s.Expand xs.handle)
+        Assert.Equal<string[]>([| "[0]"; "[1]"; "[2]" |], rows |> Array.map _.name)
+
+    [<Fact>]
+    member _.``types declared in the session expand``() =
+        let r = s.Run "type P = { X: int; Name: string }\nlet p = { X = 1; Name = \"a\" }"
+        Assert.True(r.success, sprintf "%A" r.diagnostics)
+        Assert.Contains("type P", r.echo)
+        let p = s.Value(r, "p")
+        Assert.Equal("P", p.typeName)
+        let rows = wait (s.Expand p.handle)
+        Assert.Equal<string[]>([| "X"; "Name" |], rows |> Array.map _.name)
+
+    [<Fact>]
+    member _.``a compile error is a diagnostic, not an exception``() =
+        let r = s.Run "let y = undefinedThing + 1"
+        Assert.False r.success
+        Assert.True(isNull (box r.error))
+        let d = Assert.Single(r.diagnostics |> Array.filter (fun d -> d.severity = "error"))
+        Assert.Equal(39, d.code)
+        Assert.Equal(1, d.startLine)
+        Assert.Equal(8, d.startColumn)
+
+    [<Fact>]
+    member _.``an exception is reported with its message``() =
+        // A bare `failwith "boom"` is a value restriction error, as in dotnet fsi.
+        let r = s.Run "(failwith \"boom\" : unit)"
+        Assert.False r.success
+        Assert.Equal("boom", r.error.message)
+        Assert.Contains("boom", r.error.text)
+
+    [<Fact>]
+    member _.``code sent from a file reports diagnostics in the file``() =
+        let dir = Path.GetTempPath()
+        let path = Path.Combine(dir, "Script.fsx")
+        let r = s.RunFrom("let a = 1\nlet b = nope", path, 10, dir)
+        let d = r.diagnostics |> Array.find (fun d -> d.severity = "error")
+        Assert.Equal(path, d.fileName)
+        Assert.Equal(11, d.startLine)
+
+    [<Fact>]
+    member _.``code sent from a file sees its folder``() =
+        let dir = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\')
+        let r = s.RunFrom("let here = __SOURCE_DIRECTORY__", Path.Combine(dir, "Script.fsx"), 1, dir)
+        Assert.True(r.success, sprintf "%A" r.diagnostics)
+        let escaped = dir.Replace("\\", "\\\\")
+        Assert.Equal("\"" + escaped + "\"", (s.Value(r, "here")).text)
+        Assert.Equal(dir, r.workingDirectory.TrimEnd('\\'))
+
+    [<Fact>]
+    member _.``the fsi object is there``() =
+        let r = s.Run "fsi.PrintWidth"
+        Assert.True(r.success, sprintf "%A" r.diagnostics)
+
+    [<Fact>]
+    member _.``completion sees the session's bindings``() =
+        s.Run "let myCompletionValue = 42" |> ignore
+        let list = wait (s.Complete { code = "myComp"; line = 0; column = 6 })
+        Assert.Contains("myCompletionValue", list.items |> Array.map _.label)
+
+        let members = wait (s.Complete { code = "List."; line = 0; column = 5 })
+        let map = members.items |> Array.find (fun i -> i.label = "map")
+        Assert.Equal("method", map.kind)
+        let detail = wait (s.CompletionDetail { listId = members.listId; index = map.index })
+        Assert.Contains("map", detail.signature)
+        Assert.False(String.IsNullOrWhiteSpace detail.documentation, "no documentation for List.map")
+
+    [<Fact>]
+    member _.``quick info``() =
+        let info = wait (s.QuickInfo { code = "List.map id [1]"; line = 0; column = 6 })
+        Assert.Contains("map", info.signature)
+        Assert.Equal(5, info.startColumn)
+        Assert.Equal(8, info.endColumn)
+
+    [<Fact>]
+    member _.``check reports type errors as you type``() =
+        let ds = wait (s.Check "let x: int = \"s\"")
+        Assert.Contains(ds, fun d -> d.code = 1)
+
+    [<Fact>]
+    member _.``variables list the bindings``() =
+        s.Run "let listedVariable = \"v\"" |> ignore
+        let vars = wait (s.Variables())
+        let v = vars |> Array.find (fun v -> v.name = "listedVariable")
+        Assert.Equal("string", v.typeName)
+
+    [<Fact>]
+    member _.``tables of records``() =
+        let r = s.Run "type R = { A: int; B: string }\nlet rs = [ { A = 1; B = \"x\" }; { A = 2; B = \"y\" } ]"
+        let rs = s.Value(r, "rs")
+        Assert.True rs.tabular
+        let t = wait (s.Table rs.handle)
+        Assert.Equal<string[]>([| "A"; "B" |], t.columns)
+        Assert.Equal<string[]>([| "2"; "y" |], t.rows[1])
+
+/// Interrupts get a session of their own: an aborted submission must not disturb the other tests.
+type InterruptTests() =
+
+    [<Fact>]
+    member _.``an endless loop can be interrupted and the session goes on``() =
+        let s = TestSession()
+        s.Run "do ()" |> ignore
+        let running = s.Execute { code = "while true do ()"; sourcePath = null; startLine = 0; directory = null; debugBreak = false }
+        Thread.Sleep 1500
+        Assert.True((s.Interrupt()).interrupted)
+        let watch = Stopwatch.StartNew()
+        let r = wait running
+        Assert.True(r.cancelled, sprintf "%A" r)
+        Assert.True(watch.ElapsedMilliseconds < 5000L, $"interrupt took {watch.ElapsedMilliseconds} ms")
+        let after = s.Run "40 + 2"
+        Assert.True(after.success, sprintf "%A" after)
+        Assert.Equal("42", (s.Value(after, "it")).text)
+
+    [<Fact>]
+    member _.``nothing to interrupt``() =
+        let s = TestSession()
+        s.Run "do ()" |> ignore
+        Assert.False((s.Interrupt()).interrupted)

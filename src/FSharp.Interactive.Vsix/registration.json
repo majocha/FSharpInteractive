@@ -1,0 +1,85 @@
+{
+  "categories": {
+    "languages.fsharp.modernInteractive": {
+      "title": "F# Interactive (Modern)",
+      "description": "The F# Interactive window of the F# Interactive (Modern) extension.",
+      "additionalKeywords": [ "F#", "fsharp", "fsi", "interactive", "REPL", "script", "fsx" ]
+    }
+  },
+  "properties": {
+    "languages.fsharp.modernInteractive.replaceBuiltIn": {
+      "type": "boolean",
+      "default": true,
+      "title": "Replace the built-in F# Interactive",
+      "description": "Alt+Enter, Alt+', Ctrl+Alt+F, Debug In Interactive and the Execute In Interactive menu items use this window. When off, they use the built-in F# Interactive, and this window has its own commands.",
+      "order": 0,
+      "additionalKeywords": [ "Alt+Enter", "send to interactive", "execute in interactive" ]
+    },
+    "languages.fsharp.modernInteractive.sendWithoutSelection": {
+      "type": "string",
+      "default": "block",
+      "enum": [ "block", "line" ],
+      "enumItemLabels": [ "The declaration at the caret", "The line at the caret" ],
+      "title": "Without a selection, Alt+Enter sends",
+      "description": "The declaration is the top-level block around the caret: a let, a type, an expression, with its attributes and comments.",
+      "order": 1
+    },
+    "languages.fsharp.modernInteractive.moveCaretAfterSend": {
+      "type": "boolean",
+      "default": true,
+      "title": "Move the caret to the next code after sending without a selection",
+      "description": "Press Alt+Enter again to send the next declaration.",
+      "order": 2
+    },
+    "languages.fsharp.modernInteractive.inlineResults": {
+      "type": "boolean",
+      "default": true,
+      "title": "Show results in the editor",
+      "description": "After you send code from an F# file, its result or error shows at the end of the code.",
+      "order": 3
+    },
+    "languages.fsharp.modernInteractive.enterRuns": {
+      "type": "boolean",
+      "default": true,
+      "title": "Enter runs complete input",
+      "description": "When off, Enter always adds a line, and Ctrl+Enter runs the input.",
+      "order": 4
+    },
+    "languages.fsharp.modernInteractive.showTimings": {
+      "type": "boolean",
+      "default": true,
+      "title": "Show how long each input ran",
+      "order": 5
+    },
+    "languages.fsharp.modernInteractive.scriptDebugging": {
+      "type": "boolean",
+      "default": true,
+      "title": "Compile for debugging (--debug+ --optimize-)",
+      "description": "Breakpoints in scripts work when the debugger is attached. Applies to the next session (Reset).",
+      "order": 10
+    },
+    "languages.fsharp.modernInteractive.startupScript": {
+      "type": "string",
+      "default": "",
+      "title": "Startup script",
+      "description": "An .fsx file that runs when a session starts (--use). Environment variables expand.",
+      "order": 11
+    },
+    "languages.fsharp.modernInteractive.sessionArguments": {
+      "type": "string",
+      "default": "",
+      "title": "More F# Interactive options",
+      "description": "Options as on the dotnet fsi command line, for example --langversion:preview --define:INTERACTIVE. Applies to the next session (Reset).",
+      "order": 12
+    },
+    "languages.fsharp.modernInteractive.maxOutputLines": {
+      "type": "integer",
+      "default": 5000,
+      "minimum": 100,
+      "maximum": 100000,
+      "title": "Lines of console output shown per input",
+      "description": "Longer output opens in an editor on request.",
+      "order": 13
+    }
+  }
+}

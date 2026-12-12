@@ -1,0 +1,123 @@
+<Project>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <!--
+    The Visual Studio side (docs/DESIGN.md): the tool window, the editor features and the commands.
+    It runs in devenv (net48). Scripts run in the host process (FSharp.Interactive.Host), which the
+    VSIX carries in its Host folder.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>FSharp.Interactive.Vsix</AssemblyName>
+    <RootNamespace>FSharp.Interactive</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <GeneratePkgDefFile>true</GeneratePkgDefFile>
+    <UseCodebase>true</UseCodebase>
+    <IncludeAssemblyInVSIXContainer>true</IncludeAssemblyInVSIXContainer>
+    <IncludeDebugSymbolsInVSIXContainer>true</IncludeDebugSymbolsInVSIXContainer>
+    <IncludeDebugSymbolsInLocalVSIXDeployment>true</IncludeDebugSymbolsInLocalVSIXDeployment>
+    <IncludeCopyLocalReferencesInVSIXContainer>false</IncludeCopyLocalReferencesInVSIXContainer>
+    <VsixType>v3</VsixType>
+    <DeployExtension>false</DeployExtension>
+    <TargetVSVersion>18.0</TargetVSVersion>
+    <VSSDKTargetPlatformRegRootSuffix>Exp</VSSDKTargetPlatformRegRootSuffix>
+    <StartAction>Program</StartAction>
+    <StartProgram>$(DevEnvDir)devenv.exe</StartProgram>
+    <StartArguments>/RootSuffix Exp /Log</StartArguments>
+    <!-- MSB3277: VS SDK packages declare v10 dependencies that are not shipped; devenv supplies them. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+    <!-- 44: obsolete VS APIs that are still the documented way. 3370: ref cell operators in interop code. -->
+    <NoWarn>$(NoWarn);44;3370</NoWarn>
+    <HostPublishDir>$(MSBuildThisFileDirectory)..\..\artifacts\host\$(Configuration)\</HostPublishDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Protocol.fs" Link="Shared\Protocol.fs" />
+    <Compile Include="Logic\Lexer.fs" />
+    <Compile Include="Logic\Submission.fs" />
+    <Compile Include="Logic\Blocks.fs" />
+    <Compile Include="Logic\Terminal.fs" />
+    <Compile Include="Logic\History.fs" />
+    <Compile Include="Logic\Echo.fs" />
+    <Compile Include="Log.fs" />
+    <Compile Include="Settings.fs" />
+    <Compile Include="HostConnection.fs" />
+    <Compile Include="Session.fs" />
+    <Compile Include="Editor\ContentType.fs" />
+    <Compile Include="Editor\Completion.fs" />
+    <Compile Include="Ui\Palette.fs" />
+    <Compile Include="Ui\Controls.fs" />
+    <Compile Include="Ui\ValueTree.fs" />
+    <Compile Include="Ui\CellView.fs" />
+    <Compile Include="Ui\InputEditor.fs" />
+    <Compile Include="Ui\InteractiveControl.fs" />
+    <Compile Include="Ui\ToolWindow.fs" />
+    <Compile Include="Editor\InlineResults.fs" />
+    <Compile Include="Commands.fs" />
+    <Compile Include="Package.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <VSCTCompile Include="FSharpInteractive.vsct">
+      <ResourceName>Menus.ctmenu</ResourceName>
+    </VSCTCompile>
+    <None Include="source.extension.vsixmanifest">
+      <SubType>Designer</SubType>
+    </None>
+    <Content Include="registration.json">
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+    <Content Include="Resources\icon.png">
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+    <Content Include="..\..\LICENSE" Link="LICENSE">
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.VisualStudio.SDK" ExcludeAssets="runtime" />
+    <PackageReference Include="StreamJsonRpc" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" PrivateAssets="all" />
+    <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Design" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+  <Import Project="$(VSToolsPath)\VSSDK\Microsoft.VsSDK.targets" />
+
+  <!-- The manifest's Identity Version comes from this target (Directory.Build.targets). -->
+  <Target Name="GetVsixVersion" DependsOnTargets="SetGitVersion" Returns="$(Version)" />
+
+  <!--
+    The host process goes into the VSIX's Host folder: a framework-dependent publish of
+    FSharp.Interactive.Host, which runs on the newest installed .NET (RollForward LatestMajor).
+  -->
+  <Target Name="PublishHost" BeforeTargets="GetVsixSourceItems">
+    <!-- Restore in its own evaluation, as dotnet build -restore does. -->
+    <MSBuild Projects="..\FSharp.Interactive.Host\FSharp.Interactive.Host.fsproj"
+             Targets="Restore"
+             Properties="Configuration=$(Configuration);HostRestore=true" />
+    <MSBuild Projects="..\FSharp.Interactive.Host\FSharp.Interactive.Host.fsproj"
+             Targets="Publish"
+             Properties="Configuration=$(Configuration);PublishDir=$(HostPublishDir);SelfContained=false;_IsPublishing=true" />
+    <ItemGroup>
+      <!-- Of the XML documentation, only FSharp.Core's is used (Quick Info, completion). -->
+      <HostFile Include="$(HostPublishDir)**\*" Exclude="$(HostPublishDir)**\*.pdb;$(HostPublishDir)**\*.xml" />
+      <HostFile Include="$(HostPublishDir)FSharp.Core.xml" />
+      <VSIXSourceItem Include="@(HostFile)" VSIXSubPath="Host\%(RecursiveDir)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- VSSDK build tools declare the CSharp capability, which makes VS use the C# language service. -->
+  <ItemGroup>
+    <ProjectCapability Remove="CSharp" />
+  </ItemGroup>
+</Project>

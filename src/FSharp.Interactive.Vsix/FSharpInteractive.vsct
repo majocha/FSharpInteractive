@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Commands of F# Interactive (Modern). With the "replace the built-in F# Interactive" option on, the
+  old commands (Alt+Enter, Alt+', Ctrl+Alt+F, Debug In Interactive) also come here (Commands.fs), so
+  the editor's context menu needs only Run Script; the other two items show when the option is off.
+-->
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <Extern href="stdidcmd.h"/>
+  <Extern href="vsshlids.h"/>
+  <Include href="KnownImageIds.vsct"/>
+
+  <Commands package="guidFSharpInteractivePackage">
+    <Groups>
+      <Group guid="guidFSharpInteractiveCmdSet" id="EditorGroup" priority="0x0101">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_CTXT_CODEWIN"/>
+      </Group>
+    </Groups>
+
+    <Buttons>
+      <Button guid="guidFSharpInteractiveCmdSet" id="OpenWindow" priority="0x0100" type="Button">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1"/>
+        <Icon guid="ImageCatalogGuid" id="FSInteractiveWindow"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>F# Interactive (Modern)</ButtonText>
+          <CanonicalName>.FSharpInteractive.Open</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.Open</LocCanonicalName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidFSharpInteractiveCmdSet" id="RunScript" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Run"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Run Script in F# Interactive</ButtonText>
+          <CanonicalName>.FSharpInteractive.RunScript</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.RunScript</LocCanonicalName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidFSharpInteractiveCmdSet" id="SendToInteractive" priority="0x0101" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Send to F# Interactive</ButtonText>
+          <CanonicalName>.FSharpInteractive.Send</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.Send</LocCanonicalName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidFSharpInteractiveCmdSet" id="SendLine" priority="0x0102" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Send Line to F# Interactive</ButtonText>
+          <CanonicalName>.FSharpInteractive.SendLine</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.SendLine</LocCanonicalName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidFSharpInteractiveCmdSet" id="DebugInInteractive" priority="0x0103" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <Icon guid="ImageCatalogGuid" id="DebugSelection"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Debug in F# Interactive</ButtonText>
+          <CanonicalName>.FSharpInteractive.Debug</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.Debug</LocCanonicalName>
+        </Strings>
+      </Button>
+
+      <!-- No menu: for key bindings (Tools > Options > Keyboard). -->
+      <Button guid="guidFSharpInteractiveCmdSet" id="Reset" priority="0x0200" type="Button">
+        <CommandFlag>CommandWellOnly</CommandFlag>
+        <Strings>
+          <ButtonText>Reset F# Interactive</ButtonText>
+          <CanonicalName>.FSharpInteractive.Reset</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.Reset</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="Interrupt" priority="0x0201" type="Button">
+        <CommandFlag>CommandWellOnly</CommandFlag>
+        <Strings>
+          <ButtonText>Stop F# Interactive Code</ButtonText>
+          <CanonicalName>.FSharpInteractive.Stop</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.Stop</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="Clear" priority="0x0202" type="Button">
+        <CommandFlag>CommandWellOnly</CommandFlag>
+        <Strings>
+          <ButtonText>Clear F# Interactive</ButtonText>
+          <CanonicalName>.FSharpInteractive.Clear</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.Clear</LocCanonicalName>
+        </Strings>
+      </Button>
+      <!-- In the Command Window: FSharpInteractive.Evaluate printfn "hi" (alias it: alias fsi FSharpInteractive.Evaluate). -->
+      <Button guid="guidFSharpInteractiveCmdSet" id="Evaluate" priority="0x0203" type="Button">
+        <CommandFlag>CommandWellOnly</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Evaluate in F# Interactive</ButtonText>
+          <CanonicalName>.FSharpInteractive.Evaluate</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.Evaluate</LocCanonicalName>
+        </Strings>
+      </Button>
+    </Buttons>
+  </Commands>
+
+  <Symbols>
+    <GuidSymbol name="guidFSharpInteractivePackage" value="{5d2f8c1a-3b7e-4f60-a9d4-8e1c7b3a2f55}"/>
+    <GuidSymbol name="guidFSharpInteractiveCmdSet" value="{3f0c9a6e-7d2b-4c1e-9b8a-5e4d3c2b1a09}">
+      <IDSymbol name="EditorGroup" value="0x1000"/>
+      <IDSymbol name="OpenWindow" value="0x0100"/>
+      <IDSymbol name="SendToInteractive" value="0x0101"/>
+      <IDSymbol name="SendLine" value="0x0102"/>
+      <IDSymbol name="RunScript" value="0x0103"/>
+      <IDSymbol name="DebugInInteractive" value="0x0104"/>
+      <IDSymbol name="Reset" value="0x0105"/>
+      <IDSymbol name="Interrupt" value="0x0106"/>
+      <IDSymbol name="Clear" value="0x0107"/>
+      <IDSymbol name="Evaluate" value="0x0108"/>
+    </GuidSymbol>
+  </Symbols>
+</CommandTable>

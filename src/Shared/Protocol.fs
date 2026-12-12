@@ -1,0 +1,241 @@
+/// The messages exchanged between the window (in devenv) and the host process that evaluates F#.
+/// Linked into both, so the two ends cannot drift apart. Transport: JSON-RPC (StreamJsonRpc,
+/// Newtonsoft formatter, header-delimited) over a named pipe the window creates a name for.
+/// Records are CLIMutable so the formatter can build them; field names are the wire names.
+/// Lines are 1-based and columns 0-based, as in the F# compiler, unless a field says otherwise.
+namespace FSharp.Interactive.Protocol
+
+open System
+
+module Methods =
+    // Window -> host requests.
+    [<Literal>]
+    let Initialize = "fsi/initialize"
+
+    [<Literal>]
+    let Execute = "fsi/execute"
+
+    [<Literal>]
+    let Interrupt = "fsi/interrupt"
+
+    [<Literal>]
+    let Complete = "fsi/complete"
+
+    [<Literal>]
+    let CompletionDetail = "fsi/completionDetail"
+
+    [<Literal>]
+    let QuickInfo = "fsi/quickInfo"
+
+    [<Literal>]
+    let Check = "fsi/check"
+
+    [<Literal>]
+    let Expand = "fsi/expand"
+
+    [<Literal>]
+    let Table = "fsi/table"
+
+    [<Literal>]
+    let Variables = "fsi/variables"
+
+    [<Literal>]
+    let Shutdown = "fsi/shutdown"
+
+    // Host -> window.
+    /// Notification: text the program wrote to the console.
+    [<Literal>]
+    let Output = "window/output"
+
+    /// Request: the program reads standard input; the window asks the user for a line.
+    [<Literal>]
+    let ReadLine = "window/readLine"
+
+module CommandLine =
+    [<Literal>]
+    let Pipe = "--pipe:"
+
+    [<Literal>]
+    let Parent = "--parent:"
+
+    /// Everything after this goes to the F# Interactive session as its command line.
+    [<Literal>]
+    let SessionArguments = "--"
+
+[<CLIMutable>]
+type Diagnostic =
+    {
+        /// "error", "warning" or "info".
+        severity: string
+        message: string
+        /// The FS number, e.g. 39 for FS0039. 0 when there is none.
+        code: int
+        fileName: string
+        startLine: int
+        startColumn: int
+        endLine: int
+        endColumn: int
+    }
+
+[<CLIMutable>]
+type InitializeResult =
+    {
+        processId: int
+        /// RuntimeInformation.FrameworkDescription, e.g. ".NET 11.0.1".
+        runtime: string
+        architecture: string
+        /// FSharp.Compiler.Service product version.
+        compilerVersion: string
+        /// The newest F# language version the compiler supports.
+        languageVersion: string
+        workingDirectory: string
+        /// Session creation and warm-up, in milliseconds.
+        startupMilliseconds: float
+        /// The session's own startup messages, such as the output of --use scripts.
+        startupOutput: string
+        /// Diagnostics of startup scripts (--use, --load), if any.
+        startupDiagnostics: Diagnostic[]
+    }
+
+[<CLIMutable>]
+type ExecuteRequest =
+    {
+        code: string
+        /// The file the code comes from, when the window sends a selection from an editor; else null.
+        sourcePath: string
+        /// The 1-based line of sourcePath where the code starts; 0 when there is no file.
+        startLine: int
+        /// The session changes to this directory first (as #silentCd), so that relative #load and
+        /// #r paths resolve as in the script; null to stay where it is.
+        directory: string
+        /// Break into the debugger before the code runs (#dbgbreak).
+        debugBreak: bool
+    }
+
+[<CLIMutable>]
+type ErrorInfo =
+    {
+        typeName: string
+        message: string
+        /// The exception's ToString(): message, inner exceptions and stack trace.
+        text: string
+    }
+
+/// A value, or a row of an expanded value. `handle` is 0 when there is nothing to expand.
+[<CLIMutable>]
+type ValueInfo =
+    {
+        /// A binding name, a field name, or an index such as "[3]".
+        name: string
+        /// The type as F# writes it, e.g. "int list".
+        typeName: string
+        /// A one-line preview.
+        text: string
+        handle: int
+        /// "record", "union", "tuple", "list", "array", "seq", "map", "set", "option", "string",
+        /// "primitive", "function", "exception", "object", "null", "more".
+        kind: string
+        /// Element count of a collection, -1 when unknown or not a collection.
+        count: int
+        /// The value is a collection whose items can be shown as a table.
+        tabular: bool
+    }
+
+[<CLIMutable>]
+type ExecuteResult =
+    {
+        /// Compiled and ran to completion: no error, no exception, not cancelled. Warnings do not count.
+        success: bool
+        cancelled: bool
+        diagnostics: Diagnostic[]
+        /// An exception that escaped the code; null otherwise.
+        error: ErrorInfo
+        /// What F# Interactive prints for the declarations: "val x: int = 42", "type T = ...".
+        echo: string
+        /// The values the code bound, in order, with "it" for an expression.
+        values: ValueInfo[]
+        elapsedMilliseconds: float
+        workingDirectory: string
+        /// The sequence number of the last output notification sent before this result: the
+        /// window shows the result after all output up to it.
+        outputSequence: int64
+    }
+
+[<CLIMutable>]
+type TextPosition =
+    {
+        code: string
+        /// 0-based line and column within code.
+        line: int
+        column: int
+    }
+
+[<CLIMutable>]
+type CompletionItem =
+    {
+        label: string
+        insertText: string
+        /// "method", "property", "field", "event", "type", "interface", "struct", "enum",
+        /// "enumMember", "union", "unionCase", "record", "exception", "delegate", "module",
+        /// "namespace", "keyword", "variable", "constant", "operator", "typeParameter", "other".
+        kind: string
+        /// Index into the host's last completion list, for fsi/completionDetail.
+        index: int
+    }
+
+[<CLIMutable>]
+type CompletionList =
+    {
+        items: CompletionItem[]
+        /// Identifies the list completionDetail looks the index up in.
+        listId: int
+    }
+
+[<CLIMutable>]
+type CompletionDetailRequest = { listId: int; index: int }
+
+[<CLIMutable>]
+type QuickInfoResult =
+    {
+        /// The signature lines, as F# code.
+        signature: string
+        documentation: string
+        /// 0-based start and end column of the identifier on the line.
+        startColumn: int
+        endColumn: int
+    }
+
+[<CLIMutable>]
+type HandleRequest = { handle: int }
+
+[<CLIMutable>]
+type TableResult =
+    {
+        columns: string[]
+        rows: string[][]
+        /// All items of the collection, when known; -1 otherwise.
+        total: int
+    }
+
+[<CLIMutable>]
+type OutputNotification =
+    {
+        /// "out" or "err".
+        stream: string
+        text: string
+        /// 1 for the first notification of the process, then 2, 3, ...
+        sequence: int64
+    }
+
+[<CLIMutable>]
+type InterruptResult = { interrupted: bool }
+
+module Severity =
+    [<Literal>]
+    let Error = "error"
+
+    [<Literal>]
+    let Warning = "warning"
+
+    [<Literal>]
+    let Info = "info"

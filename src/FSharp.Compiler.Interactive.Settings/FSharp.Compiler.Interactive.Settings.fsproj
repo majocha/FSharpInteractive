@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The `fsi` object that scripts see (fsi.AddPrinter, fsi.PrintWidth, fsi.CommandLineArgs).
+    FSharp.Compiler.Service looks for this assembly, by this name, next to itself and references it
+    from every script; the FSharp.Compiler.Service package does not include it. The three source
+    files are dotnet/fsharp's src/FSharp.Compiler.Interactive.Settings, unchanged (MIT, Microsoft).
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <AssemblyName>FSharp.Compiler.Interactive.Settings</AssemblyName>
+    <NoWarn>$(NoWarn);44;1182</NoWarn>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="fsiattrs.fs" />
+    <Compile Include="fsiaux.fsi" />
+    <Compile Include="fsiaux.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" VersionOverride="11.0.102" />
+  </ItemGroup>
+
+</Project>

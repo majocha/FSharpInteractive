@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The process that evaluates F#: an FsiEvaluationSession served over JSON-RPC (docs/DESIGN.md).
+    The VSIX carries its publish output under Host\ and starts it with `dotnet`. It targets the
+    current LTS and rolls forward to the newest installed runtime, so scripts run on the newest .NET.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RollForward>LatestMajor</RollForward>
+    <!-- FSharp.Core.xml next to FSharp.Core.dll: Quick Info and completion show its documentation. -->
+    <CopyDocumentationFilesFromPackages>true</CopyDocumentationFilesFromPackages>
+    <AssemblyName>FSharp.Interactive.Host</AssemblyName>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- 44: System.Runtime.ControlledExecution is obsolete; it is how F# Interactive stops runaway code too. -->
+    <NoWarn>$(NoWarn);44;57</NoWarn>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\Protocol.fs" Link="Shared\Protocol.fs" />
+    <Compile Include="Log.fs" />
+    <Compile Include="ConsoleCapture.fs" />
+    <Compile Include="TypeNames.fs" />
+    <Compile Include="Values.fs" />
+    <Compile Include="Session.fs" />
+    <Compile Include="Server.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FSharp.Interactive.Host.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" VersionOverride="11.0.102" />
+    <PackageReference Include="FSharp.Compiler.Service" />
+    <PackageReference Include="StreamJsonRpc" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FSharp.Compiler.Interactive.Settings\FSharp.Compiler.Interactive.Settings.fsproj" />
+  </ItemGroup>
+
+</Project>
