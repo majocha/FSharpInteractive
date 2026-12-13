@@ -85,6 +85,7 @@ type TerminalText(maxLines: int) =
     let mutable style = plain
     let mutable errorStyle = { plain with IsError = true }
     let mutable dropped = 0
+    let mutable clears = 0
     let mutable totalChars = 0L
     // An escape sequence split between two writes.
     let pending = StringBuilder()
@@ -160,6 +161,22 @@ type TerminalText(maxLines: int) =
                             current.Clear()
                             column <- 0
                         | _ -> ()
+                    | 'J' ->
+                        // Erase in display: the whole output of the cell (2, 3), or from the cursor (0).
+                        match body with
+                        | "2" | "3" ->
+                            dropped <- dropped + lines.Count
+                            lines.Clear()
+                            current.Clear()
+                            column <- 0
+                            clears <- clears + 1
+                        | "" | "0" -> if column < current.Count then current.RemoveRange(column, current.Count - column)
+                        | _ -> ()
+                    | 'H' | 'f' ->
+                        // Cursor position: only the line being written can change, so only its column counts.
+                        let parts = body.Split(';')
+                        let n = if parts.Length > 1 then (match Int32.TryParse parts[1] with | true, v -> max 1 v | _ -> 1) else 1
+                        column <- min (n - 1) current.Count
                     | 'G' ->
                         // Cursor to column n (1-based).
                         let n = match Int32.TryParse body with | true, v -> max 1 v | _ -> 1
@@ -187,6 +204,9 @@ type TerminalText(maxLines: int) =
 
     /// Completed lines removed to stay under maxLines.
     member _.Dropped = dropped
+
+    /// How many times the output was cleared (ESC[2J): views draw it again from the start.
+    member _.Clears = clears
 
     member _.TotalChars = totalChars
 

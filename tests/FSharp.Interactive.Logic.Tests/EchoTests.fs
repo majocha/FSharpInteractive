@@ -105,3 +105,18 @@ let ``savedAt says the day in words when it can`` () =
     Assert.Equal("today at 09:41", savedAt now (DateTime(2026, 12, 13, 9, 41, 0)))
     Assert.Equal("yesterday at 18:03", savedAt now (DateTime(2026, 12, 12, 18, 3, 0)))
     Assert.Equal("on 1 Nov 2026 at 07:05", savedAt now (DateTime(2026, 11, 1, 7, 5, 0)))
+
+[<Fact>]
+let ``stack frames with a file`` () =
+    let text =
+        String.concat "\r\n"
+            [ "System.DivideByZeroException: Attempted to divide by zero."
+              @"   at FSI_0003.Lib.divide(Int32 a, Int32 b) in E:\s\Lib.fsx:line 7"
+              @"   at <StartupCode$FSI_0004>.$FSI_0004.main@() in E:\s\Demo.fsx:line 12"
+              "   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)" ]
+
+    let frames = stackFrames text
+    Assert.Equal(2, frames.Length)
+    Assert.Equal({ Method = "Lib.divide"; Path = @"E:\s\Lib.fsx"; Line = 7 }, frames[0])
+    Assert.Equal({ Method = "(top level)"; Path = @"E:\s\Demo.fsx"; Line = 12 }, frames[1])
+    Assert.Empty(stackFrames null)

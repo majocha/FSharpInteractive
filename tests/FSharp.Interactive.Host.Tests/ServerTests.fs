@@ -64,6 +64,13 @@ let ``a session over the pipe`` () =
         let printed = window.Received |> Seq.filter (fun n -> n.stream = "out") |> Seq.map _.text |> String.concat ""
         Assert.Equal("hi" + Environment.NewLine, printed)
 
+        // Text that is not ASCII goes through the pipe both ways: code, values and output.
+        let unicode = run "let greeting = \"Zażółć gęślą jaźń, 日本語, Üü €\"\nprintfn \"%s\" greeting"
+        Assert.True(unicode.success, sprintf "%A" unicode)
+        Assert.Equal("\"Zażółć gęślą jaźń, 日本語, Üü €\"", (unicode.values |> Array.find (fun v -> v.name = "greeting")).text)
+        let printedUnicode = window.Received |> Seq.filter (fun n -> n.stream = "out") |> Seq.map _.text |> String.concat ""
+        Assert.Contains("Zażółć gęślą jaźń, 日本語, Üü €", printedUnicode)
+
         let input = run "let line = System.Console.ReadLine()"
         Assert.Equal("\"typed by the user\"", (input.values |> Array.find (fun v -> v.name = "line")).text)
 

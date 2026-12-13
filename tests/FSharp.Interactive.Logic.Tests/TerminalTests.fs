@@ -156,3 +156,18 @@ let ``chunks keep the last lines`` () =
         copy.Write(text, isError)
 
     Assert.Equal<string list>([ "line 8"; "line 9"; "line 10" ], lineTexts copy)
+
+[<Fact>]
+let ``clear screen removes the output so far`` () =
+    let t = TerminalText(100)
+    t.Write("frame 1\nline\n", false)
+    t.Write("\x1b[2J\x1b[Hframe 2\n", false)
+    Assert.Equal<string list>([ "frame 2" ], lineTexts t)
+    Assert.Equal(1, t.Clears)
+    Assert.Equal(2, t.Dropped)
+
+[<Fact>]
+let ``cursor position moves in the current line`` () =
+    let t = TerminalText(100)
+    t.Write("abcdef\x1b[1;3HX", false)
+    Assert.Equal("abXdef", text t.Current)

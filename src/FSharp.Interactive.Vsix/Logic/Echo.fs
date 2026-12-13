@@ -72,6 +72,33 @@ let elapsed (milliseconds: float) =
         let total = int (milliseconds / 1000.0)
         $"{total / 60} min {total % 60} s"
 
+/// One frame of a .NET stack trace that names a source file.
+type StackFrame = { Method: string; Path: string; Line: int }
+
+let private frameLine =
+    Regex(@"^\s*at (?<method>.+?) in (?<path>.+?):line (?<line>\d+)\s*$", RegexOptions.Compiled)
+
+/// A method name as a person writes it: "Lib.divide", not "FSI_0003.Lib.divide(Int32 a, Int32 b)";
+/// "(top level)" for the code of a submission itself.
+let private methodName (name: string) =
+    let name = match name.IndexOf '(' with -1 -> name | i -> name.Substring(0, i)
+
+    if name.Contains "$FSI_" || name.Contains "<StartupCode$" then
+        "(top level)"
+    else
+        Regex.Replace(name, @"^FSI_\d+\.", "")
+
+/// The frames of a stack trace that name a source file, in order.
+let stackFrames (text: string) =
+    if String.IsNullOrEmpty text then
+        []
+    else
+        [ for line in text.Replace("\r\n", "\n").Split('\n') do
+              let m = frameLine.Match line
+
+              if m.Success then
+                  { Method = methodName m.Groups["method"].Value; Path = m.Groups["path"].Value.Trim(); Line = int m.Groups["line"].Value } ]
+
 /// When a saved transcript was saved: "today at 09:41", "yesterday at 18:03", "on 12 Dec 2026 at 18:03".
 let savedAt (now: DateTime) (saved: DateTime) =
     let time = saved.ToString("HH:mm", Globalization.CultureInfo.InvariantCulture)

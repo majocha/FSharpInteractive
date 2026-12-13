@@ -96,6 +96,7 @@ type CellView(cell: Cell, services: Services) =
     let mutable renderedAny = false
     let mutable truncated: Paragraph = null
     let mutable renderedVersion = -1
+    let mutable renderedClears = 0
     let mutable inputBox: TextBox = null
     let mutable shownState = Queued
 
@@ -226,6 +227,20 @@ type CellView(cell: Cell, services: Services) =
 
     let renderOutput () =
         let output = cell.Output
+
+        if output.Clears <> renderedClears then
+            renderedClears <- output.Clears
+            renderedAny <- false
+            shownLines <- 0
+            renderedLines <- output.Dropped
+            outputTail.Clear()
+
+            if not (isNull outputParagraph) then
+                outputParagraph.Inlines.Clear()
+
+            if not (isNull truncated) then
+                outputSection.Blocks.Remove truncated |> ignore
+                truncated <- null
 
         if not output.IsEmpty && output.Version <> renderedVersion then
             renderedVersion <- output.Version
@@ -441,6 +456,26 @@ type CellView(cell: Cell, services: Services) =
         p.Inlines.Add(Run(" " + shortTypeName e.typeName, Foreground = Palette.Error, FontWeight = FontWeights.SemiBold, ToolTip = e.typeName))
         p.Inlines.Add(Run(": " + e.message))
         resultSection.Blocks.Add p
+
+        // Where in your files it happened: the frames of the stack trace whose files exist.
+        let frames =
+            Echo.stackFrames e.text
+            |> List.filter (fun f -> try File.Exists f.Path with _ -> false)
+            |> List.truncate 6
+
+        if not frames.IsEmpty then
+            let where = Paragraph(Margin = Thickness(26.0, 1.0, 0.0, 0.0), FontSize = 11.0)
+
+            frames
+            |> List.iteri (fun i f ->
+                if i > 0 then where.Inlines.Add(LineBreak())
+                where.Inlines.Add(Run((if i = 0 then "at " else "called from "), Foreground = Palette.Dim))
+                let link = Hyperlink(Run($"{Path.GetFileName f.Path}:{f.Line}"), Foreground = Palette.Accent, ToolTip = $"{f.Path}, line {f.Line}")
+                link.Click.Add(fun _ -> services.Navigate f.Path f.Line 0)
+                where.Inlines.Add link
+                where.Inlines.Add(Run($"  {f.Method}", Foreground = Palette.Dim)))
+
+            resultSection.Blocks.Add where
 
         if not (String.IsNullOrWhiteSpace e.text) && e.text.Trim() <> e.message.Trim() then
             let details =

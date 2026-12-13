@@ -17,7 +17,9 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 ## Features
 
 - A transcript of cells: colored code, the file and lines that each cell comes from, the time,
-  the console output (ANSI colors), errors with links to the code, and exceptions with their stack trace.
+  the console output (ANSI colors, `\r` progress lines, and clear screen `ESC[2J`), errors with links to the
+  code, and exceptions with their stack trace. Below an exception, each line of your files in the stack trace
+  is a link.
 - Values that you can open: lists, records and objects expand in place. Collections of records
   show as a table.
 - Charts: a collection of numbers, of (x, y) pairs, or a map from numbers to numbers has a **chart**
@@ -62,6 +64,8 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 - `FSharpInteractive.Evaluate <code>` in the Command Window (`alias fsi FSharpInteractive.Evaluate`).
 - Buttons have accessible names for screen readers.
 - Settings in Tools > Options > Languages > F# > F# Interactive (Modern).
+
+Ideas from the F# Interactive issues in dotnet/fsharp: [docs/ISSUES.md](docs/ISSUES.md).
 
 ## How it works
 
