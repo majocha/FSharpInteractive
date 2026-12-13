@@ -24,6 +24,11 @@ type RpcTarget internal (session: HostSession, shutdown: TaskCompletionSource<un
     [<JsonRpcMethod(Methods.Interrupt)>]
     member _.Interrupt() = session.Interrupt()
 
+    [<JsonRpcMethod(Methods.SetPrintWidth)>]
+    member _.SetPrintWidth(width: int) =
+        if width >= 20 then
+            FSharp.Compiler.Interactive.Settings.fsi.PrintWidth <- width
+
     [<JsonRpcMethod(Methods.Complete, UseSingleObjectParameterDeserialization = true)>]
     member _.Complete(position: TextPosition) = session.Complete position
 

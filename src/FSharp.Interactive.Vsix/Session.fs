@@ -208,6 +208,16 @@ type SessionManager(ui: SynchronizationContext) =
     /// The connection, for editor features, when the session is up.
     member _.Connection = connection
 
+    /// The width of the transcript in characters: values are laid out to fit it.
+    member val PrintWidth = 0 with get, set
+
+    member this.SendPrintWidth() =
+        match connection with
+        | Some conn when this.PrintWidth > 0 ->
+            conn.SetPrintWidth(this.PrintWidth).ContinueWith(fun (t: Task) -> if t.IsFaulted then Log.exn "print width" t.Exception)
+            |> ignore
+        | _ -> ()
+
     [<CLIEvent>]
     member _.StateChanged = stateChanged.Publish
 
@@ -284,6 +294,7 @@ type SessionManager(ui: SynchronizationContext) =
                     conn.Kill()
                 else
                     connection <- Some conn
+                    this.SendPrintWidth()
 
                     conn.Exited.ContinueWith(fun (t: Task<int>) -> post (fun () -> this.OnExited gen t.Result conn.StandardError))
                     |> ignore

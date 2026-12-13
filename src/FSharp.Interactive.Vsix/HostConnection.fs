@@ -93,6 +93,8 @@ type Connection internal (proc: Process, rpc: JsonRpc, stderr: StringBuilder, ex
 
     member _.Interrupt() = rpc.InvokeAsync<InterruptResult>(Methods.Interrupt)
 
+    member _.SetPrintWidth(width: int) = rpc.InvokeAsync(Methods.SetPrintWidth, width)
+
     member _.Complete(position: TextPosition, token: CancellationToken) =
         rpc.InvokeWithParameterObjectAsync<CompletionList>(Methods.Complete, position, token)
 

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The pure logic of the VSIX, linked: it has no Visual Studio dependencies. -->
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Lexer.fs" Link="Logic\Lexer.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Submission.fs" Link="Logic\Submission.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Blocks.fs" Link="Logic\Blocks.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Terminal.fs" Link="Logic\Terminal.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\History.fs" Link="Logic\History.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Echo.fs" Link="Logic\Echo.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="LexerTests.fs" />
+    <Compile Include="SubmissionTests.fs" />
+    <Compile Include="BlocksTests.fs" />
+    <Compile Include="TerminalTests.fs" />
+    <Compile Include="HistoryTests.fs" />
+    <Compile Include="EchoTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FSharp.Core" VersionOverride="11.0.102" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

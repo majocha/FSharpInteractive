@@ -164,7 +164,7 @@ let tokenizeWithState (text: string) : Token[] * Unclosed =
             // A char literal ('a', '\n', '\'', 'A') or a type variable ('T, 'a).
             let charEnd =
                 if next = '\\' then
-                    let close = text.IndexOf('\'', i + 3)
+                    let close = if i + 3 <= n then text.IndexOf('\'', i + 3) else -1
                     if close > 0 && close - i <= 10 then close + 1 else -1
                 elif i + 2 < n && text[i + 2] = '\'' then
                     i + 3

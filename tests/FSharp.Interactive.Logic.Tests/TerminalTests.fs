@@ -1,0 +1,128 @@
+module FSharp.Interactive.Logic.Tests.TerminalTests
+
+open System
+open Xunit
+open FSharp.Interactive.Logic.Terminal
+
+let private text (line: Line) = line |> Array.map _.Text |> String.concat ""
+
+let private lineTexts (t: TerminalText) = [ for l in t.Lines -> text l ]
+
+let private write (s: string) =
+    let t = TerminalText(100)
+    t.Write(s, false)
+    t
+
+/// The style of the only segment of the current line.
+let private currentStyle (t: TerminalText) =
+    match t.Current with
+    | [| s |] -> s.Style
+    | segments -> failwithf "Expected one segment, got %A" segments
+
+[<Fact>]
+let ``newline completes a line`` () =
+    let t = write "a\nb"
+    Assert.Equal<string list>([ "a" ], lineTexts t)
+    Assert.Equal("b", text t.Current)
+
+[<Fact>]
+let ``CRLF is one line break`` () =
+    let t = write "a\r\nb\r\n"
+    Assert.Equal<string list>([ "a"; "b" ], lineTexts t)
+    Assert.True(t.Current.Length = 0)
+
+[<Fact>]
+let ``CR and LF in two writes are one line break`` () =
+    let t = write "a\r"
+    t.Write("\nb", false)
+    Assert.Equal<string list>([ "a" ], lineTexts t)
+    Assert.Equal("b", text t.Current)
+
+[<Fact>]
+let ``lone CR rewrites the line from its start`` () =
+    let t = write "abc\rX"
+    Assert.Empty(t.Lines)
+    Assert.Equal("Xbc", text t.Current)
+
+[<Fact>]
+let ``progress bar with CR`` () =
+    let t = write "10%"
+    t.Write("\r", false)
+    t.Write("50%", false)
+    t.Write("\r100%\n", false)
+    Assert.Equal<string list>([ "100%" ], lineTexts t)
+
+[<Fact>]
+let ``Flush applies a lone CR at the end`` () =
+    let t = write "abc\r"
+    t.Flush()
+    t.Write("X", false)
+    Assert.Equal("Xbc", text t.Current)
+
+[<Fact>]
+let ``backspace moves back one column`` () =
+    Assert.Equal("ac", text (write "ab\bc").Current)
+    Assert.Equal("xb", text (write "\b\bab\b\bx").Current)
+
+[<Fact>]
+let ``SGR basic and bright foreground colors`` () =
+    Assert.Equal(Palette 1, (currentStyle (write "\x1b[31mred")).Foreground)
+    Assert.Equal(Palette 7, (currentStyle (write "\x1b[37mx")).Foreground)
+    Assert.Equal(Palette 8, (currentStyle (write "\x1b[90mx")).Foreground)
+    Assert.Equal(Palette 15, (currentStyle (write "\x1b[97mx")).Foreground)
+
+[<Fact>]
+let ``SGR 256 colors and RGB`` () =
+    Assert.Equal(Palette 200, (currentStyle (write "\x1b[38;5;200mx")).Foreground)
+    Assert.Equal(Rgb 0x0A141E, (currentStyle (write "\x1b[38;2;10;20;30mx")).Foreground)
+    Assert.Equal(Palette 4, (currentStyle (write "\x1b[48;5;4mx")).Background)
+
+[<Fact>]
+let ``SGR bold and reset`` () =
+    let t = write "\x1b[1;32mA\x1b[0mB\x1b[mC"
+    let segments = t.Current
+    Assert.Equal(2, segments.Length)
+    Assert.Equal("A", segments[0].Text)
+    Assert.Equal({ plain with Bold = true; Foreground = Palette 2 }, segments[0].Style)
+    Assert.Equal("BC", segments[1].Text)
+    Assert.Equal(plain, segments[1].Style)
+
+[<Fact>]
+let ``escape sequence split across two writes`` () =
+    let t = write "a\x1b[3"
+    t.Write("2mb", false)
+    Assert.Equal("ab", text t.Current)
+    Assert.Equal(Palette 2, t.Current[1].Style.Foreground)
+
+[<Fact>]
+let ``other escape sequences are removed`` () =
+    Assert.Equal("ab", text (write "a\x1b]0;title\ab").Current)
+    Assert.Equal("ab", text (write "a\x1b[?25lb").Current)
+
+[<Fact>]
+let ``error text has the error style`` () =
+    let t = TerminalText(100)
+    t.Write("e", true)
+    Assert.True((currentStyle t).IsError)
+
+[<Fact>]
+let ``maxLines drops the oldest lines`` () =
+    let t = TerminalText(2)
+    t.Write("1\n2\n3\n4", false)
+    Assert.Equal<string list>([ "2"; "3" ], lineTexts t)
+    Assert.Equal(1, t.Dropped)
+    Assert.Equal("4", text t.Current)
+
+[<Fact>]
+let ``PlainText joins lines without styles`` () =
+    let t = write "\x1b[31ma\x1b[0m\nb"
+    Assert.Equal("a" + Environment.NewLine + "b", t.PlainText)
+    Assert.Equal(12L, t.TotalChars)
+
+[<Fact>]
+let ``empty write changes nothing`` () =
+    let t = TerminalText(10)
+    t.Write("", false)
+    t.Write(null, false)
+    Assert.True(t.IsEmpty)
+    Assert.Equal(0, t.Version)

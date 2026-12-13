@@ -108,7 +108,11 @@ let indentAfter (lineText: string) =
             match lastToken.Kind with
             | TokenKind.Keyword ->
                 List.contains lastText [ "then"; "else"; "do"; "with"; "try"; "finally"; "function"; "begin"; "struct"; "class"; "interface"; "sig"; "lazy" ]
-            | TokenKind.Operator -> lastText = "=" || lastText.EndsWith "->" || lastText = "<-" || lastText = "[|" || lastText = "{|" || lastText = "[<" || lastText = "|>"
+            | TokenKind.Operator ->
+                // The lexer makes `[|`, `{|` and `[<` a bracket and an operator: look at both.
+                let withBracket = if lastToken.Start > 0 then trimmed.Substring(lastToken.Start - 1, lastToken.Length + 1) else lastText
+                lastText = "=" || lastText.EndsWith "->" || lastText = "<-" || lastText = "|>"
+                || withBracket = "[|" || withBracket = "{|" || withBracket = "[<"
             | TokenKind.Punctuation -> lastText = "(" || lastText = "[" || lastText = "{"
             | _ -> false
 

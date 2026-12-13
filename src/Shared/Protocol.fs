@@ -18,6 +18,10 @@ module Methods =
     [<Literal>]
     let Interrupt = "fsi/interrupt"
 
+    /// The width, in characters, that values are laid out to (fsi.PrintWidth). One int argument.
+    [<Literal>]
+    let SetPrintWidth = "fsi/setPrintWidth"
+
     [<Literal>]
     let Complete = "fsi/complete"
 

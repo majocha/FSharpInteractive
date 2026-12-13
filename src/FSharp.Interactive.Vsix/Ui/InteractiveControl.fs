@@ -239,6 +239,22 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             SelectionBrush = SystemColors.HighlightBrush
         )
 
+    /// Tells the session how many characters fit in the transcript, so FSI lays out values to
+    /// fit and the transcript does not wrap its aligned lines.
+    let updatePrintWidth () =
+        let typeface = Typeface(Palette.CodeFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal)
+        let sample = FormattedText("MMMMMMMMMM", Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, Palette.CodeSize, Brushes.Black, 1.0)
+        let charWidth = sample.WidthIncludingTrailingWhitespace / 10.0
+        // Cell border, padding and the scroll bar.
+        let available = viewer.ActualWidth - 70.0
+
+        if charWidth > 0.0 && available > 0.0 then
+            let width = max 40 (min 300 (int (available / charWidth)))
+
+            if width <> session.PrintWidth then
+                session.PrintWidth <- width
+                session.SendPrintWidth()
+
     let views = Dictionary<Cell, CellView.CellView>(HashIdentity.Reference)
     let mutable welcomeBlock: Block = null
     let mutable scroller: ScrollViewer = null
@@ -561,6 +577,8 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                 refreshValues ())
 
         session.CellCompleted.Add(fun _ -> refreshValues ())
+
+        viewer.SizeChanged.Add(fun _ -> updatePrintWidth ())
 
         timer.Tick.Add(fun _ ->
             if session.State = Busy then

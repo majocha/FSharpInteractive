@@ -19,6 +19,8 @@ let private isContinuation (line: string) =
     match line[0] with
     | ')' | ']' | '}' -> true
     | '(' when line.StartsWith "(*" -> false
+    // $"..", @"..", $@"..", @$"..": a string, not an operator.
+    | '$' | '@' when line.TrimStart('$', '@').StartsWith "\"" -> false
     | c when Lexer.isOperatorChar c && not (line.StartsWith "//") -> true
     | _ -> continuationWords |> List.exists (startsWithWord line)
 

@@ -19,9 +19,10 @@ built-in F# Interactive and runs scripts on .NET (not .NET Framework).
   - When the debugger is attached (the **Debug** button), breakpoints in your script stop the code that you send.
   - Each submission is a separate module, so VS can bind a breakpoint to a wrong line in a later submission.
     The extension skips these locations.
-- The old commands go to this window: Alt+Enter, Alt+', Ctrl+Alt+F, Debug In Interactive, Reset, Stop.
-  A setting turns this off.
+- The old commands go to this window. Alt+Enter, Alt+' and Debug In Interactive go here from F# editors.
+  Ctrl+Alt+F, Stop and Reset go here from anywhere. A setting turns this off.
 - `FSharpInteractive.Evaluate <code>` in the Command Window (`alias fsi FSharpInteractive.Evaluate`).
+- Buttons have accessible names for screen readers.
 - Settings in Tools > Options > Languages > F# > F# Interactive (Modern).
 
 ## How it works
@@ -30,6 +31,13 @@ built-in F# Interactive and runs scripts on .NET (not .NET Framework).
   It talks JSON-RPC (StreamJsonRpc) on a named pipe. Interrupt uses `ControlledExecution`.
 - `src/FSharp.Interactive.Vsix`: the VS package (net48). The window is WPF; the input box is a VS editor view.
 - `src/Shared/Protocol.fs`: the messages between the two.
+- Design: docs/DESIGN.md
+
+## Logs
+
+- The window writes `%LOCALAPPDATA%\FSharpInteractive\vsix.log`.
+- The host writes `%LOCALAPPDATA%\FSharpInteractive\host.log`. The `FSHARP_INTERACTIVE_LOG`
+  environment variable changes the path of the host log.
 
 ## Build and try
 
@@ -44,6 +52,6 @@ powershell -File eng\Deploy-Experimental.ps1
 ## Status
 
 Work in progress. Checked in the Exp instance of VS 2026: the window, sending code, inline results, errors,
-Debug in F# Interactive, and breakpoints hit by code that you send. Not checked yet: typing in the input box
-(completion, Quick Info, history), the Values panel, tables, reading console input, Stop and Reset,
-Run Script, and the light theme. The icon is a placeholder.
+Debug in F# Interactive, breakpoints hit by code that you send, completion and its descriptions,
+history (Up), `FSharpInteractive.Evaluate`, the Values panel, and tables. Not checked yet: Quick Info
+in the input box, reading console input, Stop and Reset, Run Script, and the light theme.
