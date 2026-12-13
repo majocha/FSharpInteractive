@@ -40,6 +40,10 @@ module Methods =
     [<Literal>]
     let Table = "fsi/table"
 
+    /// The numbers of a chartable value (ValueInfo.chartable). HandleRequest → ChartResult.
+    [<Literal>]
+    let Chart = "fsi/chart"
+
     [<Literal>]
     let Variables = "fsi/variables"
 
@@ -143,6 +147,9 @@ type ValueInfo =
         count: int
         /// The value is a collection whose items can be shown as a table.
         tabular: bool
+        /// The value is a collection of numbers, of (x, y) pairs of numbers, or a map from
+        /// numbers to numbers: it can be drawn as a chart.
+        chartable: bool
     }
 
 [<CLIMutable>]
@@ -211,6 +218,17 @@ type QuickInfoResult =
 
 [<CLIMutable>]
 type HandleRequest = { handle: int }
+
+[<CLIMutable>]
+type ChartResult =
+    {
+        /// The y values, in collection order.
+        ys: float[]
+        /// The x values for (x, y) pairs and maps; null when the x values are the item indexes.
+        xs: float[]
+        /// All items of the collection, when known; -1 otherwise.
+        total: int
+    }
 
 [<CLIMutable>]
 type TableResult =

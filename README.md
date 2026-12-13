@@ -20,6 +20,12 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   the console output (ANSI colors), errors with links to the code, and exceptions with their stack trace.
 - Values that you can open: lists, records and objects expand in place. Collections of records
   show as a table.
+- Charts: a collection of numbers, of (x, y) pairs, or a map from numbers to numbers has a **chart**
+  chip. It draws a line (or dots for pairs that are not in x order). Point at it to see each value.
+- **Load into F# Interactive** on a project in Solution Explorer: it builds the project and sends a cell
+  with `#r "nuget: ..."` for its packages and `#r` for a copy of its output. Because the session uses a
+  copy, the project can build again; load it again to get the new build (this resets the session).
+  In the Command Window: `FSharpInteractive.LoadProject <name>`.
 - An input box that is a real editor: F# colors, completion, Quick Info, smart indent and history (Up and Down).
   Enter runs the input when it is complete. Shift+Enter adds a line.
 - Results in the editor: after Alt+Enter in an `.fsx` file, the result shows at the end of the code.

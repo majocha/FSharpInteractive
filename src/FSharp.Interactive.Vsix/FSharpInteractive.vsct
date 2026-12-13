@@ -14,6 +14,9 @@
       <Group guid="guidFSharpInteractiveCmdSet" id="EditorGroup" priority="0x0101">
         <Parent guid="guidSHLMainMenu" id="IDM_VS_CTXT_CODEWIN"/>
       </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="ProjectGroup" priority="0x0600">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_CTXT_PROJNODE"/>
+      </Group>
     </Groups>
 
     <Buttons>
@@ -101,6 +104,18 @@
           <LocCanonicalName>.FSharpInteractive.Clear</LocCanonicalName>
         </Strings>
       </Button>
+      <!-- Solution Explorer, on a project. In the Command Window: FSharpInteractive.LoadProject [name]. -->
+      <Button guid="guidFSharpInteractiveCmdSet" id="LoadProject" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ProjectGroup"/>
+        <Icon guid="ImageCatalogGuid" id="FSInteractiveWindow"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>AllowParams</CommandFlag>
+        <Strings>
+          <ButtonText>Load into F# Interactive</ButtonText>
+          <CanonicalName>.FSharpInteractive.LoadProject</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.LoadProject</LocCanonicalName>
+        </Strings>
+      </Button>
       <!-- In the Command Window: FSharpInteractive.Evaluate printfn "hi" (alias it: alias fsi FSharpInteractive.Evaluate). -->
       <Button guid="guidFSharpInteractiveCmdSet" id="Evaluate" priority="0x0203" type="Button">
         <CommandFlag>CommandWellOnly</CommandFlag>
@@ -127,6 +142,8 @@
       <IDSymbol name="Interrupt" value="0x0106"/>
       <IDSymbol name="Clear" value="0x0107"/>
       <IDSymbol name="Evaluate" value="0x0108"/>
+      <IDSymbol name="LoadProject" value="0x0109"/>
+      <IDSymbol name="ProjectGroup" value="0x1001"/>
     </GuidSymbol>
   </Symbols>
 </CommandTable>

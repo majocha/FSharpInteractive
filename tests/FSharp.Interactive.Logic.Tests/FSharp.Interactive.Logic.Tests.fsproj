@@ -14,6 +14,7 @@
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Terminal.fs" Link="Logic\Terminal.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\History.fs" Link="Logic\History.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Echo.fs" Link="Logic\Echo.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Projects.fs" Link="Logic\Projects.fs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -23,6 +24,7 @@
     <Compile Include="TerminalTests.fs" />
     <Compile Include="HistoryTests.fs" />
     <Compile Include="EchoTests.fs" />
+    <Compile Include="ProjectsTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

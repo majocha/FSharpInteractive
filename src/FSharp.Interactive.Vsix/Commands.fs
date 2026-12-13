@@ -53,6 +53,9 @@ module Ids =
     [<Literal>]
     let Evaluate = 0x0108
 
+    [<Literal>]
+    let LoadProject = 0x0109
+
     // The commands of the built-in F# Interactive.
     let VsStd11 = Guid("D63DB1F0-404E-4B21-9648-CA8D99245EC3")
     let ExecuteSelectionInInteractive = 0x18u
@@ -449,6 +452,114 @@ let evaluate (code: string) =
         | Some window when not (isNull window.Control) -> window.Control.Run code
         | _ -> SessionManager.Instance.Execute(code, null, false) |> ignore
 
+//-------------------------------------------------------------------------------------------------
+// Load a project
+//-------------------------------------------------------------------------------------------------
+
+/// The project folder and the session generation that each project was loaded into.
+let private loadedProjects = Collections.Generic.Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+
+let private projectNamed (name: string) : EnvDTE.Project option =
+    let rec walk (p: EnvDTE.Project) =
+        seq {
+            if p.Kind = EnvDTE80.ProjectKinds.vsProjectKindSolutionFolder then
+                for item in p.ProjectItems do
+                    match item.SubProject with
+                    | null -> ()
+                    | sub -> yield! walk sub
+            elif not (String.IsNullOrEmpty p.FullName) then
+                yield p
+        }
+
+    seq {
+        for p in dte().Solution.Projects do
+            yield! walk p
+    }
+    |> Seq.tryFind (fun p -> String.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
+
+/// The project selected in Solution Explorer, or the active document's project.
+let private selectedProject () : EnvDTE.Project option =
+    match dte().ActiveSolutionProjects with
+    | :? Array as a when a.Length > 0 ->
+        match a.GetValue 0 with
+        | :? EnvDTE.Project as p when not (String.IsNullOrEmpty p.FullName) -> Some p
+        | _ -> None
+    | _ -> None
+
+let private property (properties: EnvDTE.Properties) (name: string) =
+    try
+        match properties.Item(name).Value with
+        | null -> null
+        | v -> string v
+    with _ ->
+        null
+
+/// The assembly that the project's active configuration builds.
+let private outputAssembly (p: EnvDTE.Project) =
+    let directory = Path.GetDirectoryName p.FullName
+    let outputPath = property p.ConfigurationManager.ActiveConfiguration.Properties "OutputPath"
+
+    let fileName =
+        match property p.Properties "OutputFileName" with
+        | null
+        | "" ->
+            match property p.Properties "AssemblyName" with
+            | null
+            | "" -> p.Name + ".dll"
+            | name -> name + ".dll"
+        | name -> name
+
+    if String.IsNullOrEmpty outputPath then None else Some(Path.GetFullPath(Path.Combine(directory, outputPath, fileName)))
+
+/// Load Project into F# Interactive: builds the project, then references its packages and a copy of
+/// its output in the session. `name` picks a project by name (for the Command Window); else the
+/// selected one.
+let loadProject (name: string) =
+    let session = SessionManager.Instance
+    let window = showWindow true
+
+    let fail text =
+        Log.write ("load project: " + text)
+        session.Notify(NoticeKind.Error, text, "")
+
+    match (if String.IsNullOrWhiteSpace name then selectedProject () else projectNamed name) with
+    | None ->
+        fail (if String.IsNullOrWhiteSpace name then "Select a project in Solution Explorer to load it into F# Interactive." else $"There is no project named {name.Trim()}.")
+    | Some p ->
+        let build = dte().Solution.SolutionBuild
+        session.Notify(NoticeKind.Info, $"Building {p.Name}…", "")
+        build.BuildProject(build.ActiveConfiguration.Name, p.UniqueName, true)
+
+        if build.LastBuildInfo <> 0 then
+            fail $"The build of {p.Name} failed. See the Error List."
+        else
+            match outputAssembly p with
+            | Some assembly when File.Exists assembly ->
+                let framework = property p.Properties "TargetFrameworkMoniker"
+
+                if not (isNull framework) && framework.StartsWith(".NETFramework", StringComparison.OrdinalIgnoreCase) then
+                    session.Notify(NoticeKind.Warning, $"{p.Name} is built for .NET Framework. F# Interactive runs on .NET, so some of its code can fail.", "")
+
+                // The session cannot load a second build of an assembly with the same name.
+                match loadedProjects.TryGetValue p.FullName with
+                | true, generation when generation = session.Generation && session.State <> Stopped ->
+                    session.Reset()
+                    session.Notify(NoticeKind.Info, $"The session was reset to load the new build of {p.Name}.", "")
+                | _ -> ()
+
+                let root = Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData, "FSharpInteractive", "projects")
+                let copy = Projects.shadowCopy root p.Name (Path.GetDirectoryName assembly)
+                let packages = Projects.packageReferences (File.ReadAllText p.FullName) (Projects.centralVersions p.FullName)
+                let code = Projects.loadCode p.Name packages (Path.Combine(copy, Path.GetFileName assembly))
+
+                match window with
+                | Some w when not (isNull w.Control) -> w.Control.Run code
+                | _ -> session.Execute(code, null, false) |> ignore
+
+                loadedProjects[p.FullName] <- session.Generation
+            | Some assembly -> fail $"The build of {p.Name} has no {assembly}."
+            | None -> fail $"Cannot find the output of {p.Name}."
+
 let private openSettings () =
     try
         dte().ExecuteCommand("Tools.Options", Settings.Category)
@@ -560,6 +671,25 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
         )
 
     service.AddCommand evaluateCommand
+
+    let loadProjectCommand =
+        OleMenuCommand(
+            (fun _ args ->
+                try
+                    match args with
+                    | :? OleMenuCmdEventArgs as a ->
+                        match a.InValue with
+                        | :? string as name -> loadProject name
+                        | _ -> loadProject ""
+                    | _ -> loadProject ""
+                with e ->
+                    Log.exn "load project" e
+                    SessionManager.Instance.Notify(NoticeKind.Error, "Cannot load the project: " + e.Message, e.ToString())),
+            CommandID(Ids.CmdSet, Ids.LoadProject),
+            ParametersDescription = "$"
+        )
+
+    service.AddCommand loadProjectCommand
     ignore inFSharpEditor
 
     ToolWindowIds.host <-

@@ -109,3 +109,35 @@ let ``tables of records`` () =
     Assert.Equal<string[]>([| "X"; "Y" |], table.columns)
     Assert.Equal<string[]>([| "3"; "4" |], table.rows[1])
     Assert.Equal(2, table.total)
+
+[<Fact>]
+let ``charts of numbers use the indexes as x`` () =
+    let xs = [ 1.5; 2.0; -3.0 ]
+    let registry = Values.Registry()
+    Assert.True (Values.describe registry "xs" (box xs) typeof<float list> null).chartable
+    let chart = Values.chart (box xs) typeof<float list> 1000
+    Assert.Equal<float[]>([| 1.5; 2.0; -3.0 |], chart.ys)
+    Assert.Null chart.xs
+    Assert.Equal(3, chart.total)
+
+[<Fact>]
+let ``charts of pairs and maps use the first item as x`` () =
+    let pairs = [| (1, 10L); (2, 20L) |]
+    let chart = Values.chart (box pairs) typeof<(int * int64)[]> 1000
+    Assert.Equal<float[]>([| 1.0; 2.0 |], chart.xs)
+    Assert.Equal<float[]>([| 10.0; 20.0 |], chart.ys)
+    let map = Map [ (3, 0.5m); (1, 0.25m) ]
+    let registry = Values.Registry()
+    Assert.True (Values.describe registry "map" (box map) typeof<Map<int, decimal>> null).chartable
+    let fromMap = Values.chart (box map) typeof<Map<int, decimal>> 1000
+    Assert.Equal<float[]>([| 1.0; 3.0 |], fromMap.xs)
+    Assert.Equal<float[]>([| 0.25; 0.5 |], fromMap.ys)
+
+[<Fact>]
+let ``charts stop at the limit and other collections are not chartable`` () =
+    let chart = Values.chart (box [| 1..100 |]) typeof<int[]> 10
+    Assert.Equal(10, chart.ys.Length)
+    Assert.Equal(100, chart.total)
+    let registry = Values.Registry()
+    Assert.False (Values.describe registry "s" (box [ "a" ]) typeof<string list> null).chartable
+    Assert.False (Values.describe registry "n" (box 1.0) typeof<float> null).chartable

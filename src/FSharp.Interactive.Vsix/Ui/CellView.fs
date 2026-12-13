@@ -31,6 +31,7 @@ type Services =
         Reset: unit -> unit
         Values: ValueTree.Services
         Table: int -> Task<TableResult>
+        Chart: int -> Task<ChartResult>
         OpenText: string -> string -> unit
         /// The control that owns the styles (Controls.createResources).
         StyleOwner: FrameworkElement
@@ -376,6 +377,24 @@ type CellView(cell: Cell, services: Services) =
 
         host
 
+    let chart (handle: int) =
+        let host = StackPanel(Margin = Thickness(8.0, 4.0, 0.0, 4.0))
+        host.Children.Add(Controls.text "…" Palette.Dim) |> ignore
+
+        services.Chart(handle).ContinueWith(
+            (fun (t: Task<ChartResult>) ->
+                host.Children.Clear()
+
+                if t.IsFaulted || t.IsCanceled || isMissing (box t.Result) then
+                    host.Children.Add(Controls.text "Cannot draw a chart for this value." Palette.Error) |> ignore
+                else
+                    host.Children.Add(Chart.create t.Result) |> ignore),
+            TaskScheduler.FromCurrentSynchronizationContext()
+        )
+        |> ignore
+
+        host
+
     /// A chip after a `val` line that opens a block below the item's paragraph.
     let toggleChip (label: string) (openLabel: string) (after: Paragraph) (create: unit -> FrameworkElement) =
         let chip = Button(Content = label, Style = Controls.style services.StyleOwner "Chip")
@@ -472,6 +491,9 @@ type CellView(cell: Cell, services: Services) =
 
                 if v.tabular then
                     p.Inlines.Add(toggleChip "⊞ table" "⊟ table" p (fun () -> table v.handle :> FrameworkElement))
+
+                if v.chartable then
+                    p.Inlines.Add(toggleChip "↗ chart" "↘ chart" p (fun () -> chart v.handle :> FrameworkElement))
             | _ -> ()
 
     let renderResult () =

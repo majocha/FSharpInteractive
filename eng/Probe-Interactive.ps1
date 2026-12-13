@@ -17,6 +17,9 @@
     idle          wait until the session is idle (the log says so), at most 60 s
     shot:NAME     save a screenshot to artifacts\screenshots\NAME.png
     focus         show F# Interactive and put the focus in its input
+    texts:FILTER  print the transcript text and text elements (UI Automation; works with the screen off)
+    opensln:PATH  open a solution and wait for its projects
+    load:NAME     run Load into F# Interactive on the project NAME
     eval:CODE     run CODE through FSharpInteractive.Evaluate (no commas)
     cmd:NAME      run the VS command NAME, for example Edit.LineUp (goes to the focus)
     click:NAME    click the first button or toggle whose UI Automation name contains NAME
@@ -261,6 +264,39 @@ foreach ($step in $Steps) {
         }
         '^go$' { $dte.Debugger.Go($false) }
         '^bp:(\d+)$' { $dte.Debugger.Breakpoints.Add('', $Script, [int]$Matches[1]) | Out-Null }
+        '^texts:(.*)$' {
+            # The text of the window's UI Automation tree (works when the screen is off). With a
+            # filter, only the lines that contain it.
+            $filter = $Matches[1]
+            $all = New-Object System.Collections.Generic.List[string]
+            foreach ($h in @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd)) {
+                $rootElement = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+                $viewers = $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                    (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ClassNameProperty), 'FlowDocumentScrollViewer'))
+                foreach ($v in $viewers) {
+                    foreach ($d in $v.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                        $pattern = $null
+                        if ($d.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref] $pattern)) {
+                            $all.AddRange([string[]]($pattern.DocumentRange.GetText(-1) -split "`r?`n"))
+                            break
+                        }
+                    }
+                }
+                foreach ($t in $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))) {
+                    if ($t.Current.Name) { $all.Add("[text] " + $t.Current.Name) }
+                }
+            }
+            foreach ($line in $all) { if (-not $filter -or $line -like "*$filter*") { Write-Host "  | $line" } }
+        }
+        '^opensln:(.+)$' {
+            $dte.Solution.Open($Matches[1])
+            # The project system loads projects after Open returns.
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $deadline -and $dte.Solution.Projects.Count -eq 0) { Start-Sleep -Milliseconds 500 }
+            Start-Sleep -Seconds 5
+        }
+        '^load:(.+)$' { $dte.ExecuteCommand('FSharpInteractive.LoadProject', $Matches[1]) }
         '^eval:(.+)$' { $dte.ExecuteCommand('FSharpInteractive.Evaluate', $Matches[1]) }
         '^cmd:(.+)$' { $dte.ExecuteCommand($Matches[1]) }
         '^focus$' { Invoke-Command $fsiCmdSet 0x101 }

@@ -292,6 +292,11 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                     match connection () with
                     | Some c -> c.Table handle
                     | None -> Task.FromResult Unchecked.defaultof<TableResult>
+            Chart =
+                fun handle ->
+                    match connection () with
+                    | Some c -> c.Chart handle
+                    | None -> Task.FromResult Unchecked.defaultof<ChartResult>
             OpenText = Controls.openText
             StyleOwner = root
         }

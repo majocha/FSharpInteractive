@@ -39,6 +39,7 @@
     <Compile Include="Logic\Terminal.fs" />
     <Compile Include="Logic\History.fs" />
     <Compile Include="Logic\Echo.fs" />
+    <Compile Include="Logic\Projects.fs" />
     <Compile Include="Log.fs" />
     <Compile Include="Settings.fs" />
     <Compile Include="HostConnection.fs" />
@@ -47,6 +48,7 @@
     <Compile Include="Editor\Completion.fs" />
     <Compile Include="Ui\Palette.fs" />
     <Compile Include="Ui\Controls.fs" />
+    <Compile Include="Ui\Chart.fs" />
     <Compile Include="Ui\ValueTree.fs" />
     <Compile Include="Ui\CellView.fs" />
     <Compile Include="Ui\InputEditor.fs" />

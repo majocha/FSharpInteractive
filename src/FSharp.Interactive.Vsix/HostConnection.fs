@@ -113,6 +113,9 @@ type Connection internal (proc: Process, rpc: JsonRpc, stderr: StringBuilder, ex
     member _.Table(handle: int) =
         rpc.InvokeWithParameterObjectAsync<TableResult>(Methods.Table, ({ handle = handle }: HandleRequest))
 
+    member _.Chart(handle: int) =
+        rpc.InvokeWithParameterObjectAsync<ChartResult>(Methods.Chart, ({ handle = handle }: HandleRequest))
+
     member _.Variables() = rpc.InvokeAsync<ValueInfo[]>(Methods.Variables)
 
     /// Ends the process now. Code that hangs cannot stop a graceful shutdown, so there is none.

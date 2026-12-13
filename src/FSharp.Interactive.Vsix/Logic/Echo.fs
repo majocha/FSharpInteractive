@@ -19,6 +19,11 @@ let private valPattern = Regex(@"^val\s+(?:(?:mutable|inline|private|internal)\s
 let private isUnitIt (text: string) =
     text.Trim() = "val it: unit = ()"
 
+/// `#r "nuget: ..."` makes FSI load a generated script: "[Loading ...\nuget\Cache\<hash>.fsx]" and
+/// "module FSI_0002.<hash>". They are FSI's own, not the user's.
+let private nugetNoise =
+    Regex(@"^(\[Loading .*[\\/]nuget[\\/]Cache[\\/][0-9a-f]{32,}\.fsx\]|module FSI_\d+\.[0-9a-f]{32,})$", RegexOptions.Compiled)
+
 let split (echo: string) : EchoItem list =
     if String.IsNullOrWhiteSpace echo then
         []
@@ -36,7 +41,7 @@ let split (echo: string) : EchoItem list =
             for item in items do
                 let text = String.Join(Environment.NewLine, List.rev item |> List.map _.TrimEnd())
 
-                if not (String.IsNullOrWhiteSpace text) && not (isUnitIt text) then
+                if not (String.IsNullOrWhiteSpace text) && not (isUnitIt text) && not (nugetNoise.IsMatch(text.Trim())) then
                     let m = valPattern.Match text
                     { Text = text; ValueName = (if m.Success then m.Groups[1].Value.Trim('`') else null) }
         ]
@@ -54,7 +59,7 @@ let private codePattern =
     Regex(@"^(\[<|(val|type|module|namespace|exception|and|member|static|abstract|override|new|inherit|interface)\b)", RegexOptions.Compiled)
 
 let kind (text: string) =
-    if text.StartsWith("-->", StringComparison.Ordinal) || text.StartsWith("Real: ", StringComparison.Ordinal) then Note
+    if text.StartsWith("-->", StringComparison.Ordinal) || text.StartsWith("Real: ", StringComparison.Ordinal) || text.StartsWith("[Loading ", StringComparison.Ordinal) then Note
     elif codePattern.IsMatch text then Code
     else Prose
 

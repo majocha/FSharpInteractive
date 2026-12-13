@@ -86,3 +86,15 @@ let ``kind colors declarations only`` () =
     Assert.Equal(EchoKind.Prose, kind "Builds a new collection whose elements are the results of applying")
     Assert.Equal(EchoKind.Prose, kind "Description:")
     Assert.Equal(EchoKind.Prose, kind "valid: not a declaration")
+
+[<Fact>]
+let ``split hides the script that #r nuget loads`` () =
+    let echo =
+        String.concat "\n"
+            [ @"[Loading C:\Users\u\.packagemanagement\nuget\Cache\9debe71da159075763f597fd271d7a90793243ed42eff9e1c351e0705167d141.fsx]"
+              "--> Referenced 'C:\\x\\Lib.dll'"
+              "module FSI_0002.9debe71da159075763f597fd271d7a90793243ed42eff9e1c351e0705167d141"
+              "val x: int = 1" ]
+
+    Assert.Equal<string list>([ "--> Referenced 'C:\\x\\Lib.dll'"; "val x: int = 1" ], split echo |> List.map _.Text)
+    Assert.Equal(EchoKind.Note, kind "[Loading C:\\x\\Lib.fsx]")

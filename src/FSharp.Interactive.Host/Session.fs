@@ -687,6 +687,12 @@ type HostSession(arguments: string[], output: OutputChannel) =
             | ValueSome(struct (value, t)) -> Values.table value t 1000
             | ValueNone -> { columns = [||]; rows = [||]; total = 0 })
 
+    member _.Chart(handle: int) : Task<ChartResult> =
+        Task.Run(fun () ->
+            match registry.TryGet handle with
+            | ValueSome(struct (value, t)) -> Values.chart value t 10000
+            | ValueNone -> { ys = [||]; xs = null; total = 0 })
+
     member _.Variables() : Task<ValueInfo[]> =
         task {
             let! _ = ready

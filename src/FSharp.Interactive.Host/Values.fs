@@ -504,6 +504,19 @@ let preview (value: obj) (declared: Type) =
 
 let private pageSize = 100
 
+let private numericTypes =
+    HashSet<Type>(
+        [ typeof<int>; typeof<int64>; typeof<int16>; typeof<sbyte>; typeof<byte>; typeof<uint16>; typeof<uint32>
+          typeof<uint64>; typeof<float>; typeof<float32>; typeof<decimal>; typeof<bigint> ]
+    )
+
+/// Items that a chart can show: numbers, (x, y) pairs of numbers, and map entries from numbers to numbers.
+let private chartElement (e: Type) =
+    let pair (types: Type[]) = types.Length = 2 && numericTypes.Contains types[0] && numericTypes.Contains types[1]
+    numericTypes.Contains e
+    || (FSharpType.IsTuple e && pair (FSharpType.GetTupleElements e))
+    || (isKeyValuePair e && pair (e.GetGenericArguments()))
+
 /// The description of one value, registered under a handle when it has rows to show.
 let rec describe (registry: Registry) (name: string) (value: obj) (declared: Type) (typeName: string) : ValueInfo =
     let t = effectiveType value declared
@@ -541,6 +554,7 @@ let rec describe (registry: Registry) (name: string) (value: obj) (declared: Typ
         kind = kindName shape
         count = (if isCollection then knownCount value shape else -1)
         tabular = isCollection && tabularElement (if t.IsArray then t.GetElementType() else elementType t)
+        chartable = isCollection && chartElement (if t.IsArray then t.GetElementType() else elementType t)
     }
 
 let private row registry name value declared = describe registry name value declared null
@@ -564,7 +578,7 @@ let private itemRows (registry: Registry) (items: IEnumerable) (start: int) (ele
                         handle = registry.Add(box { Items = items; Start = index; ElementType = element }, typeof<Remaining>)
                         kind = "more"
                         count = -1
-                        tabular = false
+                        tabular = false; chartable = false
                     }
 
                 go <- false
@@ -603,7 +617,7 @@ let private memberRows (registry: Registry) (value: obj) (t: Type) =
                     handle = 0
                     kind = "exception"
                     count = -1
-                    tabular = false
+                    tabular = false; chartable = false
                 })
 
     let fields =
@@ -611,7 +625,7 @@ let private memberRows (registry: Registry) (value: obj) (t: Type) =
         |> Array.map (fun f ->
             match safeGet (fun () -> f.GetValue value) with
             | Ok v -> row registry f.Name v f.FieldType
-            | Error message -> { name = f.Name; typeName = TypeNames.format f.FieldType; text = message; handle = 0; kind = "exception"; count = -1; tabular = false })
+            | Error message -> { name = f.Name; typeName = TypeNames.format f.FieldType; text = message; handle = 0; kind = "exception"; count = -1; tabular = false; chartable = false })
 
     Array.append properties fields
 
@@ -748,3 +762,41 @@ let table (value: obj) (t: Type) (maxRows: int) : TableResult =
             | _ -> -1
 
     { columns = columns; rows = rows; total = total }
+
+//-------------------------------------------------------------------------------------------------
+// Charts
+//-------------------------------------------------------------------------------------------------
+
+let private toFloat (value: obj) =
+    match value with
+    | null -> nan
+    | :? bigint as b -> float b
+    | v -> Convert.ToDouble(v, CultureInfo.InvariantCulture)
+
+/// The first `maxPoints` items as numbers: y values, and x values for pairs and map entries.
+let chart (value: obj) (t: Type) (maxPoints: int) : ChartResult =
+    let t = effectiveType value t
+    let element = if t.IsArray then t.GetElementType() else elementType t
+    let items, _ = firstItems (value :?> IEnumerable) maxPoints
+
+    let point: obj -> float * float =
+        if FSharpType.IsTuple element then
+            fun item ->
+                let fields = FSharpValue.GetTupleFields item
+                toFloat fields[0], toFloat fields[1]
+        elif isKeyValuePair element then
+            let key = element.GetProperty "Key"
+            let v = element.GetProperty "Value"
+            fun item -> toFloat (key.GetValue item), toFloat (v.GetValue item)
+        else
+            fun item -> nan, toFloat item
+
+    let points = items |> Seq.map point |> Array.ofSeq
+    let indexed = numericTypes.Contains element
+
+    {
+        ys = points |> Array.map snd
+        xs = (if indexed then null else points |> Array.map fst)
+        total = knownCount value (shapeOf value t)
+    }
+

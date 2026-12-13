@@ -235,6 +235,12 @@ type SessionManager(ui: SynchronizationContext) =
     [<CLIEvent>]
     member _.NoticeAdded = noticeAdded.Publish
 
+    /// Shows a line in the transcript, outside the cells.
+    member _.Notify(kind: NoticeKind, text: string, detail: string) = notice kind text detail
+
+    /// Changes each time the session process ends or is replaced: what it loaded is gone.
+    member _.Generation = generation
+
     member private this.OnOutput (gen: int) (n: OutputNotification) =
         post (fun () ->
             if gen = generation then
