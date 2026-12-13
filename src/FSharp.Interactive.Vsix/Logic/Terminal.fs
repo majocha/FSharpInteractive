@@ -58,6 +58,24 @@ let private applySgr (style: Style) (parameters: int list) =
 
     go style (if parameters.IsEmpty then [ 0 ] else parameters)
 
+let private colorCodes (foreground: bool) (color: Color) =
+    match color with
+    | Default -> []
+    | Palette i -> [ (if foreground then 38 else 48); 5; i ]
+    | Rgb v -> [ (if foreground then 38 else 48); 2; (v >>> 16) &&& 255; (v >>> 8) &&& 255; v &&& 255 ]
+
+/// The SGR sequence that sets a style from nothing.
+let sgr (style: Style) =
+    let codes =
+        [ 0
+          if style.Bold then 1
+          if style.Italic then 3
+          if style.Underline then 4 ]
+        @ colorCodes true style.Foreground
+        @ colorCodes false style.Background
+
+    "\x1b[" + String.Join(";", codes) + "m"
+
 /// The output of one cell. Completed lines do not change; only the current (last) line can,
 /// through carriage return and backspace.
 type TerminalText(maxLines: int) =
@@ -228,6 +246,26 @@ type TerminalText(maxLines: int) =
         if pending.Length > 0 && pending.ToString() = "\r" then
             pending.Clear() |> ignore
             column <- 0
+
+    /// The text as writes: (text with SGR sequences, from the error stream). Written to a new
+    /// TerminalText in order, they give the same lines. At most the last `maxLines` lines.
+    member _.Chunks(maxLines: int) : struct (string * bool)[] =
+        let result = List<struct (string * bool)>()
+
+        let add (line: Line) (ending: string) =
+            if line.Length = 0 then
+                if ending <> "" then result.Add(struct (ending, false))
+            else
+                line
+                |> Array.iteri (fun i s ->
+                    let text = sgr s.Style + s.Text + (if i = line.Length - 1 then ending else "")
+                    result.Add(struct (text, s.Style.IsError)))
+
+        for i in max 0 (lines.Count - maxLines) .. lines.Count - 1 do
+            add lines[i] "\n"
+
+        add (segmentsOf current) ""
+        result.ToArray()
 
     /// All text without styles, for copying.
     member _.PlainText =

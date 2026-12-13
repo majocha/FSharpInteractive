@@ -302,6 +302,73 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             StyleOwner = root
         }
 
+    /// The services of one cell. Values that the user opens are kept in the cell, for the saved
+    /// transcript; a restored cell gets them from there.
+    let servicesFor (cell: Cell) : CellView.Services =
+        let keep (store: Dictionary<int, 'T>) (fetch: int -> Task<'T>) (handle: int) : Task<'T> =
+            if cell.Restored then
+                match store.TryGetValue handle with
+                | true, v -> Task.FromResult v
+                | _ -> Task.FromException<'T>(InvalidOperationException "The value is from an earlier session.")
+            else
+                (fetch handle).ContinueWith(
+                    (fun (t: Task<'T>) ->
+                        if t.Status = TaskStatus.RanToCompletion && not (isNull (box t.Result)) then
+                            store[handle] <- t.Result
+
+                            match TranscriptStore.Instance with
+                            | null -> ()
+                            | store -> store.ScheduleSave()
+
+                        t.Result),
+                    TaskScheduler.FromCurrentSynchronizationContext()
+                )
+
+        { services with
+            Rerun =
+                fun c ->
+                    // The source of a restored cell can have changed since.
+                    let origin =
+                        if c.Restored then TranscriptCells.currentOrigin c
+                        else match c.Origin with null -> null | o -> Origin(o.Path, o.FirstLine, o.LastLine)
+
+                    session.Execute(c.Code, origin, false) |> ignore
+            Values = { valueServices with Expand = keep cell.Children expand }
+            Table = keep cell.Tables services.Table
+            Chart = keep cell.Charts services.Chart }
+
+    /// Below the cells of the saved transcript: when they ran, and what to do with them.
+    let restoredDivider (count: int) =
+        let panel = WrapPanel(Margin = Thickness(0.0, 0.0, 0.0, 4.0))
+        let saved = match TranscriptStore.Instance with null -> DateTime.Now | s -> s.RestoredFrom
+        let cells = if count = 1 then "1 cell" else $"{count} cells"
+        panel.Children.Add(Controls.crisp KnownMonikers.History 14.0) |> ignore
+
+        panel.Children.Add(
+            TextBlock(
+                Text = $"The transcript saved {Echo.savedAt DateTime.Now saved} ({cells}). Its values are not in the session.",
+                Foreground = Palette.Dim,
+                FontSize = 11.0,
+                Margin = Thickness(6.0, 0.0, 0.0, 0.0),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            )
+        )
+        |> ignore
+
+        let link (text: string) (tip: string) (onClick: unit -> unit) =
+            let b = Button(Content = text, ToolTip = tip, Style = Controls.style root "Link", FontSize = 11.0, Margin = Thickness(10.0, 0.0, 0.0, 0.0), VerticalAlignment = VerticalAlignment.Center)
+            b.Click.Add(fun _ -> onClick ())
+            panel.Children.Add b |> ignore
+
+        link "Run all again" "Run the code of these cells again, in order, to make their values" (fun () -> session.RunRestoredAgain TranscriptCells.currentOrigin)
+        link "Remove" "Remove these cells from the transcript" (fun () -> session.RemoveRestored())
+
+        BlockUIContainer(
+            Border(Child = panel, BorderThickness = Thickness(0.0, 0.0, 0.0, 1.0), BorderBrush = Palette.CellBorder, Padding = Thickness(0.0, 0.0, 0.0, 6.0)),
+            Margin = Thickness(0.0, 0.0, 0.0, 14.0)
+        )
+
     let scrollToEnd () =
         if not (isNull scroller) then
             scroller.ScrollToEnd()
@@ -416,7 +483,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             document.Blocks.Remove welcomeBlock |> ignore
             welcomeBlock <- null
 
-        let view = CellView.CellView(cell, services)
+        let view = CellView.CellView(cell, servicesFor cell)
         views[cell] <- view
         document.Blocks.Add view.Block
 
@@ -437,8 +504,17 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         views.Clear()
         welcomeBlock <- null
 
+        let restored = session.Cells |> Seq.filter _.Restored |> Seq.length
+        let mutable added = 0
+
         for cell in session.Cells do
             addCell cell
+
+            if cell.Restored then
+                added <- added + 1
+
+                if added = restored then
+                    document.Blocks.Add(restoredDivider restored)
 
         if session.Cells.Count = 0 then
             welcomeBlock <- welcome root

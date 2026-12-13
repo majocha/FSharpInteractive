@@ -1,0 +1,89 @@
+module FSharp.Interactive.Logic.Tests.TranscriptTests
+
+open System
+open System.Collections.Generic
+open Xunit
+open FSharp.Interactive.Protocol
+open FSharp.Interactive.Logic.Transcript
+
+let private value name handle : ValueInfo =
+    { name = name; typeName = "float list"; text = "[1.0; 2.0]"; handle = handle; kind = "list"; count = 2; tabular = false; chartable = true }
+
+let private result: ExecuteResult =
+    {
+        success = true
+        cancelled = false
+        diagnostics = [||]
+        error = Unchecked.defaultof<_>
+        echo = "val xs: float list = [1.0; 2.0]"
+        values = [| value "xs" 7 |]
+        elapsedMilliseconds = 12.5
+        workingDirectory = @"C:\work"
+        outputSequence = 3L
+    }
+
+let private cell number code : SavedCell =
+    {
+        number = number
+        code = code
+        path = null
+        firstLine = 0
+        lastLine = 0
+        state = "Succeeded"
+        started = DateTime(2026, 12, 13, 10, 0, 0, DateTimeKind.Local)
+        output = [| { text = "\x1b[0mhello\n"; error = false } |]
+        result = result
+        children = Dictionary()
+        tables = Dictionary()
+        charts = Dictionary()
+    }
+
+[<Fact>]
+let ``a transcript goes through JSON unchanged`` () =
+    let c = cell 1 "let xs = [ 1.0; 2.0 ]"
+    c.charts[7] <- { ys = [| 1.0; Double.NaN |]; xs = null; total = 2 }
+    c.children[7] <- [| value "[0]" 8 |]
+    let t = { version = 0; saved = DateTime(2026, 12, 13, 11, 0, 0, DateTimeKind.Local); cells = [| c; { cell 2 "1 + 1" with result = Unchecked.defaultof<_> } |] }
+
+    let back = (deserialize (serialize t)).Value
+
+    Assert.Equal(currentVersion, back.version)
+    Assert.Equal(t.saved, back.saved)
+    Assert.Equal(2, back.cells.Length)
+    let b = back.cells[0]
+    Assert.Equal(c.code, b.code)
+    Assert.Equal(c.started, b.started)
+    Assert.Equal("hello\n", b.output.[0].text.Substring 4)
+    Assert.Equal(result.echo, b.result.echo)
+    Assert.Equal(7, b.result.values.[0].handle)
+    Assert.True(Double.IsNaN b.charts[7].ys.[1])
+    Assert.Null(b.charts[7].xs)
+    Assert.Equal("[0]", b.children[7].[0].name)
+    Assert.True(isNull (box back.cells[1].result))
+
+[<Fact>]
+let ``only the newest cells are kept`` () =
+    let t = { version = 0; saved = DateTime.Now; cells = [| for i in 1 .. maxCells + 5 -> cell i "1" |] }
+    let back = (deserialize (serialize t)).Value
+    Assert.Equal(maxCells, back.cells.Length)
+    Assert.Equal(6, back.cells.[0].number)
+
+[<Fact>]
+let ``other text is not a transcript`` () =
+    Assert.True((deserialize "not json").IsNone)
+    Assert.True((deserialize """{"version": 99, "cells": []}""").IsNone)
+    Assert.True((deserialize "null").IsNone)
+
+[<Fact>]
+let ``the file is in the solution's .vs folder`` () =
+    Assert.Equal(@"C:\src\App\.vs\App\FSharpInteractive\transcript.json", fileFor @"C:\src\App\App.slnx" @"C:\L")
+    Assert.Equal(@"C:\L\FSharpInteractive\transcript.json", fileFor null @"C:\L")
+
+[<Fact>]
+let ``the source still has the code`` () =
+    let file = "let a = 1\r\nlet f x =\r\n    x + 1\r\nlet b = 2\r\n"
+    Assert.True(originMatches file 2 3 "let f x =\n    x + 1")
+    Assert.True(originMatches file 2 3 "x + 1")
+    Assert.False(originMatches file 2 3 "let f x =\n    x + 2")
+    Assert.False(originMatches file 4 9 "let b = 2")
+    Assert.False(originMatches file 0 1 "let a = 1")

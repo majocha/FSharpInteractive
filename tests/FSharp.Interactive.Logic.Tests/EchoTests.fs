@@ -98,3 +98,10 @@ let ``split hides the script that #r nuget loads`` () =
 
     Assert.Equal<string list>([ "--> Referenced 'C:\\x\\Lib.dll'"; "val x: int = 1" ], split echo |> List.map _.Text)
     Assert.Equal(EchoKind.Note, kind "[Loading C:\\x\\Lib.fsx]")
+
+[<Fact>]
+let ``savedAt says the day in words when it can`` () =
+    let now = DateTime(2026, 12, 13, 10, 0, 0)
+    Assert.Equal("today at 09:41", savedAt now (DateTime(2026, 12, 13, 9, 41, 0)))
+    Assert.Equal("yesterday at 18:03", savedAt now (DateTime(2026, 12, 12, 18, 3, 0)))
+    Assert.Equal("on 1 Nov 2026 at 07:05", savedAt now (DateTime(2026, 11, 1, 7, 5, 0)))

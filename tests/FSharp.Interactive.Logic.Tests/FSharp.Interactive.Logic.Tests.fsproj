@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <!-- The pure logic of the VSIX, linked: it has no Visual Studio dependencies. -->
+    <Compile Include="..\..\src\Shared\Protocol.fs" Link="Shared\Protocol.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Lexer.fs" Link="Logic\Lexer.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Submission.fs" Link="Logic\Submission.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Blocks.fs" Link="Logic\Blocks.fs" />
@@ -15,6 +16,7 @@
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\History.fs" Link="Logic\History.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Echo.fs" Link="Logic\Echo.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Projects.fs" Link="Logic\Projects.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Transcript.fs" Link="Logic\Transcript.fs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -25,11 +27,14 @@
     <Compile Include="HistoryTests.fs" />
     <Compile Include="EchoTests.fs" />
     <Compile Include="ProjectsTests.fs" />
+    <Compile Include="TranscriptTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="FSharp.Core" VersionOverride="11.0.102" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <!-- Visual Studio provides Newtonsoft.Json to the VSIX. -->
+    <PackageReference Include="Newtonsoft.Json" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
   </ItemGroup>

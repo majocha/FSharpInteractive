@@ -38,6 +38,19 @@ type InteractivePackage() =
 
     let mutable settings: IDisposable = null
 
+    let solutionFile () =
+        try
+            match Package.GetGlobalService(typeof<SVsSolution>) with
+            | :? IVsSolution as solution ->
+                let mutable directory = null
+                let mutable file = null
+                let mutable options = null
+
+                if ErrorHandler.Succeeded(solution.GetSolutionInfo(&directory, &file, &options)) then file else null
+            | _ -> null
+        with _ ->
+            null
+
     let solutionDirectory () =
         try
             match Package.GetGlobalService(typeof<SVsSolution>) with
@@ -86,6 +99,14 @@ type InteractivePackage() =
             with e ->
                 Log.exn "palette" e
 
+            try
+                let store = TranscriptStore.Start(session, solutionFile)
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeCloseSolution.Add(fun _ -> store.SaveNow())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseSolution.Add(fun _ -> store.SolutionChanged())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenSolution.Add(fun _ -> store.SolutionChanged())
+            with e ->
+                Log.exn "transcript store" e
+
             match commandService with
             | :? OleMenuCommandService as service -> Commands.initialize this service
             | _ -> Log.write "no menu command service"
@@ -97,6 +118,10 @@ type InteractivePackage() =
         if disposing then
             if not (isNull settings) then
                 settings.Dispose()
+
+            match TranscriptStore.Instance with
+            | null -> ()
+            | store -> store.SaveNow()
 
             match SessionManager.Instance with
             | null -> ()

@@ -28,6 +28,12 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   In the Command Window: `FSharpInteractive.LoadProject <name>`.
 
   ![A loaded project and a chart of a list of numbers](docs/images/chart.png)
+- The transcript stays when you close Visual Studio. It is saved in the solution's `.vs` folder
+  (without a solution, in `%LOCALAPPDATA%\FSharpInteractive`), and it shows again when the solution opens:
+  code, output, results, errors, the links to the source, and the tables and charts that you opened.
+  A live value cannot go to a new process, so **Run all again** runs the cells that succeeded again,
+  in order, to make the values again. A cell keeps its link to the source when the file still has its code.
+  You can turn this off in the options ("Keep the transcript").
 - An input box that is a real editor: F# colors, completion, Quick Info, smart indent and history (Up and Down).
   Enter runs the input when it is complete. Shift+Enter adds a line.
 - Results in the editor: after Alt+Enter in an `.fsx` file, the result shows at the end of the code.
@@ -82,7 +88,8 @@ powershell -File eng\Deploy-Experimental.ps1
 Work in progress. Checked in the Exp instance of VS 2026: the window, sending code, inline results, errors,
 Debug in F# Interactive, breakpoints hit by code that you send, completion and its descriptions,
 Quick Info, history (Up), `FSharpInteractive.Evaluate`, the Values panel, tables, Stop, Reset,
-Run Script, reading console input, and the dark and light themes.
+Run Script, reading console input, charts, Load into F# Interactive, the saved transcript and
+Run all again, and the dark and light themes.
 
 ## Known problems
 

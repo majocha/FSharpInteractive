@@ -28,6 +28,8 @@ type Values =
         EnterRuns: bool
         ShowTimings: bool
         MaxOutputLines: int
+        /// The transcript is saved with the solution and shows again when it opens.
+        KeepTranscript: bool
     }
 
 let defaults =
@@ -42,6 +44,7 @@ let defaults =
         EnterRuns = true
         ShowTimings = true
         MaxOutputLines = 5000
+        KeepTranscript = true
     }
 
 let mutable current = defaults
@@ -74,11 +77,12 @@ let private read (reader: ISettingsReader) =
         EnterRuns = get "enterRuns" defaults.EnterRuns
         ShowTimings = get "showTimings" defaults.ShowTimings
         MaxOutputLines = max 100 (int (get "maxOutputLines" (int64 defaults.MaxOutputLines)))
+        KeepTranscript = get "keepTranscript" defaults.KeepTranscript
     }
 
 let private names =
     [| "replaceBuiltIn"; "sessionArguments"; "scriptDebugging"; "startupScript"; "sendWithoutSelection"
-       "moveCaretAfterSend"; "inlineResults"; "enterRuns"; "showTimings"; "maxOutputLines" |]
+       "moveCaretAfterSend"; "inlineResults"; "enterRuns"; "showTimings"; "maxOutputLines"; "keepTranscript" |]
 
 /// Reads the options and follows their changes. Returns the subscription.
 let start (reader: ISettingsReader) : IDisposable =

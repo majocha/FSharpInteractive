@@ -57,6 +57,15 @@ type Cell(number: int, code: string, origin: Origin, debug: bool, maxLines: int)
 
     member val InterruptRequested = false with get, set
 
+    /// From the saved transcript of an earlier Visual Studio session: no live values behind it.
+    member val Restored = false with get, set
+
+    /// The values that the user opened, kept for the saved transcript: children, tables and
+    /// charts, by handle.
+    member val Children = Dictionary<int, ValueInfo[]>()
+    member val Tables = Dictionary<int, TableResult>()
+    member val Charts = Dictionary<int, ChartResult>()
+
     /// State, result or input request changed.
     [<CLIEvent>]
     member _.Changed = changed.Publish
@@ -111,6 +120,7 @@ type SessionManager(ui: SynchronizationContext) =
     let cellAdded = Event<Cell>()
     let cellCompleted = Event<Cell>()
     let cleared = Event<unit>()
+    let transcriptChanged = Event<unit>()
     let noticeAdded = Event<Notice>()
 
     let post (f: unit -> unit) =
@@ -133,6 +143,7 @@ type SessionManager(ui: SynchronizationContext) =
 
         cell.NotifyChanged()
         cellCompleted.Trigger cell
+        transcriptChanged.Trigger()
 
     let failCell (cell: Cell) (typeName: string) (message: string) (text: string) =
         cell.Result <-
@@ -234,6 +245,10 @@ type SessionManager(ui: SynchronizationContext) =
 
     [<CLIEvent>]
     member _.NoticeAdded = noticeAdded.Publish
+
+    /// Cells were added, finished or removed: time to save the transcript.
+    [<CLIEvent>]
+    member _.TranscriptChanged = transcriptChanged.Publish
 
     /// Shows a line in the transcript, outside the cells.
     member _.Notify(kind: NoticeKind, text: string, detail: string) = notice kind text detail
@@ -500,6 +515,37 @@ type SessionManager(ui: SynchronizationContext) =
     member _.Clear() =
         cells.RemoveAll(fun c -> c.State.IsFinished) |> ignore
         cleared.Trigger()
+        transcriptChanged.Trigger()
+
+    /// Puts the cells of a saved transcript before the others. New cells get the next numbers.
+    member _.AddRestored(restored: Cell list) =
+        if not restored.IsEmpty then
+            for c in restored do
+                c.Restored <- true
+
+            cells.InsertRange(0, restored)
+            number <- max number (restored |> List.map _.Number |> List.max)
+            cleared.Trigger()
+
+    /// Removes the cells of the saved transcript.
+    member _.RemoveRestored() =
+        if cells.RemoveAll(fun c -> c.Restored) > 0 then
+            cleared.Trigger()
+            transcriptChanged.Trigger()
+
+    /// Runs the code of the saved transcript again, in order, in place of its cells: the cells
+    /// that succeeded. `origin` gives a cell's link to its source, or null when the source changed.
+    member this.RunRestoredAgain(origin: Cell -> Origin) =
+        let again =
+            [ for c in cells do
+                  if c.Restored && c.State = Succeeded && not (String.IsNullOrWhiteSpace c.Code)
+                     && (Submission.localDirective c.Code).IsNone then
+                      c.Code, origin c ]
+
+        this.RemoveRestored()
+
+        for code, o in again do
+            this.Execute(code, o, false) |> ignore
 
     member _.Shutdown() =
         generation <- generation + 1

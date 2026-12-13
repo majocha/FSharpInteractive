@@ -126,3 +126,33 @@ let ``empty write changes nothing`` () =
     t.Write(null, false)
     Assert.True(t.IsEmpty)
     Assert.Equal(0, t.Version)
+
+[<Fact>]
+let ``chunks give the same lines when written again`` () =
+    let t = TerminalText(100)
+    t.Write("plain \x1b[1;31mbold red\x1b[0m and \x1b[38;2;10;20;30mrgb\x1b[0m\n", false)
+    t.Write("an error\n", true)
+    t.Write("\n50%\r100%", false)
+
+    let copy = TerminalText(100)
+
+    for struct (text, isError) in t.Chunks 100 do
+        copy.Write(text, isError)
+
+    Assert.Equal<Line list>(List.ofSeq t.Lines, List.ofSeq copy.Lines)
+    Assert.Equal<Line>(t.Current, copy.Current)
+    Assert.True(copy.Lines[1].[0].Style.IsError)
+
+[<Fact>]
+let ``chunks keep the last lines`` () =
+    let t = TerminalText(100)
+
+    for i in 1..10 do
+        t.Write($"line {i}\n", false)
+
+    let copy = TerminalText(100)
+
+    for struct (text, isError) in t.Chunks 3 do
+        copy.Write(text, isError)
+
+    Assert.Equal<string list>([ "line 8"; "line 9"; "line 10" ], lineTexts copy)

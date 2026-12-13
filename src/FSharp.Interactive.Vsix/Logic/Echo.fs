@@ -72,6 +72,16 @@ let elapsed (milliseconds: float) =
         let total = int (milliseconds / 1000.0)
         $"{total / 60} min {total % 60} s"
 
+/// When a saved transcript was saved: "today at 09:41", "yesterday at 18:03", "on 12 Dec 2026 at 18:03".
+let savedAt (now: DateTime) (saved: DateTime) =
+    let time = saved.ToString("HH:mm", Globalization.CultureInfo.InvariantCulture)
+
+    if saved.Date = now.Date then $"today at {time}"
+    elif saved.Date = now.Date.AddDays -1.0 then $"yesterday at {time}"
+    else
+        let date = saved.ToString("d MMM yyyy", Globalization.CultureInfo.InvariantCulture)
+        $"on {date} at {time}"
+
 /// "Script.fsx:12" or "Script.fsx:12-18" (1-based lines).
 let origin (path: string) (firstLine: int) (lastLine: int) =
     let name = IO.Path.GetFileName path

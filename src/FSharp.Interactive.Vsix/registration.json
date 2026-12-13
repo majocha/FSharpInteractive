@@ -51,6 +51,13 @@
       "title": "Show how long each input ran",
       "order": 5
     },
+    "languages.fsharp.modernInteractive.keepTranscript": {
+      "type": "boolean",
+      "default": true,
+      "title": "Keep the transcript",
+      "description": "The transcript is saved in the solution's .vs folder and shows again when the solution opens. Values are not saved: Run all again makes them again.",
+      "order": 6
+    },
     "languages.fsharp.modernInteractive.scriptDebugging": {
       "type": "boolean",
       "default": true,

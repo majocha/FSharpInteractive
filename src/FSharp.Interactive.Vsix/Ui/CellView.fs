@@ -486,13 +486,17 @@ type CellView(cell: Cell, services: Services) =
 
             match values |> Array.tryFind (fun v -> v.name = item.ValueName) with
             | Some v when v.handle > 0 ->
+                // A restored cell has no live values: it shows only what was opened before.
+                let kept (has: int -> bool) = not cell.Restored || has v.handle
                 let label = if v.count >= 0 then $"▸ {v.count} items" else "▸ expand"
-                p.Inlines.Add(toggleChip label "▾ hide" p (fun () -> ValueTree.createExpanded services.Values v.handle :> FrameworkElement))
 
-                if v.tabular then
+                if kept cell.Children.ContainsKey then
+                    p.Inlines.Add(toggleChip label "▾ hide" p (fun () -> ValueTree.createExpanded services.Values v.handle :> FrameworkElement))
+
+                if v.tabular && kept cell.Tables.ContainsKey then
                     p.Inlines.Add(toggleChip "⊞ table" "⊟ table" p (fun () -> table v.handle :> FrameworkElement))
 
-                if v.chartable then
+                if v.chartable && kept cell.Charts.ContainsKey then
                     p.Inlines.Add(toggleChip "↗ chart" "↘ chart" p (fun () -> chart v.handle :> FrameworkElement))
             | _ -> ()
 
@@ -576,6 +580,12 @@ type CellView(cell: Cell, services: Services) =
         section.MouseLeave.Add(fun _ -> actions.Visibility <- Visibility.Hidden)
         updateStatus ()
         renderOutput ()
+
+        // A cell that finished before its view was made: restored, or shown again after a rebuild.
+        if cell.State.IsFinished then
+            renderResult ()
+            shownState <- cell.State
+
         placeParts ()
 
     member _.Cell = cell
