@@ -121,6 +121,12 @@ type SessionTests(fixture: SessionFixture) =
         Assert.Equal("string", v.typeName)
 
     [<Fact>]
+    member _.``a relative package source becomes a full path``() =
+        let code = "#i \"nuget: feed\"\n#i \"nuget: https://example.org/v3/index.json\"\n#i \"nuget: C:\\\\feed\"\nlet x = 1"
+        let result = FSharp.Interactive.Host.Session.absolutePackageSources @"C:\work\scripts" code
+        Assert.Equal("#i \"nuget: C:/work/scripts/feed\"\n#i \"nuget: https://example.org/v3/index.json\"\n#i \"nuget: C:\\\\feed\"\nlet x = 1", result)
+
+    [<Fact>]
     member _.``a byte array shows as a hex table``() =
         let r = s.Run "let bytes = System.Text.Encoding.ASCII.GetBytes \"Hello, F# Interactive!\""
         let v = s.Value(r, "bytes")

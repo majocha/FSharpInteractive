@@ -83,9 +83,9 @@ let projectReferences (projectPath: string) (projectXml: string) =
             match attr e "Include" with
             | null
             | "" -> ()
-            | include ->
+            | reference ->
                 let path =
-                    include
+                    reference
                         .Replace("$(MSBuildThisFileDirectory)", directory + "\\")
                         .Replace("$(MSBuildProjectDirectory)", directory)
 

@@ -38,6 +38,25 @@ let private verbatim (text: string) = "@\"" + text.Replace("\"", "\"\"") + "\""
 
 let private normalize (code: string) = code.Replace("\r\n", "\n").Replace('\r', '\n')
 
+let private packageSource =
+    Regex(@"^(?<head>[ \t]*#i[ \t]+""nuget:[ \t]*)(?<source>[^""]+)(?<tail>"".*)$", RegexOptions.Multiline)
+
+/// `#i "nuget: ./packages"` with a relative folder: the dependency manager wants a URI or a full
+/// path, so the folder becomes a full path from the given folder (the script's). Lines stay as they are.
+let absolutePackageSources (directory: string) (code: string) =
+    packageSource.Replace(
+        code,
+        MatchEvaluator(fun m ->
+            let source = m.Groups["source"].Value.Trim()
+
+            if Uri.IsWellFormedUriString(source, UriKind.Absolute) || Path.IsPathRooted source then
+                m.Value
+            else
+                // Forward slashes: in the directive's string, "\t" would be a tab.
+                let full = Path.GetFullPath(Path.Combine(directory, source)).Replace('\\', '/')
+                m.Groups["head"].Value + full + m.Groups["tail"].Value)
+    )
+
 let private severity (s: FSharpDiagnosticSeverity) =
     match s with
     | FSharpDiagnosticSeverity.Error -> Severity.Error
@@ -461,7 +480,7 @@ type HostSession(arguments: string[], output: OutputChannel) =
                 [
                     if request.debugBreak then "#dbgbreak"
                     if hasSource then $"# {request.startLine} {verbatim request.sourcePath}"
-                    request.code
+                    absolutePackageSources (Directory.GetCurrentDirectory()) request.code
                 ]
             )
 

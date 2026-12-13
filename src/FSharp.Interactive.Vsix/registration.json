@@ -58,6 +58,13 @@
       "description": "The transcript is saved in the solution's .vs folder and shows again when the solution opens. Values are not saved: Run all again makes them again.",
       "order": 6
     },
+    "languages.fsharp.modernInteractive.fastReset": {
+      "type": "boolean",
+      "default": true,
+      "title": "Fast Reset",
+      "description": "A second session process starts in the background and waits, so Reset takes less than a second. It uses more memory.",
+      "order": 7
+    },
     "languages.fsharp.modernInteractive.scriptDebugging": {
       "type": "boolean",
       "default": true,

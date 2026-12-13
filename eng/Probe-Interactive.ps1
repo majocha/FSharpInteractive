@@ -263,6 +263,11 @@ foreach ($step in $Steps) {
             Write-Host "  break: $($frame.FunctionName) in $($active.Name) line $($active.Selection.ActivePoint.Line)"
         }
         '^go$' { $dte.Debugger.Go($false) }
+        '^jmc:(on|off)$' {
+            # Just My Code (Tools > Options > Debugging > General).
+            $dte.Properties('Debugging', 'General').Item('EnableJustMyCode').Value = ($Matches[1] -eq 'on')
+            Write-Host "  Just My Code: $($dte.Properties('Debugging', 'General').Item('EnableJustMyCode').Value)"
+        }
         '^bp:(\d+)$' { $dte.Debugger.Breakpoints.Add('', $Script, [int]$Matches[1]) | Out-Null }
         '^texts:(.*)$' {
             # The text of the window's UI Automation tree (works when the screen is off). With a

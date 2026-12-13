@@ -116,6 +116,23 @@ type SessionManager(ui: SynchronizationContext) =
     let mutable forceDebug = false
     let mutable workingDirectory: string = null
 
+    // A spare session process with its arguments and folder: it starts after a session is ready,
+    // and the next start takes it, so Reset does not wait for a new process. Its output goes to the
+    // generation in the cell, which is set when it is taken.
+    let mutable spare: (string[] * string * Task<Connection> * int ref) option = None
+
+    // The folder that the taken spare must go to with the next cell: it started in another one.
+    let mutable pendingDirectory: string = null
+
+    let killSpare () =
+        match spare with
+        | Some(_, _, starting, _) ->
+            spare <- None
+
+            starting.ContinueWith(fun (t: Task<Connection>) -> if t.Status = TaskStatus.RanToCompletion then t.Result.Kill())
+            |> ignore
+        | None -> ()
+
     let stateChanged = Event<SessionState>()
     let cellAdded = Event<Cell>()
     let cellCompleted = Event<Cell>()
@@ -307,10 +324,39 @@ type SessionManager(ui: SynchronizationContext) =
             | d -> d
 
         let args = arguments ()
+        let watch = Diagnostics.Stopwatch.StartNew()
+        let fresh () = HostConnection.start args directory (this.OnOutput gen) (this.OnReadLine gen)
+
+        let connect () : Task<Connection> =
+            match spare with
+            | Some(spareArgs, spareDirectory, starting, assigned) when spareArgs = args && not starting.IsFaulted && not starting.IsCanceled ->
+                spare <- None
+                assigned.Value <- gen
+                Log.write "start: the spare session"
+
+                pendingDirectory <-
+                    if String.Equals(spareDirectory, directory, StringComparison.OrdinalIgnoreCase) then null else directory
+
+                task {
+                    try
+                        let! conn = starting
+
+                        if conn.Exited.IsCompleted then
+                            pendingDirectory <- null
+                            return! fresh ()
+                        else
+                            return conn
+                    with _ ->
+                        pendingDirectory <- null
+                        return! fresh ()
+                }
+            | _ ->
+                killSpare ()
+                fresh ()
 
         task {
             try
-                let! conn = HostConnection.start args directory (this.OnOutput gen) (this.OnReadLine gen)
+                let! conn = connect ()
 
                 if gen <> generation then
                     conn.Kill()
@@ -325,9 +371,10 @@ type SessionManager(ui: SynchronizationContext) =
 
                     if gen = generation then
                         info <- Some init
-                        workingDirectory <- init.workingDirectory
+                        workingDirectory <- (if isNull pendingDirectory then init.workingDirectory else pendingDirectory)
                         let debugNote = if debuggable then " · debugging on" else ""
-                        let startup = Logic.Echo.elapsed init.startupMilliseconds
+                        // The time from the start (or the Reset) to here: with a spare, the process started earlier.
+                        let startup = Logic.Echo.elapsed (float watch.ElapsedMilliseconds)
                         notice Info $"Session started · {init.runtime} · F# {init.languageVersion} · {startup}{debugNote}" ""
 
                         if not (String.IsNullOrWhiteSpace init.startupOutput) || (not (isNull init.startupDiagnostics) && init.startupDiagnostics.Length > 0) then
@@ -340,6 +387,7 @@ type SessionManager(ui: SynchronizationContext) =
 
                         setState Ready
                         this.RunNext()
+                        this.PrepareSpare(args, directory)
             with e ->
                 if gen = generation then
                     Log.exn "start" e
@@ -403,7 +451,9 @@ type SessionManager(ui: SynchronizationContext) =
                 match cell.Origin with
                 // Debugging stops on breakpoints in the script, not on #dbgbreak in generated code.
                 | null ->
-                    { code = cell.Code; sourcePath = null; startLine = 0; directory = null; debugBreak = false }
+                    let directory = pendingDirectory
+                    pendingDirectory <- null
+                    { code = cell.Code; sourcePath = null; startLine = 0; directory = directory; debugBreak = false }
                 | origin ->
                     { code = cell.Code; sourcePath = origin.Path; startLine = origin.FirstLine; directory = origin.Directory; debugBreak = false }
 
@@ -439,6 +489,13 @@ type SessionManager(ui: SynchronizationContext) =
             }
             |> ignore
         | _ -> ()
+
+    /// Starts a spare process for the next start, with the same arguments, if the options want one.
+    member private this.PrepareSpare(args: string[], directory: string) =
+        if Settings.current.FastReset && spare.IsNone then
+            let assigned = ref -1
+            let starting = HostConnection.start args directory (fun n -> this.OnOutput assigned.Value n) (fun () -> this.OnReadLine assigned.Value ())
+            spare <- Some(args, directory, starting, assigned)
 
     /// Starts the session if it is not running.
     member this.Start() =
@@ -549,6 +606,7 @@ type SessionManager(ui: SynchronizationContext) =
 
     member _.Shutdown() =
         generation <- generation + 1
+        killSpare ()
 
         match connection with
         | Some conn -> conn.Kill()

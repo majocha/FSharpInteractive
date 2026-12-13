@@ -30,6 +30,8 @@ type Values =
         MaxOutputLines: int
         /// The transcript is saved with the solution and shows again when it opens.
         KeepTranscript: bool
+        /// A second session process waits, so Reset is fast.
+        FastReset: bool
     }
 
 let defaults =
@@ -45,6 +47,7 @@ let defaults =
         ShowTimings = true
         MaxOutputLines = 5000
         KeepTranscript = true
+        FastReset = true
     }
 
 let mutable current = defaults
@@ -78,11 +81,12 @@ let private read (reader: ISettingsReader) =
         ShowTimings = get "showTimings" defaults.ShowTimings
         MaxOutputLines = max 100 (int (get "maxOutputLines" (int64 defaults.MaxOutputLines)))
         KeepTranscript = get "keepTranscript" defaults.KeepTranscript
+        FastReset = get "fastReset" defaults.FastReset
     }
 
 let private names =
     [| "replaceBuiltIn"; "sessionArguments"; "scriptDebugging"; "startupScript"; "sendWithoutSelection"
-       "moveCaretAfterSend"; "inlineResults"; "enterRuns"; "showTimings"; "maxOutputLines"; "keepTranscript" |]
+       "moveCaretAfterSend"; "inlineResults"; "enterRuns"; "showTimings"; "maxOutputLines"; "keepTranscript"; "fastReset" |]
 
 /// Reads the options and follows their changes. Returns the subscription.
 let start (reader: ISettingsReader) : IDisposable =

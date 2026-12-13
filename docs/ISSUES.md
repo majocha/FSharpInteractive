@@ -24,6 +24,9 @@ F# Interactive window that uses the JSON-RPC server mode of `dotnet fsi`
 | Send one step of a pipeline | [#14432](https://github.com/dotnet/fsharp/issues/14432), [#2033](https://github.com/dotnet/fsharp/issues/2033) | Code that starts with `\|>` runs as `it \|> ...` |
 | Bytes are hard to read | [#17071](https://github.com/dotnet/fsharp/issues/17071) | A byte array has a hex table |
 | An unterminated string or comment damages the session | [#830](https://github.com/dotnet/fsharp/issues/830), [#14160](https://github.com/dotnet/fsharp/issues/14160) | Does not occur here: each cell is parsed on its own (host test) |
+| Breakpoints with Just My Code on | [#17306](https://github.com/dotnet/fsharp/issues/17306), [#17148](https://github.com/dotnet/fsharp/issues/17148) | Breakpoints bind and stop with Just My Code on (checked in VS). Locals stay empty: see below |
+| Reset is slow | [#12636](https://github.com/dotnet/fsharp/issues/12636), [#17152](https://github.com/dotnet/fsharp/issues/17152) | A spare session process waits, so Reset takes less than 0.1 s (option "Fast Reset") |
+| Relative `#i` package sources | [#12969](https://github.com/dotnet/fsharp/issues/12969) | A relative folder becomes a full path from the script's folder |
 | Project references and their order (FS0074) | [#3600](https://github.com/dotnet/fsharp/issues/3600), [#9414](https://github.com/dotnet/fsharp/issues/9414), [#15641](https://github.com/dotnet/fsharp/issues/15641) | Loads the referenced projects first, with their packages; says when a loaded project builds again |
 | A library built with a newer FSharp.Core fails | [#17307](https://github.com/dotnet/fsharp/issues/17307), [#15492](https://github.com/dotnet/fsharp/issues/15492), [#20038](https://github.com/dotnet/fsharp/issues/20038) | Load into F# Interactive warns, with the two versions |
 
@@ -31,12 +34,9 @@ F# Interactive window that uses the JSON-RPC server mode of `dotnet fsi`
 
 | Idea | Issues | Where | Size |
 | --- | --- | --- | --- |
-| Debugging with Just My Code on; Values panel as the stand-in for Locals | [#17306](https://github.com/dotnet/fsharp/issues/17306), [#17148](https://github.com/dotnet/fsharp/issues/17148), [#14572](https://github.com/dotnet/fsharp/issues/14572) | host, window | medium |
 | `#r "nuget:"` with authenticated feeds (credential providers) | [#11392](https://github.com/dotnet/fsharp/issues/11392), [#12874](https://github.com/dotnet/fsharp/issues/12874), [#10609](https://github.com/dotnet/fsharp/issues/10609) | host | medium |
-| A warm spare process for a fast Reset | [#12636](https://github.com/dotnet/fsharp/issues/12636), [#17152](https://github.com/dotnet/fsharp/issues/17152) | host | medium |
 | WinForms and WPF scripts (references, message loop) | [#13473](https://github.com/dotnet/fsharp/issues/13473), [#5885](https://github.com/dotnet/fsharp/issues/5885) | host | medium |
-| Paket and other dependency managers (`--compilertool`) | [#12895](https://github.com/dotnet/fsharp/issues/12895) | host | small |
-| Relative `#i` package sources | [#12969](https://github.com/dotnet/fsharp/issues/12969) | host | small |
+| Paket and other dependency managers (`--compilertool`) | [#12895](https://github.com/dotnet/fsharp/issues/12895) | The option "Session arguments" can give `--compilertool:<folder>`; not tested with Paket | small |
 
 ## Only the compiler can fix these
 

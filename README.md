@@ -63,6 +63,9 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 
 - The old commands go to this window. Alt+Enter, Alt+' and Debug In Interactive go here from F# editors.
   Ctrl+Alt+F, Stop and Reset go here from anywhere. A setting turns this off.
+- Reset is fast: a spare session process starts in the background and waits, so Reset takes less than
+  0.1 s. The option "Fast Reset" turns this off (the spare uses memory).
+- `#i "nuget: ./packages"` with a relative folder works: the folder is found from the script's folder.
 - `#clear` clears the transcript, and `#quit` ends the session (the next code starts a new one).
 - Save the session (the **⋯** menu) as an `.fsx` script (the code that ran without errors) or as an `.ipynb`
   notebook for Polyglot Notebooks or Jupyter (each cell with its output, result and error).
