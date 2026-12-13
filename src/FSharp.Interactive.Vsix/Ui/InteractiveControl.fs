@@ -177,7 +177,10 @@ let private welcome (owner: FrameworkElement) =
 
     let tips =
         [
-            "Enter", "Run the input when it is complete. Shift+Enter adds a line; Ctrl+Enter runs it anyway."
+            (if Settings.current.EnterRuns then
+                 "Enter", "Run the input when it is complete. Shift+Enter adds a line; Ctrl+Enter runs it anyway."
+             else
+                 "Shift+Enter", "Run the input. Enter adds a line; Enter after a final ;; runs it too.")
             "Alt+Enter", "In an .fsx file: send the selection, or the declaration at the caret, and go to the next one."
             "Alt+'", "Send the current line."
             "↑ ↓", "Go through the inputs you ran before. Type the start first to find a match."
@@ -237,7 +240,8 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let sendButton = find "SendButton" :?> Button
     let directoryText = find "Directory" :?> TextBlock
     let hintsText = find "Hints" :?> TextBlock
-    let hints = hintsText.Text
+    // The key hints that the line shows when the input has no error.
+    let mutable hints = hintsText.Text
 
     let document =
         FlowDocument(
@@ -707,6 +711,21 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                 hintsText.Text <- hints
                 hintsText.ToolTip <- null
                 hintsText.SetResourceReference(TextBlock.ForegroundProperty, "fsi.Dim"))
+
+        // The texts that name the keys follow the setting "Enter runs complete input".
+        let showKeys () =
+            let runKey = InputEditor.runKey ()
+            runButton.ToolTip <- $"Run the input ({runKey})"
+            sendButton.ToolTip <- $"Run ({runKey}; Ctrl+Enter runs unfinished code)"
+
+            if hintsText.Text = hints then
+                hintsText.Text <- InputEditor.hintText ()
+
+            hints <- InputEditor.hintText ()
+            input.RefreshKeyTexts()
+
+        showKeys ()
+        Settings.Changed.Add(fun _ -> this.Dispatcher.BeginInvoke(Action(fun () -> try showKeys () with e -> Log.exn "key texts" e)) |> ignore)
 
         runButton.Click.Add(fun _ -> input.Submit())
         sendButton.Click.Add(fun _ -> input.Submit())

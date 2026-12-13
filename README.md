@@ -44,7 +44,9 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   in order, to make the values again. A cell keeps its link to the source when the file still has its code.
   You can turn this off in the options ("Keep the transcript").
 - An input box that is a real editor: F# colors, completion, Quick Info, smart indent and history (Up and Down).
-  Enter runs the input when it is complete. Shift+Enter adds a line. The box grows with the code up to half
+  As in notebooks, Enter adds a line and Shift+Enter runs the input. Enter after a final `;;` also runs it.
+  Ctrl+Enter always runs. To have Enter run complete input and Shift+Enter add a line (as in the F#
+  Interactive console), set "Enter runs complete input" in Tools > Options > F# Interactive. The box grows with the code up to half
   of the window. Drag its top edge to make it taller (it stays that tall); double-click the edge to size it
   to the code again.
 - Errors before you run: the session checks the input as you type, with the values and types that it has

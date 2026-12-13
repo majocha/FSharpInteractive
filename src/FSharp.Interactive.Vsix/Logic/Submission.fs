@@ -51,6 +51,11 @@ let stripDoubleSemicolon (text: string) =
     let t = text.TrimEnd()
     if t.EndsWith(";;", StringComparison.Ordinal) then t.Substring(0, t.Length - 2).TrimEnd() else t
 
+/// When Enter adds a line (the default), Enter after a final `;;` runs the input, as in the F#
+/// Interactive console: the code before the caret ends with `;;`, and only white space follows.
+let endsWithRun (beforeCaret: string) (afterCaret: string) =
+    String.IsNullOrWhiteSpace afterCaret && beforeCaret.TrimEnd().EndsWith(";;", StringComparison.Ordinal)
+
 /// True when Enter should run `text` rather than start a new line. Like IPython: a block that
 /// continues on indented lines ends with an empty line.
 let isComplete (text: string) =

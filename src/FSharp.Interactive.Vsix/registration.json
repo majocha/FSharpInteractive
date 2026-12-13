@@ -40,9 +40,9 @@
     },
     "languages.fsharp.modernInteractive.enterRuns": {
       "type": "boolean",
-      "default": true,
+      "default": false,
       "title": "Enter runs complete input",
-      "description": "When off, Enter always adds a line, and Ctrl+Enter runs the input.",
+      "description": "Off (as in notebooks): Enter adds a line, Shift+Enter runs the input, and Enter after a final ;; runs it. On (as in the F# Interactive console): Enter runs the input when it is complete, and Shift+Enter adds a line. Ctrl+Enter always runs the input.",
       "order": 4
     },
     "languages.fsharp.modernInteractive.showTimings": {

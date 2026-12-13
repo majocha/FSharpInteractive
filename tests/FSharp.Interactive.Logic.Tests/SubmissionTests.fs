@@ -113,3 +113,11 @@ let ``a pipeline step continues the last result`` () =
     Assert.Equal("it ||> Seq.zip", pipelineStep "||> Seq.zip")
     Assert.Equal("let x = 1 |> id", pipelineStep "let x = 1 |> id")
     Assert.Equal("  xs |> f", pipelineStep "  xs |> f")
+
+[<Fact>]
+let ``Enter after a final ;; runs`` () =
+    Assert.True(endsWithRun "let x = 1;;" "")
+    Assert.True(endsWithRun "let f x =\n    x + 1;;  " "\n")
+    Assert.False(endsWithRun "let x = 1;;" "\nlet y = 2")
+    Assert.False(endsWithRun "let x = 1" "")
+    Assert.False(endsWithRun "let s = \";\"" "")

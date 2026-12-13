@@ -1,6 +1,8 @@
 /// The input box: a real Visual Studio editor (selection, undo, multi-caret, completion, Quick
-/// Info) with REPL keys: Enter runs complete code, Shift+Enter starts a new line, Ctrl+Enter
-/// always runs, Up/Down at the first/last line go through the history, Esc clears.
+/// Info) with REPL keys. By default (as in notebooks) Enter adds a line, Shift+Enter runs, and
+/// Enter after a final `;;` runs. With "Enter runs complete input", Enter runs complete code and
+/// Shift+Enter adds a line. Ctrl+Enter always runs, Up/Down at the first/last line go through
+/// the history, Esc clears.
 module FSharp.Interactive.Ui.InputEditor
 
 open System
@@ -31,6 +33,21 @@ open FSharp.Interactive.Logic
 open FSharp.Interactive.Logic.History
 
 let historyPath = Path.Combine(Log.folder, "history.txt")
+
+/// The key that runs the input, for texts.
+let runKey () = if Settings.current.EnterRuns then "Enter" else "Shift+Enter"
+
+/// The text in the empty input box.
+let placeholderText () =
+    if Settings.current.EnterRuns then "F# code — Enter runs it, Shift+Enter adds a line"
+    else "F# code — Shift+Enter runs it, or end it with ;; and press Enter"
+
+/// The line of key hints under the input box.
+let hintText () =
+    if Settings.current.EnterRuns then
+        "Enter run · Shift+Enter new line · Ctrl+Enter run anyway · ↑↓ history · Esc clear"
+    else
+        "Shift+Enter run · Enter new line · ;; Enter run · ↑↓ history · Esc clear"
 
 /// The most lines the box grows to by itself, until the window says how many fit (AvailableLines).
 let private defaultMaxLines = 14
@@ -128,7 +145,7 @@ type InputEditor(onSubmit: string -> unit) =
 
     let placeholder =
         TextBlock(
-            Text = "F# code — Enter runs it, Shift+Enter adds a line",
+            Text = placeholderText (),
             IsHitTestVisible = false,
             Foreground = Palette.Dim,
             FontFamily = Palette.CodeFont,
@@ -166,6 +183,10 @@ type InputEditor(onSubmit: string -> unit) =
     let mutable availableLines = defaultMaxLines
     let mutable scrollQueued = false
 
+    // The first line is above the box, or only a part of it shows.
+    let scrolledDown (lines: ITextViewLineCollection) =
+        lines.FirstVisibleLine.Start.Position > 0 || lines.FirstVisibleLine.VisibilityState <> Formatting.VisibilityState.FullyVisible
+
     // When all the code fits, the first line is at the top. A box that grew after the caret moved
     // (text put in at once, or a pinned height) can keep an old scroll position: the code then
     // starts above the box. The editor does not allow a scroll during its layout, so after it.
@@ -183,7 +204,7 @@ type InputEditor(onSubmit: string -> unit) =
                             let snapshot = view.TextSnapshot
                             let lines = view.TextViewLines
 
-                            if not (isNull lines) && lines.FirstVisibleLine.Start.Position > 0 then
+                            if not (isNull lines) && scrolledDown lines then
                                 view.DisplayTextLineContainingBufferPosition(SnapshotPoint(snapshot, 0), 0.0, ViewRelativePosition.Top)
                     with e ->
                         Log.exn "input scroll" e)
@@ -215,7 +236,7 @@ type InputEditor(onSubmit: string -> unit) =
             // The scroll bar only when the input is taller than the box.
             let scroll = wanted > count
 
-            if not scroll && not (isNull lines) && lines.FirstVisibleLine.Start.Position > 0 then
+            if not scroll && not (isNull lines) && scrolledDown lines then
                 showFromTop ()
 
             if view.Options.GetOptionValue DefaultTextViewHostOptions.VerticalScrollBarId <> scroll then
@@ -307,7 +328,23 @@ type InputEditor(onSubmit: string -> unit) =
         elif modifiers.HasFlag ModifierKeys.Control then
             submit true
             true
-        elif modifiers.HasFlag ModifierKeys.Shift || not Settings.current.EnterRuns then
+        elif not Settings.current.EnterRuns then
+            // The notebook style: Shift+Enter runs; Enter adds a line, except after a final ;;.
+            if modifiers.HasFlag ModifierKeys.Shift then
+                submit true
+                true
+            else
+                let snapshot = view.TextSnapshot
+                let caret = view.Caret.Position.BufferPosition.Position
+                let before = snapshot.GetText(0, caret)
+                let after = snapshot.GetText(caret, snapshot.Length - caret)
+
+                if Submission.endsWithRun before after then
+                    submit true
+                    true
+                else
+                    false
+        elif modifiers.HasFlag ModifierKeys.Shift then
             false
         else
             let snapshot = view.TextSnapshot
@@ -375,6 +412,9 @@ type InputEditor(onSubmit: string -> unit) =
         updateHeight ()
 
     member _.Control = root :> FrameworkElement
+
+    /// Show the texts for the keys again (after a change of the settings).
+    member _.RefreshKeyTexts() = placeholder.Text <- placeholderText ()
 
     /// The height of one line, in device-independent pixels.
     member _.LineHeight = if view.LineHeight > 0.0 then view.LineHeight else 16.0

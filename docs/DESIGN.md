@@ -109,7 +109,7 @@ The input box (`Ui/InputEditor.fs`) is a real VS text view. It has its own conte
 - Completion and Quick Info (`Editor/Completion.fs`): the session's own compiler answers. Thus it knows all declarations, references and `open`s of the session.
 - History (`Logic/History.fs`, 500 entries): Up and Down at the first or last line. Up with typed text finds older inputs that start with that text.
 
-Enter runs the input when `Logic/Submission.fs` finds it complete. Shift+Enter adds a line. Ctrl+Enter always runs. The window uses the command UI context of the text editor, so the editor key bindings apply.
+By default (as in notebooks), Enter adds a line and Shift+Enter runs. Enter also runs when the code before the caret ends with `;;` and only white space follows (`Submission.endsWithRun`). With the setting "Enter runs complete input", Enter runs the input when `Logic/Submission.fs` finds it complete, and Shift+Enter adds a line. Ctrl+Enter always runs. The window uses the command UI context of the text editor, so the editor key bindings apply.
 
 ### Values panel
 

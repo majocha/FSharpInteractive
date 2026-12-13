@@ -38,6 +38,8 @@
     mouse:XxY     put the mouse pointer at (X, Y) of the floating window, as in its screenshot
     drag:AxB-CxD  drag with the left button from (A, B) to (C, D) of the floating window
     dblclick:XxY  double-click at (X, Y) of the floating window
+    keys:TEXT     press keys in the focused window (SendKeys syntax: +{ENTER} is Shift+Enter)
+    type:TEXT     type the text one character at a time
     closebuiltin  close the built-in F# Interactive window
     close         close VS
 .EXAMPLE
@@ -334,6 +336,20 @@ foreach ($step in $Steps) {
         '^eval:(.+)$' { $dte.ExecuteCommand('FSharpInteractive.Evaluate', $Matches[1]) }
         '^cmd:(.+)$' { $dte.ExecuteCommand($Matches[1]) }
         '^focus$' { Invoke-Command $fsiCmdSet 0x101 }
+        '^type:(.+)$' {
+            # Type the text one character at a time, as a person does (completion lists can open).
+            Add-Type -AssemblyName System.Windows.Forms
+            foreach ($c in $Matches[1].ToCharArray()) {
+                $k = if ('+^%~(){}[]'.Contains($c)) { "{$c}" } else { "$c" }
+                [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 90
+            }
+            Start-Sleep -Milliseconds 400
+        }
+        '^keys:(.+)$' {
+            # Real key presses into the focused window, in SendKeys syntax: +{ENTER} is Shift+Enter.
+            Add-Type -AssemblyName System.Windows.Forms
+            [System.Windows.Forms.SendKeys]::SendWait($Matches[1]); Start-Sleep -Milliseconds 400
+        }
         '^click:(.+)$' {
             # The first element that can be clicked and whose UI Automation name (its text or
             # accessible name) contains NAME. Floating windows first: the main window's tree is large.
