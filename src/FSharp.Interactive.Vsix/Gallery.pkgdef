@@ -1,0 +1,7 @@
+; Adds the feed of this extension on the Open VSIX Gallery to the extension galleries of Visual Studio
+; (Tools > Options > Environment > Extensions). Visual Studio then finds the updates of this extension.
+[$RootKey$\ExtensionManager\Repositories\{acffa629-deee-41d3-88fe-22e29192d702}]
+@="https://www.vsixgallery.com/feed/extension/FSharp.Interactive.Modern.8c4e2a71-5f3b-4d9e-a6c0-1b2d3e4f5a60"
+"Priority"=dword:00000100
+"Protocol"="Atom Feed"
+"DisplayName"="F# Interactive (Modern) on the Open VSIX Gallery"

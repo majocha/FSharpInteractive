@@ -8,9 +8,16 @@ built-in F# Interactive and runs scripts on .NET (not .NET Framework).
 ## Install
 
 Get the latest build from the [Open VSIX Gallery](https://www.vsixgallery.com/extension/FSharp.Interactive.Modern.8c4e2a71-5f3b-4d9e-a6c0-1b2d3e4f5a60).
-Each push to `main` publishes a new build there. To get updates automatically, add
+Each push to `main` publishes a new build there. From version 0.1.20, the extension adds this gallery's feed
+to Visual Studio, and Visual Studio finds the updates (Extensions > Manage Extensions > Updates). For an
+earlier version, install the latest build once by hand, or add
 `https://www.vsixgallery.com/feed/extension/FSharp.Interactive.Modern.8c4e2a71-5f3b-4d9e-a6c0-1b2d3e4f5a60`
 in Tools > Options > Environment > Extensions > Additional Extension Galleries.
+
+Releases go to the Visual Studio Marketplace and to
+[GitHub releases](https://github.com/majocha/FSharpInteractive/releases). The Marketplace build does not add the
+gallery feed: it gets only releases. To make a release, run the Release workflow in the Actions tab. The top of
+[release.yml](.github/workflows/release.yml) tells the secret and the variable that it needs.
 
 You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or later.
 

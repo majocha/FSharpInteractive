@@ -1,0 +1,93 @@
+name: Release
+
+# Publishes the head of main to the Visual Studio Marketplace, and makes a GitHub release with the
+# tag v<version>. Start it from the Actions tab (Run workflow).
+#
+# Set these once in the repository settings (Settings > Secrets and variables > Actions):
+# - the secret VS_MARKETPLACE_TOKEN: an Azure DevOps personal access token with the scope
+#   Marketplace (Manage), for "All accessible organizations";
+# - the variable MARKETPLACE_PUBLISHER: the ID of your publisher on
+#   https://marketplace.visualstudio.com/manage.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check the settings
+        shell: pwsh
+        env:
+          TOKEN: ${{ secrets.VS_MARKETPLACE_TOKEN }}
+          PUBLISHER: ${{ vars.MARKETPLACE_PUBLISHER }}
+        run: |
+          if (-not $env:TOKEN) { throw "Add the secret VS_MARKETPLACE_TOKEN (see the top of release.yml)." }
+          if (-not $env:PUBLISHER) { throw "Add the variable MARKETPLACE_PUBLISHER (see the top of release.yml)." }
+
+      - uses: actions/checkout@v4
+        with:
+          # The third part of the version is the commit count (Directory.Build.targets).
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Test
+        run: |
+          dotnet test tests/FSharp.Interactive.Host.Tests --nologo -c Release
+          dotnet test tests/FSharp.Interactive.Logic.Tests --nologo -c Release
+
+      # Gallery.pkgdef adds the Open VSIX Gallery feed, which gets every push to main. The
+      # Marketplace build leaves it out: its users get only releases.
+      - name: Leave out the gallery feed
+        shell: pwsh
+        run: Set-Content src/FSharp.Interactive.Vsix/Gallery.pkgdef "; The Marketplace build adds no extension gallery."
+
+      - name: Build the VSIX
+        run: dotnet build src/FSharp.Interactive.Vsix --nologo -c Release
+
+      - name: Find the VSIX and its version
+        id: vsix
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem src/FSharp.Interactive.Vsix/bin/Release -Recurse -Filter *.vsix | Select-Object -First 1
+          if (-not $file) { throw "No VSIX was built." }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($file.FullName)
+          try {
+            $reader = New-Object IO.StreamReader($zip.GetEntry("extension.vsixmanifest").Open())
+            [xml]$manifest = $reader.ReadToEnd(); $reader.Close()
+          } finally { $zip.Dispose() }
+          $version = $manifest.PackageManifest.Metadata.Identity.Version
+          if (git tag --list "v$version") { throw "The tag v$version is already there: this version was released." }
+          "path=$($file.FullName)" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Version $version"
+
+      - name: Publish to the Visual Studio Marketplace
+        shell: pwsh
+        env:
+          TOKEN: ${{ secrets.VS_MARKETPLACE_TOKEN }}
+          PUBLISHER: ${{ vars.MARKETPLACE_PUBLISHER }}
+        run: |
+          $version = (Select-Xml -Path Directory.Packages.props -XPath "//PackageVersion[@Include='Microsoft.VSSDK.BuildTools']").Node.Version
+          $publisher = Get-ChildItem "$env:USERPROFILE\.nuget\packages\microsoft.vssdk.buildtools\$version" -Recurse -Filter VsixPublisher.exe |
+            Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
+          if (-not $publisher) { throw "VsixPublisher.exe is not in Microsoft.VSSDK.BuildTools $version." }
+          (Get-Content eng/publishManifest.json -Raw).Replace('$PUBLISHER$', $env:PUBLISHER) | Set-Content eng/publishManifest.release.json
+          & $publisher.FullName publish -payload "${{ steps.vsix.outputs.path }}" -publishManifest eng/publishManifest.release.json `
+            -personalAccessToken $env:TOKEN -ignoreWarnings "VSIXValidatorWarning01,VSIXValidatorWarning02"
+          if ($LASTEXITCODE -ne 0) { throw "VsixPublisher failed with exit code $LASTEXITCODE." }
+
+      - name: Make the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.vsix.outputs.version }}"
+          gh release create $tag "${{ steps.vsix.outputs.path }}" --target $env:GITHUB_SHA --title $tag --generate-notes

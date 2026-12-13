@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json.schemastore.org/vsix-publish",
+  "categories": [ "coding", "debug" ],
+  "identity": {
+    "internalName": "FSharpInteractiveModern"
+  },
+  "overview": "../README.md",
+  "assetFiles": [
+    { "pathOnDisk": "../docs/images/window.png", "targetPath": "docs/images/window.png" },
+    { "pathOnDisk": "../docs/images/editor.png", "targetPath": "docs/images/editor.png" },
+    { "pathOnDisk": "../docs/images/errors.png", "targetPath": "docs/images/errors.png" },
+    { "pathOnDisk": "../docs/images/chart.png", "targetPath": "docs/images/chart.png" },
+    { "pathOnDisk": "../docs/images/debug.png", "targetPath": "docs/images/debug.png" }
+  ],
+  "priceCategory": "free",
+  "publisher": "$PUBLISHER$",
+  "private": false,
+  "qna": true,
+  "repo": "https://github.com/majocha/FSharpInteractive"
+}
