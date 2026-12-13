@@ -96,6 +96,9 @@ type InitializeResult =
         compilerVersion: string
         /// The newest F# language version the compiler supports.
         languageVersion: string
+        /// The assembly version of the session's FSharp.Core, e.g. "11.0.0.0": a library built
+        /// against a newer one can fail in the session.
+        fsharpCoreVersion: string
         workingDirectory: string
         /// Session creation and warm-up, in milliseconds.
         startupMilliseconds: float

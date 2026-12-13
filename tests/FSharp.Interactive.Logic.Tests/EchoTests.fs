@@ -94,6 +94,8 @@ let ``split hides the script that #r nuget loads`` () =
             [ @"[Loading C:\Users\u\.packagemanagement\nuget\Cache\9debe71da159075763f597fd271d7a90793243ed42eff9e1c351e0705167d141.fsx]"
               "--> Referenced 'C:\\x\\Lib.dll'"
               "module FSI_0002.9debe71da159075763f597fd271d7a90793243ed42eff9e1c351e0705167d141"
+              // The module name starts with a capital letter when the hash starts with a letter.
+              "module FSI_0003.Bd8f75c70c7008ae93033a751e726062339dd8fff273b15418be95572621b1e0"
               "val x: int = 1" ]
 
     Assert.Equal<string list>([ "--> Referenced 'C:\\x\\Lib.dll'"; "val x: int = 1" ], split echo |> List.map _.Text)
@@ -120,3 +122,8 @@ let ``stack frames with a file`` () =
     Assert.Equal({ Method = "Lib.divide"; Path = @"E:\s\Lib.fsx"; Line = 7 }, frames[0])
     Assert.Equal({ Method = "(top level)"; Path = @"E:\s\Demo.fsx"; Line = 12 }, frames[1])
     Assert.Empty(stackFrames null)
+
+[<Fact>]
+let ``split leaves out the empty lines between items`` () =
+    let echo = "--> Referenced 'A.dll'\n\nmodule FSI_0002.Bd8f75c70c7008ae93033a751e726062339dd8fff273b15418be95572621b1e0\n\n--> Referenced 'B.dll'\n"
+    Assert.Equal<string list>([ "--> Referenced 'A.dll'"; "--> Referenced 'B.dll'" ], split echo |> List.map _.Text)

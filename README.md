@@ -25,9 +25,11 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 - Charts: a collection of numbers, of (x, y) pairs, or a map from numbers to numbers has a **chart**
   chip. It draws a line (or dots for pairs that are not in x order). Point at it to see each value.
 - **Load into F# Interactive** on a project in Solution Explorer: it builds the project and sends a cell
-  with `#r "nuget: ..."` for its packages and `#r` for a copy of its output. Because the session uses a
-  copy, the project can build again; load it again to get the new build (this resets the session).
-  In the Command Window: `FSharpInteractive.LoadProject <name>`.
+  with `#r "nuget: ..."` for the packages and `#r` for a copy of the build output. The projects that it
+  references come too, each one after the projects it needs, with their packages. Because the session uses a
+  copy, the project can build again. When a loaded project builds again, the window says so; load it again
+  to get the new build (this resets the session). If an assembly needs a newer FSharp.Core than the
+  session has, the window warns you. In the Command Window: `FSharpInteractive.LoadProject <name>`.
 
   ![A loaded project and a chart of a list of numbers](docs/images/chart.png)
 - The transcript stays when you close Visual Studio. It is saved in the solution's `.vs` folder

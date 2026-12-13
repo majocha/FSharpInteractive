@@ -20,14 +20,14 @@ F# Interactive window that uses the JSON-RPC server mode of `dotnet fsi`
 | Stack traces are not links | [#6592](https://github.com/dotnet/fsharp/issues/6592) | The frames in your files are links below the exception |
 | `Console.Clear` and progress output | [#5952](https://github.com/dotnet/fsharp/issues/5952), [#16742](https://github.com/dotnet/fsharp/issues/16742) | `\r`, `ESC[K`, `ESC[2J` and `ESC[H` work. `Console.Clear()` itself still fails: there is no console |
 | Send a project to FSI | [#8764](https://github.com/dotnet/fsharp/issues/8764) | Load into F# Interactive |
+| Project references and their order (FS0074) | [#3600](https://github.com/dotnet/fsharp/issues/3600), [#9414](https://github.com/dotnet/fsharp/issues/9414), [#15641](https://github.com/dotnet/fsharp/issues/15641) | Loads the referenced projects first, with their packages; says when a loaded project builds again |
+| A library built with a newer FSharp.Core fails | [#17307](https://github.com/dotnet/fsharp/issues/17307), [#15492](https://github.com/dotnet/fsharp/issues/15492), [#20038](https://github.com/dotnet/fsharp/issues/20038) | Load into F# Interactive warns, with the two versions |
 
 ## To do
 
 | Idea | Issues | Where | Size |
 | --- | --- | --- | --- |
-| Warn when a loaded project needs a newer FSharp.Core than the session | [#17307](https://github.com/dotnet/fsharp/issues/17307), [#15492](https://github.com/dotnet/fsharp/issues/15492), [#20038](https://github.com/dotnet/fsharp/issues/20038) | host, window | medium |
 | Debugging with Just My Code on; Values panel as the stand-in for Locals | [#17306](https://github.com/dotnet/fsharp/issues/17306), [#17148](https://github.com/dotnet/fsharp/issues/17148), [#14572](https://github.com/dotnet/fsharp/issues/14572) | host, window | medium |
-| Load a project with its project references, in dependency order; warn when the build is newer | [#3600](https://github.com/dotnet/fsharp/issues/3600), [#9414](https://github.com/dotnet/fsharp/issues/9414), [#15641](https://github.com/dotnet/fsharp/issues/15641) | window | medium |
 | `#r "nuget:"` with authenticated feeds (credential providers) | [#11392](https://github.com/dotnet/fsharp/issues/11392), [#12874](https://github.com/dotnet/fsharp/issues/12874), [#10609](https://github.com/dotnet/fsharp/issues/10609) | host | medium |
 | Export the transcript to `.ipynb` or `.dib` | [#17670](https://github.com/dotnet/fsharp/issues/17670) | window | small |
 | Reject an unterminated string or comment before it damages the session | [#830](https://github.com/dotnet/fsharp/issues/830), [#14160](https://github.com/dotnet/fsharp/issues/14160) | host | small |

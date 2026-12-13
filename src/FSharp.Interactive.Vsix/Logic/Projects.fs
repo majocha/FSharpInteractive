@@ -4,6 +4,8 @@ module FSharp.Interactive.Logic.Projects
 
 open System
 open System.IO
+open System.Reflection.Metadata
+open System.Reflection.PortableExecutable
 open System.Xml.Linq
 
 type PackageReference = { Name: string; Version: string }
@@ -63,8 +65,76 @@ let packageReferences (projectXml: string) (central: Map<string, string>) =
     ]
     |> List.distinctBy (fun p -> p.Name.ToLowerInvariant())
 
-/// The code that loads the project: packages first, then the copy of its output.
-let loadCode (projectName: string) (packages: PackageReference list) (assembly: string) =
+/// The assembly name of a project: <AssemblyName>, else the project file's name.
+let assemblyName (projectPath: string) (projectXml: string) =
+    let doc = XDocument.Parse projectXml
+
+    match elements doc "AssemblyName" |> Seq.map (fun e -> e.Value.Trim()) |> Seq.tryFind (fun v -> v <> "" && not (v.Contains "$(")) with
+    | Some name -> name
+    | None -> Path.GetFileNameWithoutExtension projectPath
+
+/// The full paths of the projects that a project references (<ProjectReference>).
+let projectReferences (projectPath: string) (projectXml: string) =
+    let directory = Path.GetDirectoryName projectPath
+    let doc = XDocument.Parse projectXml
+
+    [
+        for e in elements doc "ProjectReference" do
+            match attr e "Include" with
+            | null
+            | "" -> ()
+            | include ->
+                let path =
+                    include
+                        .Replace("$(MSBuildThisFileDirectory)", directory + "\\")
+                        .Replace("$(MSBuildProjectDirectory)", directory)
+
+                if not (path.Contains "$(") then
+                    yield Path.GetFullPath(Path.Combine(directory, path))
+    ]
+    |> List.distinctBy (fun p -> p.ToLowerInvariant())
+
+/// The project and every project that it references, directly or not: each one after the projects
+/// it needs, so that `#r` sees an assembly's dependencies first. `read` gives a project's XML, or
+/// null for a project that it cannot read (it is left out).
+let dependencyOrder (projectPath: string) (read: string -> string) =
+    let visited = Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    let order = Collections.Generic.List<string * string>()
+
+    let rec visit (path: string) =
+        if visited.Add path then
+            match read path with
+            | null -> ()
+            | xml ->
+                for reference in projectReferences path xml do
+                    visit reference
+
+                order.Add((path, xml))
+
+    visit (Path.GetFullPath projectPath)
+    List.ofSeq order
+
+/// The FSharp.Core version that an assembly was compiled against; None when it does not use it.
+let referencedFSharpCore (assemblyPath: string) =
+    try
+        use stream = File.OpenRead assemblyPath
+        use pe = new PEReader(stream)
+        let metadata = pe.GetMetadataReader()
+
+        metadata.AssemblyReferences
+        |> Seq.map metadata.GetAssemblyReference
+        |> Seq.tryFind (fun r -> metadata.GetString r.Name = "FSharp.Core")
+        |> Option.map _.Version
+    with _ ->
+        None
+
+/// The assembly needs a newer FSharp.Core than the session has (major and minor).
+let needsNewerFSharpCore (session: Version) (needed: Version) =
+    needed.Major > session.Major || (needed.Major = session.Major && needed.Minor > session.Minor)
+
+/// The code that loads the project: packages first, then the copies of the assemblies, each after
+/// the ones it needs.
+let loadCode (projectName: string) (packages: PackageReference list) (assemblies: string list) =
     [
         yield $"// {projectName}: its packages and a copy of its build output (the build can run again)."
         for p in packages do
@@ -72,7 +142,8 @@ let loadCode (projectName: string) (packages: PackageReference list) (assembly: 
                 yield $"#r \"nuget: {p.Name}\""
             else
                 yield $"#r \"nuget: {p.Name}, {p.Version}\""
-        yield $"#r @\"{assembly}\""
+        for assembly in assemblies do
+            yield $"#r @\"{assembly}\""
     ]
     |> String.concat Environment.NewLine
 

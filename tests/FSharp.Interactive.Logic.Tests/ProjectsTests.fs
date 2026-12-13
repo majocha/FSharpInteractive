@@ -42,7 +42,7 @@ let ``old projects with the MSBuild namespace work too`` () =
 
 [<Fact>]
 let ``load code references packages, then the assembly`` () =
-    let code = loadCode "Lib" [ { Name = "A"; Version = "1.0" }; { Name = "B"; Version = null }; { Name = "C"; Version = "$(CVersion)" } ] @"C:\copy\Lib.dll"
+    let code = loadCode "Lib" [ { Name = "A"; Version = "1.0" }; { Name = "B"; Version = null }; { Name = "C"; Version = "$(CVersion)" } ] [ @"C:\copy\Lib.dll" ]
     let lines = code.Split([| Environment.NewLine |], StringSplitOptions.None)
     Assert.Equal(5, lines.Length)
     Assert.StartsWith("// Lib:", lines[0])
@@ -81,3 +81,41 @@ let ``shadow copies keep subfolders and remove older copies`` () =
         Assert.False(Directory.Exists first)
     finally
         Directory.Delete(root, true)
+
+let private project (references: string list) (extra: string) =
+    let items = references |> List.map (fun r -> $"<ProjectReference Include=\"{r}\" />") |> String.concat ""
+    $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>{extra}</PropertyGroup><ItemGroup>{items}</ItemGroup></Project>"
+
+[<Fact>]
+let ``dependencies come before the projects that need them`` () =
+    // App -> Core, App -> Data -> Core, Data -> Missing (cannot be read)
+    let files =
+        dict
+            [ @"C:\s\App\App.fsproj", project [ @"..\Core\Core.fsproj"; @"..\Data\Data.fsproj" ] ""
+              @"C:\s\Data\Data.fsproj", project [ @"$(MSBuildThisFileDirectory)..\Core\Core.fsproj"; @"..\Missing\Missing.csproj" ] ""
+              @"C:\s\Core\Core.fsproj", project [] "<AssemblyName>My.Core</AssemblyName>" ]
+
+    let read path = match files.TryGetValue path with | true, xml -> xml | _ -> null
+    let order = dependencyOrder @"C:\s\App\App.fsproj" read
+    Assert.Equal<string list>([ @"C:\s\Core\Core.fsproj"; @"C:\s\Data\Data.fsproj"; @"C:\s\App\App.fsproj" ], List.map fst order)
+    Assert.Equal("My.Core", assemblyName @"C:\s\Core\Core.fsproj" (snd order[0]))
+    Assert.Equal("Data", assemblyName @"C:\s\Data\Data.fsproj" (snd order[1]))
+
+[<Fact>]
+let ``a cycle does not loop`` () =
+    let files = dict [ @"C:\s\A.fsproj", project [ "B.fsproj" ] ""; @"C:\s\B.fsproj", project [ "A.fsproj" ] "" ]
+    let order = dependencyOrder @"C:\s\A.fsproj" (fun p -> match files.TryGetValue p with | true, x -> x | _ -> null)
+    Assert.Equal<string list>([ @"C:\s\B.fsproj"; @"C:\s\A.fsproj" ], List.map fst order)
+
+[<Fact>]
+let ``this assembly's FSharp.Core reference is read from its metadata`` () =
+    let version = referencedFSharpCore (typeof<PackageReference>.Assembly.Location)
+    Assert.True(version.IsSome)
+    Assert.Equal(None, referencedFSharpCore (typeof<obj>.Assembly.Location))
+
+[<Fact>]
+let ``only a newer major or minor FSharp.Core is a problem`` () =
+    Assert.True(needsNewerFSharpCore (Version(9, 0, 0, 0)) (Version(10, 0, 0, 0)))
+    Assert.True(needsNewerFSharpCore (Version(10, 0, 0, 0)) (Version(10, 1, 0, 0)))
+    Assert.False(needsNewerFSharpCore (Version(10, 0, 0, 0)) (Version(10, 0, 5, 0)))
+    Assert.False(needsNewerFSharpCore (Version(10, 0, 0, 0)) (Version(8, 0, 0, 0)))

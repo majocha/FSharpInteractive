@@ -457,7 +457,75 @@ let evaluate (code: string) =
 //-------------------------------------------------------------------------------------------------
 
 /// The project folder and the session generation that each project was loaded into.
-let private loadedProjects = Collections.Generic.Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+/// The projects in the session, by full path: the project that the user loaded (this one, or one
+/// that references it) and the session generation that loaded it.
+let private loadedProjects = Collections.Generic.Dictionary<string, struct (string * int)>(StringComparer.OrdinalIgnoreCase)
+
+/// The loads that were told that a project was built again: the loaded project and the generation.
+let private toldRebuilt = Collections.Generic.HashSet<struct (string * int)>()
+
+/// A build that Load into F# Interactive itself started.
+let mutable private loadBuilding = false
+
+/// The DTE event source must stay referenced, or its events stop.
+let mutable private buildEvents: EnvDTE.BuildEvents = null
+
+/// Runs `f` with the session's information: now, or when the session is ready.
+let private whenSessionReady (session: SessionManager) (f: FSharp.Interactive.Protocol.InitializeResult -> unit) =
+    match session.Info with
+    | Some info -> f info
+    | None ->
+        let mutable subscription: IDisposable = null
+
+        subscription <-
+            session.StateChanged.Subscribe(fun _ ->
+                match session.Info with
+                | Some info ->
+                    subscription.Dispose()
+                    f info
+                | None when session.State = Stopped -> subscription.Dispose()
+                | None -> ())
+
+/// Warns about assemblies built against a newer FSharp.Core than the session's: their calls to
+/// functions that the session's FSharp.Core does not have fail.
+let private checkFSharpCore (session: SessionManager) (projectName: string) (assemblies: string list) =
+    let needed = [ for a in assemblies do match Projects.referencedFSharpCore a with Some v -> a, v | None -> () ]
+
+    if not needed.IsEmpty then
+        whenSessionReady session (fun info ->
+            match Version.TryParse info.fsharpCoreVersion with
+            | true, own ->
+                for assembly, version in needed do
+                    if Projects.needsNewerFSharpCore own version then
+                        session.Notify(
+                            NoticeKind.Warning,
+                            $"{Path.GetFileName assembly} was built with FSharp.Core {version.Major}.{version.Minor}, and the session has FSharp.Core {own.Major}.{own.Minor}. Its calls to functions that FSharp.Core {own.Major}.{own.Minor} does not have fail with MissingMethodException. To prevent this, build {projectName} with FSharp.Core {own.Major}.{own.Minor} or older.",
+                            ""
+                        )
+            | _ -> ())
+
+/// A loaded project was built again: the session still has the old build.
+let private projectBuilt (uniqueName: string) (success: bool) =
+    if success && not loadBuilding then
+        try
+            let session = SessionManager.Instance
+            let solution = dte().Solution.FullName
+            let path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName solution, uniqueName))
+
+            match loadedProjects.TryGetValue path with
+            | true, struct (loaded, generation) when not (isNull session) && generation = session.Generation && session.State <> Stopped ->
+                // One notice for a load, also when it rebuilds several of the projects.
+                if toldRebuilt.Add(struct (loaded, generation)) then
+                    let name = Path.GetFileNameWithoutExtension path
+
+                    session.Notify(
+                        NoticeKind.Info,
+                        $"{name} was built again, but the session has the build that was loaded before. To use the new build, load {loaded} again (this resets the session).",
+                        ""
+                    )
+            | _ -> ()
+        with e ->
+            Log.exn "build event" e
 
 let private projectNamed (name: string) : EnvDTE.Project option =
     let rec walk (p: EnvDTE.Project) =
@@ -528,7 +596,12 @@ let loadProject (name: string) =
     | Some p ->
         let build = dte().Solution.SolutionBuild
         session.Notify(NoticeKind.Info, $"Building {p.Name}…", "")
-        build.BuildProject(build.ActiveConfiguration.Name, p.UniqueName, true)
+        loadBuilding <- true
+
+        try
+            build.BuildProject(build.ActiveConfiguration.Name, p.UniqueName, true)
+        finally
+            loadBuilding <- false
 
         if build.LastBuildInfo <> 0 then
             fail $"The build of {p.Name} failed. See the Error List."
@@ -540,23 +613,51 @@ let loadProject (name: string) =
                 if not (isNull framework) && framework.StartsWith(".NETFramework", StringComparison.OrdinalIgnoreCase) then
                     session.Notify(NoticeKind.Warning, $"{p.Name} is built for .NET Framework. F# Interactive runs on .NET, so some of its code can fail.", "")
 
+                // The project and the projects that it references, each after the ones it needs.
+                let projects = Projects.dependencyOrder p.FullName (fun path -> try File.ReadAllText path with _ -> null)
+
                 // The session cannot load a second build of an assembly with the same name.
-                match loadedProjects.TryGetValue p.FullName with
-                | true, generation when generation = session.Generation && session.State <> Stopped ->
+                let again =
+                    projects
+                    |> List.exists (fun (path, _) ->
+                        match loadedProjects.TryGetValue path with
+                        | true, struct (_, generation) -> generation = session.Generation && session.State <> Stopped
+                        | _ -> false)
+
+                if again then
                     session.Reset()
                     session.Notify(NoticeKind.Info, $"The session was reset to load the new build of {p.Name}.", "")
-                | _ -> ()
 
                 let root = Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData, "FSharpInteractive", "projects")
                 let copy = Projects.shadowCopy root p.Name (Path.GetDirectoryName assembly)
-                let packages = Projects.packageReferences (File.ReadAllText p.FullName) (Projects.centralVersions p.FullName)
-                let code = Projects.loadCode p.Name packages (Path.Combine(copy, Path.GetFileName assembly))
+
+                // The packages of all the projects: the libraries need theirs too. The loaded
+                // project's versions win.
+                let packages =
+                    projects
+                    |> List.rev
+                    |> List.collect (fun (path, xml) -> Projects.packageReferences xml (Projects.centralVersions path))
+                    |> List.distinctBy (fun r -> r.Name.ToLowerInvariant())
+
+                // The build copies the referenced projects' assemblies next to the project's own.
+                let assemblies =
+                    [ for path, xml in projects do
+                          if String.Equals(path, Path.GetFullPath p.FullName, StringComparison.OrdinalIgnoreCase) then
+                              Path.Combine(copy, Path.GetFileName assembly)
+                          else
+                              let file = Path.Combine(copy, Projects.assemblyName path xml + ".dll")
+                              if File.Exists file then file ]
+
+                let code = Projects.loadCode p.Name packages assemblies
 
                 match window with
                 | Some w when not (isNull w.Control) -> w.Control.Run code
                 | _ -> session.Execute(code, null, false) |> ignore
 
-                loadedProjects[p.FullName] <- session.Generation
+                for path, _ in projects do
+                    loadedProjects[path] <- struct (p.Name, session.Generation)
+
+                checkFSharpCore session p.Name assemblies
             | Some assembly -> fail $"The build of {p.Name} has no {assembly}."
             | None -> fail $"Cannot find the output of {p.Name}."
 
@@ -624,6 +725,12 @@ let private addCommand (service: OleMenuCommandService) (id: int) (handler: unit
 let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
     ThreadHelper.ThrowIfNotOnUIThread()
     package <- owner
+
+    try
+        buildEvents <- dte().Events.BuildEvents
+        buildEvents.add_OnBuildProjConfigDone(fun project _ _ _ success -> projectBuilt project success)
+    with e ->
+        Log.exn "build events" e
 
     let inFSharpEditor (command: OleMenuCommand) =
         let visible = (activeFSharpView ()).IsSome

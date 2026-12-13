@@ -9,6 +9,10 @@ module Geometry =
 
     let toJson (p: Point) = JsonConvert.SerializeObject p
 
+    /// The length of a path through the points, as a SampleCore type.
+    let pathLength (points: Point list) =
+        points |> List.pairwise |> List.sumBy (fun (a, b) -> distance a b) |> SampleCore.Metres
+
     /// n + 1 points on the unit circle, as (x, y) pairs.
     let circle n =
         [ for i in 0..n ->

@@ -1,0 +1,3 @@
+<Project>
+  <!-- Stops the repository's Directory.Build.targets (version from git) here: these are test projects. -->
+</Project>

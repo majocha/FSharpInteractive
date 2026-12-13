@@ -22,7 +22,7 @@ let private isUnitIt (text: string) =
 /// `#r "nuget: ..."` makes FSI load a generated script: "[Loading ...\nuget\Cache\<hash>.fsx]" and
 /// "module FSI_0002.<hash>". They are FSI's own, not the user's.
 let private nugetNoise =
-    Regex(@"^(\[Loading .*[\\/]nuget[\\/]Cache[\\/][0-9a-f]{32,}\.fsx\]|module FSI_\d+\.[0-9a-f]{32,})$", RegexOptions.Compiled)
+    Regex(@"^(\[Loading .*[\\/]nuget[\\/]Cache[\\/][0-9a-fA-F]{32,}\.fsx\]|module FSI_\d+\.[0-9a-fA-F]{32,})$", RegexOptions.Compiled)
 
 let split (echo: string) : EchoItem list =
     if String.IsNullOrWhiteSpace echo then
@@ -39,7 +39,8 @@ let split (echo: string) : EchoItem list =
 
         [
             for item in items do
-                let text = String.Join(Environment.NewLine, List.rev item |> List.map _.TrimEnd())
+                // Empty lines join the item before them: they are not part of it.
+                let text = String.Join(Environment.NewLine, List.rev item |> List.map _.TrimEnd()).TrimEnd()
 
                 if not (String.IsNullOrWhiteSpace text) && not (isUnitIt text) && not (nugetNoise.IsMatch(text.Trim())) then
                     let m = valPattern.Match text

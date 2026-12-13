@@ -552,6 +552,7 @@ type HostSession(arguments: string[], output: OutputChannel) =
                     architecture = string RuntimeInformation.ProcessArchitecture
                     compilerVersion = version
                     languageVersion = $"{core.Major}.{core.Minor}"
+                    fsharpCoreVersion = string core
                     workingDirectory = Directory.GetCurrentDirectory()
                     startupMilliseconds = elapsed
                     startupOutput = startupOutput
