@@ -26,6 +26,8 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   with `#r "nuget: ..."` for its packages and `#r` for a copy of its output. Because the session uses a
   copy, the project can build again; load it again to get the new build (this resets the session).
   In the Command Window: `FSharpInteractive.LoadProject <name>`.
+
+  ![A loaded project and a chart of a list of numbers](docs/images/chart.png)
 - An input box that is a real editor: F# colors, completion, Quick Info, smart indent and history (Up and Down).
   Enter runs the input when it is complete. Shift+Enter adds a line.
 - Results in the editor: after Alt+Enter in an `.fsx` file, the result shows at the end of the code.

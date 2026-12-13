@@ -245,11 +245,12 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         let typeface = Typeface(Palette.CodeFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal)
         let sample = FormattedText("MMMMMMMMMM", Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, Palette.CodeSize, Brushes.Black, 1.0)
         let charWidth = sample.WidthIncludingTrailingWhitespace / 10.0
-        // Cell border, padding and the scroll bar.
-        let available = viewer.ActualWidth - 70.0
+        // Cell border, padding, the scroll bar and a little room: a line that is one character too
+        // long wraps its last item alone.
+        let available = viewer.ActualWidth - 110.0
 
         if charWidth > 0.0 && available > 0.0 then
-            let width = max 40 (min 300 (int (available / charWidth)))
+            let width = max 40 (min 300 (int (available / charWidth) - 2))
 
             if width <> session.PrintWidth then
                 session.PrintWidth <- width
