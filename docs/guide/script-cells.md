@@ -78,7 +78,7 @@ Each `// %%` line has a bar at its end. The bar has the commands of the cell and
 | **earlier session** | The session was reset after the run. The values of the cell are not in the session. |
 
 The result of a cell also shows at the end of its last line, as for Alt+Enter. Click the result to show
-the window.
+its cell in the window of its session.
 
 A run counts as a run of the cell when it is all the code of the cell. For example, if you select all
 the lines of a cell and press Alt+Enter, the bar shows that run.

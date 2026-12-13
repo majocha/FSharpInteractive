@@ -1190,6 +1190,14 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         if not (isNull input) then input.Focus()
 
     /// Runs code as if it were typed in the input.
+    /// Scrolls to the cell: a click on its result in an editor.
+    member _.Reveal(cell: Cell) =
+        match views.TryGetValue cell with
+        | true, view ->
+            stickToBottom <- false
+            view.Block.BringIntoView()
+        | _ -> ()
+
     member _.Run(code: string) =
         if isNull input then session.Execute(code, null, false) |> ignore else input.Run code
 

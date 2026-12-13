@@ -311,6 +311,11 @@ foreach ($step in $Steps) {
             [Shot]::DragFile($target, $Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4], [int]$Matches[5], $path)
             Write-Host "  $path"
         }
+        '^clickat:(\d+)x(\d+)$' {
+            $target = @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd) | Select-Object -First 1
+            [Shot]::Mouse($target, [int]$Matches[1], [int]$Matches[2]); Start-Sleep -Milliseconds 200
+            [Shot]::Down(); [Shot]::Up(); Start-Sleep -Milliseconds 300
+        }
         '^dblclick:(\d+)x(\d+)$' {
             $target = @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd) | Select-Object -First 1
             [Shot]::Mouse($target, [int]$Matches[1], [int]$Matches[2]); Start-Sleep -Milliseconds 200
