@@ -51,6 +51,12 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   A live value cannot go to a new process, so **Run all again** runs the cells that succeeded again,
   in order, to make the values again. A cell keeps its link to the source when the file still has its code.
   You can turn this off in the options ("Keep the transcript").
+- Find in the transcript: Ctrl+F (also from the input box) opens a find bar. All matches get a highlight,
+  and the bar shows "3 of 12". Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous
+  one, and Esc closes the bar. Text that you selected in the transcript is the first query.
+- Drop files on the window: an `.fsx` or `.fs` file gives `#load`, a `.dll` gives `#r`, a project is
+  loaded into F# Interactive, and another file gives its path as a string. The text goes in the input box,
+  so you can change it before you run it. Files from Solution Explorer work too.
 - An input box that is a real editor: F# colors, completion, Quick Info, smart indent and history (Up and Down).
   As in notebooks, Enter adds a line and Shift+Enter runs the input. Enter after a final `;;` also runs it.
   Ctrl+Enter always runs. To have Enter run complete input and Shift+Enter add a line (as in the F#

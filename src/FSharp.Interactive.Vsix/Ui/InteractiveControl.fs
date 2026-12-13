@@ -32,6 +32,8 @@ type Host =
         /// The debugger is attached to the session and stopped (a breakpoint, a step).
         IsPausedInDebugger: unit -> bool
         OpenSettings: unit -> unit
+        /// Load into F# Interactive the project at a path (a project dropped on the window).
+        LoadProject: string -> unit
     }
 
 let private layout =
@@ -95,6 +97,28 @@ let private layout =
       <ColumnDefinition x:Name="ValuesColumn" Width="0"/>
     </Grid.ColumnDefinitions>
     <Border x:Name="TranscriptHost" Grid.Column="0" Background="{{DynamicResource fsi.Background}}"/>
+    <!-- Find in the transcript (Ctrl+F). -->
+    <Border x:Name="FindBar" Grid.Column="0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,24,0" Padding="6,4,4,4"
+            Visibility="Collapsed" CornerRadius="4" BorderThickness="1"
+            Background="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowBackgroundBrushKey}}}}" BorderBrush="{{DynamicResource fsi.CellBorder}}">
+      <Border.Effect><DropShadowEffect BlurRadius="8" ShadowDepth="1" Opacity="0.35"/></Border.Effect>
+      <StackPanel Orientation="Horizontal">
+        <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Search}}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+        <TextBox x:Name="FindBox" Width="200" VerticalAlignment="Center" Padding="2,1" AutomationProperties.Name="Find in the transcript"
+                 Background="{{DynamicResource fsi.Background}}" Foreground="{{DynamicResource fsi.Foreground}}"
+                 CaretBrush="{{DynamicResource fsi.Foreground}}" BorderBrush="{{DynamicResource fsi.CellBorder}}"/>
+        <TextBlock x:Name="FindCount" MinWidth="72" Margin="8,0,4,0" VerticalAlignment="Center" FontSize="11" Foreground="{{DynamicResource fsi.Dim}}"/>
+        <Button x:Name="FindPrevious" AutomationProperties.Name="Previous match" Style="{{StaticResource ToolButton}}" ToolTip="Previous match (Shift+Enter)">
+          <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.GlyphUp}}" Width="14" Height="14"/>
+        </Button>
+        <Button x:Name="FindNext" AutomationProperties.Name="Next match" Style="{{StaticResource ToolButton}}" ToolTip="Next match (Enter)">
+          <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.GlyphDown}}" Width="14" Height="14"/>
+        </Button>
+        <Button x:Name="FindClose" AutomationProperties.Name="Close find" Style="{{StaticResource ToolButton}}" ToolTip="Close (Esc)">
+          <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Close}}" Width="12" Height="12"/>
+        </Button>
+      </StackPanel>
+    </Border>
     <GridSplitter x:Name="ValuesSplitter" Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Visibility="Collapsed"
                   Background="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowBackgroundBrushKey}}}}"/>
     <DockPanel x:Name="ValuesPanel" Grid.Column="2" Visibility="Collapsed" Background="{{DynamicResource fsi.Background}}">
@@ -153,6 +177,16 @@ let private layout =
       </Thumb.Template>
     </Thumb>
     </Grid>
+  </Border>
+
+  <!-- Files dragged over the window: what a drop does. -->
+  <Border x:Name="DropOverlay" Grid.RowSpan="3" Visibility="Collapsed" IsHitTestVisible="False" Margin="4" CornerRadius="6"
+          BorderThickness="2" BorderBrush="{{DynamicResource fsi.Accent}}">
+    <Border.Background><SolidColorBrush Color="#000000" Opacity="0.3"/></Border.Background>
+    <Border HorizontalAlignment="Center" VerticalAlignment="Center" Padding="18,12" CornerRadius="6" BorderThickness="1"
+            BorderBrush="{{DynamicResource fsi.Accent}}" Background="{{DynamicResource fsi.Background}}">
+      <TextBlock x:Name="DropText" FontSize="14" Foreground="{{DynamicResource fsi.Foreground}}" TextAlignment="Center"/>
+    </Border>
   </Border>
 </Grid>
 """
@@ -235,6 +269,14 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let valuesPanel = find "ValuesPanel" :?> DockPanel
     let valuesRefresh = find "ValuesRefresh" :?> Button
     let inputGrip = find "InputGrip" :?> Thumb
+    let findBar = find "FindBar" :?> Border
+    let findBox = find "FindBox" :?> TextBox
+    let findCount = find "FindCount" :?> TextBlock
+    let findPrevious = find "FindPrevious" :?> Button
+    let findNext = find "FindNext" :?> Button
+    let findClose = find "FindClose" :?> Button
+    let dropOverlay = find "DropOverlay" :?> Border
+    let dropText = find "DropText" :?> TextBlock
     let valuesList = find "ValuesList" :?> ContentControl
     let editorHost = find "EditorHost" :?> ContentControl
     let sendButton = find "SendButton" :?> Button
@@ -285,6 +327,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let mutable welcomeBlock: Block = null
     let mutable scroller: ScrollViewer = null
     let mutable stickToBottom = true
+    let finder = TranscriptFind.Finder(viewer, fun () -> scroller)
     let mutable input: InputEditor.InputEditor = null
 
     let connection () = session.Connection
@@ -659,6 +702,9 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         item "Copy" ApplicationCommands.Copy
         item "Select all" ApplicationCommands.SelectAll
         menu.Items.Add(Separator()) |> ignore
+        let findItem = MenuItem(Header = "Find…", InputGestureText = "Ctrl+F")
+        findItem.Click.Add(fun _ -> this.ShowFind())
+        menu.Items.Add findItem |> ignore
         let copyAll = MenuItem(Header = "Copy the transcript")
         copyAll.Click.Add(fun _ -> copyTranscript ())
         menu.Items.Add copyAll |> ignore
@@ -727,6 +773,102 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         showKeys ()
         Settings.Changed.Add(fun _ -> this.Dispatcher.BeginInvoke(Action(fun () -> try showKeys () with e -> Log.exn "key texts" e)) |> ignore)
 
+        // Find in the transcript: the matches change as you type.
+        let findTimer = DispatcherTimer(Interval = TimeSpan.FromMilliseconds 120.0)
+
+        findTimer.Tick.Add(fun _ ->
+            findTimer.Stop()
+            try finder.Search findBox.Text with e -> Log.exn "find" e)
+
+        findBox.TextChanged.Add(fun _ ->
+            findTimer.Stop()
+            findTimer.Start())
+
+        finder.Changed.Add(fun () ->
+            findCount.Text <- finder.Status
+
+            if finder.Status = "No results" then
+                findCount.Foreground <- Palette.Error
+            else
+                findCount.SetResourceReference(TextBlock.ForegroundProperty, "fsi.Dim"))
+
+        let move forward = try finder.Move forward with e -> Log.exn "find" e
+        findNext.Click.Add(fun _ -> move true)
+        findPrevious.Click.Add(fun _ -> move false)
+        findClose.Click.Add(fun _ -> this.CloseFind())
+
+        findBox.PreviewKeyDown.Add(fun e ->
+            match e.Key with
+            | Key.Enter
+            | Key.F3 ->
+                findTimer.Stop()
+                if findBox.Text <> finder.Query then finder.Search findBox.Text else move (not (Keyboard.Modifiers.HasFlag ModifierKeys.Shift))
+                e.Handled <- true
+            | Key.Escape ->
+                this.CloseFind()
+                e.Handled <- true
+            | _ -> ())
+
+        viewer.SizeChanged.Add(fun _ -> finder.Redraw())
+
+        // Files dropped on the window: a script is loaded, an assembly referenced, a project
+        // loaded; another file becomes its path. The text goes in the input box, to run or change.
+        let droppedFiles (data: IDataObject) =
+            try
+                if data.GetDataPresent DataFormats.FileDrop then
+                    match data.GetData DataFormats.FileDrop with
+                    | :? (string[]) as files -> files
+                    | _ -> [||]
+                else
+                    [| for format in [ "CF_VSSTGPROJECTITEMS"; "CF_VSREFPROJECTITEMS" ] do
+                           if data.GetDataPresent format then
+                               match data.GetData format with
+                               | :? IO.MemoryStream as m -> yield! Drop.projectItems (m.ToArray())
+                               | _ -> () |]
+            with e ->
+                Log.exn "drop" e
+                [||]
+
+        let dragOver (e: DragEventArgs) =
+            match droppedFiles e.Data with
+            | [||] -> dropOverlay.Visibility <- Visibility.Collapsed
+            | files ->
+                dropText.Text <- Drop.describe files
+                dropOverlay.Visibility <- Visibility.Visible
+                e.Effects <- DragDropEffects.Copy
+                e.Handled <- true
+
+        root.AllowDrop <- true
+        root.PreviewDragEnter.Add dragOver
+        root.PreviewDragOver.Add dragOver
+
+        root.PreviewDragLeave.Add(fun e ->
+            let p = e.GetPosition root
+            if p.X <= 0.0 || p.Y <= 0.0 || p.X >= root.ActualWidth || p.Y >= root.ActualHeight then
+                dropOverlay.Visibility <- Visibility.Collapsed)
+
+        root.PreviewDrop.Add(fun e ->
+            dropOverlay.Visibility <- Visibility.Collapsed
+
+            match droppedFiles e.Data with
+            | [||] -> ()
+            | files ->
+                e.Handled <- true
+
+                try
+                    let projects, text = Drop.plan files
+
+                    if not (isNull text) then
+                        if String.IsNullOrWhiteSpace input.Text then input.SetText text
+                        else input.Insert(if input.Text.EndsWith "\n" then text else "\n" + text)
+
+                        input.Focus()
+
+                    for p in projects do
+                        host.LoadProject p
+                with ex ->
+                    Log.exn "drop" ex)
+
         runButton.Click.Add(fun _ -> input.Submit())
         sendButton.Click.Add(fun _ -> input.Submit())
         stopButton.Click.Add(fun _ -> session.Interrupt())
@@ -751,7 +893,9 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                         if e.ExtentHeightChange = 0.0 then
                             stickToBottom <- s.VerticalOffset >= s.ScrollableHeight - 4.0
                         elif stickToBottom then
-                            s.ScrollToEnd())
+                            s.ScrollToEnd()
+
+                        finder.Redraw())
                 | _ -> ())
 
         // Typing in the transcript types in the input box.
@@ -810,6 +954,33 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     member _.TranscriptHasFocus = viewer.IsKeyboardFocusWithin
 
     member _.FocusInput() = if not (isNull input) then input.Focus()
+
+    /// Open the find bar, with the selected text of the transcript when it is one line.
+    member _.ShowFind() =
+        findBar.Visibility <- Visibility.Visible
+        let selected = viewer.Selection
+
+        if not (isNull selected) && not selected.IsEmpty then
+            let text = selected.Text.Trim()
+            if text.Length > 0 && not (text.Contains "\n") then findBox.Text <- text
+
+        findBox.Focus() |> ignore
+        findBox.SelectAll()
+
+        if findBox.Text.Length > 0 then
+            finder.Search findBox.Text
+
+    member _.FindIsOpen = findBar.Visibility = Visibility.Visible
+    member _.FindHasFocus = findBox.IsKeyboardFocusWithin
+
+    member _.FindNext(forward: bool) =
+        if findBar.Visibility = Visibility.Visible then
+            try finder.Move forward with e -> Log.exn "find" e
+
+    member _.CloseFind() =
+        findBar.Visibility <- Visibility.Collapsed
+        finder.Clear()
+        if not (isNull input) then input.Focus()
 
     /// Runs code as if it were typed in the input.
     member _.Run(code: string) =

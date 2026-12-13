@@ -38,6 +38,7 @@
     mouse:XxY     put the mouse pointer at (X, Y) of the floating window, as in its screenshot
     drag:AxB-CxD  drag with the left button from (A, B) to (C, D) of the floating window
     dblclick:XxY  double-click at (X, Y) of the floating window
+    dragfile:PATH@AxB-CxD  drag a file onto the floating window from (A, B) to (C, D); shot dragover
     keys:TEXT     press keys in the focused window (SendKeys syntax: +{ENTER} is Shift+Enter)
     type:TEXT     type the text one character at a time
     closebuiltin  close the built-in F# Interactive window
@@ -64,7 +65,7 @@ $shots = Join-Path $root 'artifacts\screenshots'
 New-Item -ItemType Directory -Force $shots | Out-Null
 $Steps = @($Steps | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition @'
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -118,6 +119,33 @@ public static class Shot {
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra);
     public static void Down() { mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); }
     public static void Up() { mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); }
+    /// Drags `file` (as Explorer does) from (x1, y1) to (x2, y2) of window h with the real mouse, and
+    /// saves a screenshot of h at the target before the drop.
+    public static void DragFile(IntPtr h, string file, int x1, int y1, int x2, int y2, string shotPath) {
+        RECT r; GetWindowRect(h, out r);
+        int sx = r.Left + x1, sy = r.Top + y1, tx = r.Left + x2, ty = r.Top + y2;
+        var form = new System.Windows.Forms.Form {
+            FormBorderStyle = System.Windows.Forms.FormBorderStyle.None, StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+            Location = new Point(sx - 30, sy - 30), Size = new Size(60, 60), TopMost = true, ShowInTaskbar = false, BackColor = Color.Orange };
+        form.MouseDown += (s, e) => {
+            var data = new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, new string[] { file });
+            form.DoDragDrop(data, System.Windows.Forms.DragDropEffects.Copy);
+        };
+        bool done = false;
+        var t = new System.Threading.Thread(() => {
+            System.Threading.Thread.Sleep(500);
+            SetCursorPos(sx, sy); System.Threading.Thread.Sleep(200);
+            Down(); System.Threading.Thread.Sleep(200);
+            for (int i = 1; i <= 20; i++) { SetCursorPos(sx + (tx - sx) * i / 20, sy + (ty - sy) * i / 20); System.Threading.Thread.Sleep(40); }
+            System.Threading.Thread.Sleep(800);
+            if (shotPath != null) Save(h, shotPath);
+            Up(); System.Threading.Thread.Sleep(600);
+            done = true;
+        });
+        form.Show(); t.Start();
+        while (!done) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+        form.Close();
+    }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     // Window sizes in device pixels: without this, Windows scales them for this process.
     public static void DpiAware() { SetProcessDPIAware(); }
@@ -272,6 +300,13 @@ foreach ($step in $Steps) {
             [Shot]::Down(); Start-Sleep -Milliseconds 100
             foreach ($i in 1..10) { [Shot]::Mouse($target, $x1 + ($x2 - $x1) * $i / 10, $y1 + ($y2 - $y1) * $i / 10); Start-Sleep -Milliseconds 40 }
             [Shot]::Up(); Start-Sleep -Milliseconds 300
+        }
+        '^dragfile:(.+)@(\d+)x(\d+)-(\d+)x(\d+)$' {
+            # Drag a file from Explorer's point of view onto the floating window; a screenshot before the drop.
+            $target = @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd) | Select-Object -First 1
+            $path = Join-Path $shots "dragover.png"
+            [Shot]::DragFile($target, $Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4], [int]$Matches[5], $path)
+            Write-Host "  $path"
         }
         '^dblclick:(\d+)x(\d+)$' {
             $target = @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd) | Select-Object -First 1

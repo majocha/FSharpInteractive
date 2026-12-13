@@ -44,6 +44,8 @@
     <Compile Include="Logic\Checking.fs" />
     <Compile Include="Logic\Notebook.fs" />
     <Compile Include="Logic\Hints.fs" />
+    <Compile Include="Logic\TextSearch.fs" />
+    <Compile Include="Logic\Drop.fs" />
     <Compile Include="Log.fs" />
     <Compile Include="Settings.fs" />
     <Compile Include="HostConnection.fs" />
@@ -57,6 +59,7 @@
     <Compile Include="Ui\Chart.fs" />
     <Compile Include="Ui\ValueTree.fs" />
     <Compile Include="Ui\CellView.fs" />
+    <Compile Include="Ui\TranscriptFind.fs" />
     <Compile Include="Ui\InputEditor.fs" />
     <Compile Include="Ui\InteractiveControl.fs" />
     <Compile Include="Ui\ToolWindow.fs" />

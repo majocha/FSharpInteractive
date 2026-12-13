@@ -29,6 +29,7 @@ module ToolWindowIds =
             IsDebuggerAttached = fun () -> false
             IsPausedInDebugger = fun () -> false
             OpenSettings = ignore
+            LoadProject = ignore
         }
 
 [<Guid(ToolWindowIds.WindowGuid)>]
@@ -83,8 +84,21 @@ type InteractiveToolWindow() as this =
         else
             null
 
+    /// Find in the transcript: Ctrl+F (also in the input box), F3, Shift+F3.
+    member private this.FindCommand(group: Guid, id: uint32) =
+        if isNull control || group <> VSConstants.GUID_VSStandardCommandSet97 then None
+        elif id = uint32 VSConstants.VSStd97CmdID.Find then Some "find"
+        elif id = uint32 VSConstants.VSStd97CmdID.FindNext && control.FindIsOpen then Some "next"
+        elif id = uint32 VSConstants.VSStd97CmdID.FindPrev && control.FindIsOpen then Some "previous"
+        else None
+
     interface IOleCommandTarget with
         member this.QueryStatus(pguidCmdGroup: byref<Guid>, cCmds: uint32, prgCmds: OLECMD[], pCmdText: nativeint) =
+            if (this.FindCommand(pguidCmdGroup, prgCmds[0].cmdID)).IsSome then
+                prgCmds[0].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
+                VSConstants.S_OK
+            else
+
             match this.InputTarget with
             | null ->
                 let transcript = not (isNull control) && control.TranscriptHasFocus
@@ -101,6 +115,23 @@ type InteractiveToolWindow() as this =
             | target -> target.QueryStatus(&pguidCmdGroup, cCmds, prgCmds, pCmdText)
 
         member this.Exec(pguidCmdGroup: byref<Guid>, nCmdID: uint32, nCmdexecopt: uint32, pvaIn: nativeint, pvaOut: nativeint) =
+            match this.FindCommand(pguidCmdGroup, nCmdID) with
+            | Some "find" ->
+                control.ShowFind()
+                VSConstants.S_OK
+            | Some command ->
+                control.FindNext((command = "next"))
+                VSConstants.S_OK
+            | None ->
+
+            // In the find box, Enter and Esc come as editor commands (the window has the editor's keys).
+            if not (isNull control) && control.FindHasFocus && pguidCmdGroup = VSConstants.VSStd2K
+               && (nCmdID = uint32 VSConstants.VSStd2KCmdID.RETURN || nCmdID = uint32 VSConstants.VSStd2KCmdID.CANCEL) then
+                if nCmdID = uint32 VSConstants.VSStd2KCmdID.CANCEL then control.CloseFind()
+                else control.FindNext(not (Keyboard.Modifiers.HasFlag ModifierKeys.Shift))
+                VSConstants.S_OK
+            else
+
             match this.InputTarget with
             | null ->
                 let transcript = not (isNull control) && control.TranscriptHasFocus

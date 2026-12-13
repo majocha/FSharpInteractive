@@ -544,7 +544,10 @@ let private projectNamed (name: string) : EnvDTE.Project option =
         for p in dte().Solution.Projects do
             yield! walk p
     }
-    |> Seq.tryFind (fun p -> String.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase))
+    // A name, or the path of the project file (a project dropped on the window).
+    |> Seq.tryFind (fun p ->
+        String.Equals(p.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)
+        || String.Equals(p.FullName, name.Trim(), StringComparison.OrdinalIgnoreCase))
 
 /// The project selected in Solution Explorer, or the active document's project.
 let private selectedProject () : EnvDTE.Project option =
@@ -593,7 +596,7 @@ let loadProject (name: string) =
 
     match (if String.IsNullOrWhiteSpace name then selectedProject () else projectNamed name) with
     | None ->
-        fail (if String.IsNullOrWhiteSpace name then "Select a project in Solution Explorer to load it into F# Interactive." else $"There is no project named {name.Trim()}.")
+        fail (if String.IsNullOrWhiteSpace name then "Select a project in Solution Explorer to load it into F# Interactive." elif Path.IsPathRooted(name.Trim()) then $"{Path.GetFileName(name.Trim())} is not in the open solution. Open its solution to load it." else $"There is no project named {name.Trim()}.")
     | Some p ->
         let build = dte().Solution.SolutionBuild
         session.Notify(NoticeKind.Info, $"Building {p.Name}…", "")
@@ -812,6 +815,7 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
                     with _ ->
                         false
             OpenSettings = openSettings
+            LoadProject = loadProject
         }
 
     InlineResults.OnClick <- fun _ -> showWindow true |> ignore
