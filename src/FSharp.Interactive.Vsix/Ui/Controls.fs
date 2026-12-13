@@ -280,3 +280,104 @@ let openText (title: string) (content: string) =
         openDocumentAt path 1 0
     with e ->
         Log.exn "open text" e
+
+/// The buttons over the top right of an element: a FlowDocumentScrollViewer does not float a Floater.
+[<Sealed>]
+type private HoverOverlay(viewer: UIElement, content: FrameworkElement) as this =
+    inherit Adorner(viewer)
+    do this.AddVisualChild content
+
+    member val Position = Point() with get, set
+    override _.VisualChildrenCount = 1
+    override _.GetVisualChild _ = content :> Visual
+
+    override _.MeasureOverride(constraintSize) =
+        content.Measure constraintSize
+        content.DesiredSize
+
+    override this.ArrangeOverride(finalSize) =
+        content.Arrange(Rect(this.Position, content.DesiredSize))
+        finalSize
+
+/// Shows `panel` at the top right of `paragraph` while the pointer is on the paragraph or the panel.
+let hoverActions (paragraph: Paragraph) (panel: FrameworkElement) =
+    let rec viewerOf (o: DependencyObject) : FlowDocumentScrollViewer =
+        match o with
+        | null -> null
+        | :? FlowDocumentScrollViewer as v -> v
+        | :? FrameworkContentElement as e -> viewerOf e.Parent
+        | o -> viewerOf (LogicalTreeHelper.GetParent o)
+
+    // The visual that lays out the document's text (FlowDocumentView, an internal type).
+    let rec renderScope (v: DependencyObject) : FrameworkElement =
+        let mutable found = null
+
+        for i in 0 .. VisualTreeHelper.GetChildrenCount v - 1 do
+            if isNull found then
+                match VisualTreeHelper.GetChild(v, i) with
+                | :? FrameworkElement as e when e.GetType().Name = "FlowDocumentView" -> found <- e
+                | child -> found <- renderScope child
+
+        found
+
+    let mutable shown: (AdornerLayer * HoverOverlay) option = None
+    // One overlay: it is the panel's parent, and a panel can have only one.
+    let mutable overlay: HoverOverlay option = None
+    let mutable watchingScroll = false
+
+    let hide () =
+        match shown with
+        | Some(layer, o) ->
+            shown <- None
+            try layer.Remove o with e -> Log.exn "hover actions" e
+        | None -> ()
+
+    let show () =
+      // An exception in a mouse handler would end Visual Studio: the buttons are not worth that.
+      try
+        if shown.IsNone then
+            match viewerOf paragraph with
+            | null -> ()
+            | viewer ->
+                match AdornerLayer.GetAdornerLayer viewer, renderScope viewer with
+                | null, _
+                | _, null -> ()
+                | layer, scope ->
+                    // A scroll moves the paragraph away from the buttons: they go until the next hover.
+                    if not watchingScroll then
+                        watchingScroll <- true
+                        viewer.AddHandler(ScrollViewer.ScrollChangedEvent, ScrollChangedEventHandler(fun _ e -> if e.VerticalChange <> 0.0 then hide ()))
+
+                    let toViewer = scope.TransformToAncestor viewer
+                    let top = toViewer.Transform(paragraph.ContentStart.GetCharacterRect(LogicalDirection.Forward).TopLeft).Y
+                    let right = toViewer.Transform(Point(scope.ActualWidth, 0.0)).X
+                    panel.Measure(Size(Double.PositiveInfinity, Double.PositiveInfinity))
+
+                    let o =
+                        match overlay with
+                        | Some o -> o
+                        | None ->
+                            let o = HoverOverlay(viewer, panel)
+                            overlay <- Some o
+                            o
+
+                    o.Position <- Point(right - panel.DesiredSize.Width - 4.0, max 0.0 (top - 2.0))
+                    layer.Add o
+                    o.InvalidateArrange()
+                    shown <- Some(layer, o)
+      with e ->
+          Log.exn "hover actions" e
+
+    let hideSoon () =
+        let timer = Threading.DispatcherTimer(Interval = TimeSpan.FromMilliseconds 250.0)
+
+        timer.Tick.Add(fun _ ->
+            timer.Stop()
+            if not paragraph.IsMouseOver && not panel.IsMouseOver then hide ())
+
+        timer.Start()
+
+    // MouseMove too: after a scroll, the pointer can be on the paragraph without entering it.
+    paragraph.MouseMove.Add(fun _ -> show ())
+    paragraph.MouseLeave.Add(fun _ -> hideSoon ())
+    panel.MouseLeave.Add(fun _ -> hideSoon ())

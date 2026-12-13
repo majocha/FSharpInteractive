@@ -35,6 +35,7 @@
     attached      say how many processes the debugger has
     detach        detach the debugger from all processes
     float:WxH     float the F# Interactive window at that size (dock puts it back)
+    mouse:XxY     put the mouse pointer at (X, Y) of the floating window, as in its screenshot
     closebuiltin  close the built-in F# Interactive window
     close         close VS
 .EXAMPLE
@@ -107,6 +108,9 @@ public static class Shot {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    /// Puts the mouse pointer at (x, y) in window h, as in its screenshot.
+    public static void Mouse(IntPtr h, int x, int y) { RECT r; GetWindowRect(h, out r); SetCursorPos(r.Left + x, r.Top + y); }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     // Window sizes in device pixels: without this, Windows scales them for this process.
     public static void DpiAware() { SetProcessDPIAware(); }
@@ -246,6 +250,12 @@ foreach ($step in $Steps) {
                 Write-Host "  $otherPath"
                 $n++
             }
+        }
+        '^mouse:(\d+)x(\d+)$' {
+            # The pointer at a point of the floating F# Interactive window (else VS), as in its screenshot.
+            $target = @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd) | Select-Object -First 1
+            [Shot]::Mouse($target, [int]$Matches[1], [int]$Matches[2])
+            Start-Sleep -Milliseconds 300
         }
         '^float:(\d+)x(\d+)$' {
             # A docked window's size cannot be set; a floating one's can.

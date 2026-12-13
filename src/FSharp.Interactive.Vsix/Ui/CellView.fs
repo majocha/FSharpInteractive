@@ -225,6 +225,14 @@ type CellView(cell: Cell, services: Services) =
         openAll.Click.Add(fun _ -> services.OpenText $"Output-{cell.Number}.txt" cell.Output.PlainText)
         truncated.Inlines.Add(InlineUIContainer(openAll, BaselineAlignment = BaselineAlignment.Center))
 
+    // Copy and Open, at the top right of the console output while the pointer is on it.
+    let outputActions =
+        lazy
+            let panel = StackPanel(Orientation = Orientation.Horizontal, Background = Palette.CodeBackground)
+            panel.Children.Add(actionButton KnownMonikers.Copy "Copy the output" (fun () -> Controls.copyToClipboard cell.Output.PlainText)) |> ignore
+            panel.Children.Add(actionButton KnownMonikers.OpenFile "Open the output in an editor" (fun () -> services.OpenText $"Output-{cell.Number}.txt" cell.Output.PlainText)) |> ignore
+            panel
+
     let renderOutput () =
         let output = cell.Output
 
@@ -250,6 +258,7 @@ type CellView(cell: Cell, services: Services) =
                     Paragraph(Margin = Thickness(0.0, 4.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0), FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize)
 
                 outputSection.Blocks.Add outputParagraph
+                Controls.hoverActions outputParagraph (outputActions.Force())
 
             for i in outputTail do
                 outputParagraph.Inlines.Remove i |> ignore

@@ -20,6 +20,8 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   the console output (ANSI colors, `\r` progress lines, and clear screen `ESC[2J`), errors with links to the
   code, and exceptions with their stack trace. Below an exception, each line of your files in the stack trace
   is a link.
+  Point at the console output to get two buttons: copy it, or open it in an editor. When code returns
+  nothing, the dimmed `val it: unit = ()` shows that it finished.
 - Values that you can open: lists, records and objects expand in place. Collections of records
   show as a table. A byte array shows as a hex table (offset, bytes, text).
 - Charts: a collection of numbers, of (x, y) pairs, or a map from numbers to numbers has a **chart**
