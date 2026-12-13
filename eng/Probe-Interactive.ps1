@@ -20,9 +20,13 @@
     eval:CODE     run CODE through FSharpInteractive.Evaluate (no commas)
     cmd:NAME      run the VS command NAME, for example Edit.LineUp (goes to the focus)
     click:NAME    click the first button or toggle whose UI Automation name contains NAME
+                  (click:NAME=on or =off sets a toggle to that state)
     break         wait until the debugger breaks, and say where
     go            continue in the debugger
     bp:N          add a breakpoint on line N of the script
+    expr:TEXT     evaluate TEXT in the current stack frame
+    locals        list the locals and arguments of the current stack frame
+    closewin:CAP  close the tool window with this caption
     bpinfo        list the breakpoints, their bound locations and the last hit
     clearbp       delete all breakpoints
     attached      say how many processes the debugger has
@@ -263,7 +267,10 @@ foreach ($step in $Steps) {
         '^click:(.+)$' {
             # The first element that can be clicked and whose UI Automation name (its text or
             # accessible name) contains NAME. Floating windows first: the main window's tree is large.
+            # click:NAME=on and click:NAME=off set a toggle to that state; they do nothing if it is already there.
             $name = $Matches[1]
+            $want = $null
+            if ($name -match '^(.+)=(on|off)$') { $name = $Matches[1]; $want = $Matches[2] }
             $clicked = $false
             $condition = New-Object System.Windows.Automation.OrCondition `
                 (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsInvokePatternAvailableProperty), $true),
@@ -273,12 +280,37 @@ foreach ($step in $Steps) {
                 foreach ($element in $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
                     if ($element.Current.Name -notlike "*$name*") { continue }
                     $pattern = $null
-                    if ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref] $pattern)) { $pattern.Toggle(); $clicked = $true; break }
+                    if ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref] $pattern)) {
+                        $isOn = $pattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+                        if (-not $want -or ($want -eq 'on') -ne $isOn) { $pattern.Toggle() }
+                        $clicked = $true; break
+                    }
                     if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $pattern)) { $pattern.Invoke(); $clicked = $true; break }
                 }
                 if ($clicked) { break }
             }
             if (-not $clicked) { throw "No element named like '$name' that can be clicked." }
+        }
+        '^expr:(.+)$' {
+            $e = $dte.Debugger.GetExpression($Matches[1], $true, 3000)
+            Write-Host "  $($Matches[1]) -> valid $($e.IsValidValue): $($e.Type) = $($e.Value)"
+        }
+        '^locals$' {
+            $frame = $dte.Debugger.CurrentStackFrame
+            if (-not $frame) { Write-Host "  no current stack frame" }
+            else {
+                Write-Host "  frame: $($frame.FunctionName), $($frame.Locals.Count) locals, $($frame.Arguments.Count) arguments"
+                foreach ($l in $frame.Locals) { Write-Host "    local $($l.Name): $($l.Type) = $($l.Value)" }
+                foreach ($l in $frame.Arguments) { Write-Host "    argument $($l.Name): $($l.Type) = $($l.Value)" }
+            }
+        }
+        '^closewin:(.+)$' {
+            $caption = $Matches[1]
+            foreach ($w in @($dte.Windows)) {
+                # Some windows have no Caption that COM can read.
+                $c = try { $w.Caption } catch { $null }
+                if ($c -eq $caption) { $w.Close() }
+            }
         }
         '^bpinfo$' {
             $last = $dte.Debugger.BreakpointLastHit

@@ -1,0 +1,66 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The third part of the version is the commit count (Directory.Build.targets).
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Test
+        run: |
+          dotnet test tests/FSharp.Interactive.Host.Tests --nologo -c Release
+          dotnet test tests/FSharp.Interactive.Logic.Tests --nologo -c Release
+
+      - name: Build the VSIX
+        run: dotnet build src/FSharp.Interactive.Vsix --nologo -c Release
+
+      - name: Find the VSIX
+        id: vsix
+        shell: pwsh
+        run: |
+          $file = Get-ChildItem src/FSharp.Interactive.Vsix/bin/Release -Recurse -Filter *.vsix | Select-Object -First 1
+          if (-not $file) { throw "No VSIX was built." }
+          "path=$($file.FullName)" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FSharp.Interactive.Vsix
+          path: ${{ steps.vsix.outputs.path }}
+
+      # Every push to main goes to the Open VSIX Gallery (https://www.vsixgallery.com).
+      - name: Publish to the Open VSIX Gallery
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/"
+          $query = @{
+            repo = $repo
+            issuetracker = "${repo}issues/"
+            readmeUrl = "$env:GITHUB_REF_NAME/README.md"
+          }.GetEnumerator() | ForEach-Object { "$($_.Key)=$([Uri]::EscapeDataString($_.Value))" }
+          $url = "https://www.vsixgallery.com/api/upload?" + ($query -join "&")
+          try {
+            (New-Object System.Net.WebClient).UploadFile($url, "${{ steps.vsix.outputs.path }}") | Out-Null
+            "Published to the Open VSIX Gallery."
+          } catch {
+            $response = $_.Exception.InnerException.Response
+            if ($response) { Write-Error ("The gallery refused the VSIX: " + $response.Headers["x-error"]) }
+            throw
+          }

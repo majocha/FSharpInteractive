@@ -3,6 +3,17 @@
 A new F# Interactive window for Visual Studio 2026 and later. It is a separate VSIX. It replaces the
 built-in F# Interactive and runs scripts on .NET (not .NET Framework).
 
+![The F# Interactive window with cells, a table and the Values panel](docs/images/window.png)
+
+## Install
+
+Get the latest build from the [Open VSIX Gallery](https://www.vsixgallery.com/extension/FSharp.Interactive.Modern.8c4e2a71-5f3b-4d9e-a6c0-1b2d3e4f5a60).
+Each push to `main` publishes a new build there. To get updates automatically, add
+`https://www.vsixgallery.com/feed/extension/FSharp.Interactive.Modern.8c4e2a71-5f3b-4d9e-a6c0-1b2d3e4f5a60`
+in Tools > Options > Environment > Extensions > Additional Extension Galleries.
+
+You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or later.
+
 ## Features
 
 - A transcript of cells: colored code, the file and lines that each cell comes from, the time,
@@ -12,6 +23,9 @@ built-in F# Interactive and runs scripts on .NET (not .NET Framework).
 - An input box that is a real editor: F# colors, completion, Quick Info, smart indent and history (Up and Down).
   Enter runs the input when it is complete. Shift+Enter adds a line.
 - Results in the editor: after Alt+Enter in an `.fsx` file, the result shows at the end of the code.
+
+  ![Results at the end of the code in the editor](docs/images/editor.png)
+
 - Alt+Enter without a selection sends the declaration at the caret and moves to the next one.
 - Debugging that works:
   - **Debug in F# Interactive** saves the file, attaches the debugger, waits until it is attached,
@@ -19,6 +33,9 @@ built-in F# Interactive and runs scripts on .NET (not .NET Framework).
   - When the debugger is attached (the **Debug** button), breakpoints in your script stop the code that you send.
   - Each submission is a separate module, so VS can bind a breakpoint to a wrong line in a later submission.
     The extension skips these locations.
+
+  ![The debugger stopped in a script function that the window called](docs/images/debug.png)
+
 - The old commands go to this window. Alt+Enter, Alt+' and Debug In Interactive go here from F# editors.
   Ctrl+Alt+F, Stop and Reset go here from anywhere. A setting turns this off.
 - `FSharpInteractive.Evaluate <code>` in the Command Window (`alias fsi FSharpInteractive.Evaluate`).
@@ -43,6 +60,7 @@ built-in F# Interactive and runs scripts on .NET (not .NET Framework).
 
 ```powershell
 dotnet test tests\FSharp.Interactive.Host.Tests
+dotnet test tests\FSharp.Interactive.Logic.Tests
 powershell -File eng\Deploy-Experimental.ps1
 ```
 
@@ -53,5 +71,11 @@ powershell -File eng\Deploy-Experimental.ps1
 
 Work in progress. Checked in the Exp instance of VS 2026: the window, sending code, inline results, errors,
 Debug in F# Interactive, breakpoints hit by code that you send, completion and its descriptions,
-history (Up), `FSharpInteractive.Evaluate`, the Values panel, and tables. Not checked yet: Quick Info
-in the input box, reading console input, Stop and Reset, Run Script, and the light theme.
+history (Up), `FSharpInteractive.Evaluate`, the Values panel, tables, Stop, Reset, Run Script,
+reading console input, and the dark and light themes. Not checked yet: Quick Info in the input box.
+
+## Known problems
+
+- When the debugger stops in code that F# Interactive compiled, the Locals window is empty and
+  the debugger cannot evaluate the local values. This is a problem in F# Interactive, not in this extension.
+- The VS PerfTip ("≤ 1 ms elapsed") can show on top of a result at the end of a line.
