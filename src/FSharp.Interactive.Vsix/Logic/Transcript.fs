@@ -38,6 +38,8 @@ type SavedCell =
         children: Dictionary<int, ValueInfo[]>
         tables: Dictionary<int, TableResult>
         charts: Dictionary<int, ChartResult>
+        /// The pictures that were shown; large ones are not kept (maxImageBytes).
+        images: Dictionary<int, ImageResult>
     }
 
 [<CLIMutable>]
@@ -47,6 +49,9 @@ let currentVersion = 1
 
 /// The newest cells that are kept.
 let maxCells = 300
+
+/// The largest picture that is kept, in bytes of its file.
+let maxImageBytes = 2 * 1024 * 1024
 
 /// The last lines of console output of a cell that are kept.
 let maxOutputLines = 2000

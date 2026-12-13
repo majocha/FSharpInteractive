@@ -36,6 +36,8 @@
     detach        detach the debugger from all processes
     float:WxH     float the F# Interactive window at that size (dock puts it back)
     mouse:XxY     put the mouse pointer at (X, Y) of the floating window, as in its screenshot
+    drag:AxB-CxD  drag with the left button from (A, B) to (C, D) of the floating window
+    dblclick:XxY  double-click at (X, Y) of the floating window
     closebuiltin  close the built-in F# Interactive window
     close         close VS
 .EXAMPLE
@@ -111,6 +113,9 @@ public static class Shot {
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     /// Puts the mouse pointer at (x, y) in window h, as in its screenshot.
     public static void Mouse(IntPtr h, int x, int y) { RECT r; GetWindowRect(h, out r); SetCursorPos(r.Left + x, r.Top + y); }
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra);
+    public static void Down() { mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); }
+    public static void Up() { mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     // Window sizes in device pixels: without this, Windows scales them for this process.
     public static void DpiAware() { SetProcessDPIAware(); }
@@ -256,6 +261,20 @@ foreach ($step in $Steps) {
             $target = @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd) | Select-Object -First 1
             [Shot]::Mouse($target, [int]$Matches[1], [int]$Matches[2])
             Start-Sleep -Milliseconds 300
+        }
+        '^drag:(\d+)x(\d+)-(\d+)x(\d+)$' {
+            # Press at the first point of the floating window, move in steps to the second, release.
+            $target = @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd) | Select-Object -First 1
+            $x1 = [int]$Matches[1]; $y1 = [int]$Matches[2]; $x2 = [int]$Matches[3]; $y2 = [int]$Matches[4]
+            [Shot]::Mouse($target, $x1, $y1); Start-Sleep -Milliseconds 200
+            [Shot]::Down(); Start-Sleep -Milliseconds 100
+            foreach ($i in 1..10) { [Shot]::Mouse($target, $x1 + ($x2 - $x1) * $i / 10, $y1 + ($y2 - $y1) * $i / 10); Start-Sleep -Milliseconds 40 }
+            [Shot]::Up(); Start-Sleep -Milliseconds 300
+        }
+        '^dblclick:(\d+)x(\d+)$' {
+            $target = @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd) | Select-Object -First 1
+            [Shot]::Mouse($target, [int]$Matches[1], [int]$Matches[2]); Start-Sleep -Milliseconds 200
+            [Shot]::Down(); [Shot]::Up(); Start-Sleep -Milliseconds 60; [Shot]::Down(); [Shot]::Up(); Start-Sleep -Milliseconds 300
         }
         '^float:(\d+)x(\d+)$' {
             # A docked window's size cannot be set; a floating one's can.

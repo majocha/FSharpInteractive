@@ -113,6 +113,9 @@ type Connection internal (proc: Process, rpc: JsonRpc, stderr: StringBuilder, ex
     member _.Table(handle: int) =
         rpc.InvokeWithParameterObjectAsync<TableResult>(Methods.Table, ({ handle = handle }: HandleRequest))
 
+    member _.Image(handle: int) =
+        rpc.InvokeWithParameterObjectAsync<ImageResult>(Methods.Image, ({ handle = handle }: HandleRequest))
+
     member _.Chart(handle: int) =
         rpc.InvokeWithParameterObjectAsync<ChartResult>(Methods.Chart, ({ handle = handle }: HandleRequest))
 

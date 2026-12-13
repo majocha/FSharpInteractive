@@ -44,6 +44,10 @@ module Methods =
     [<Literal>]
     let Chart = "fsi/chart"
 
+    /// The picture of an image value (ValueInfo.image). HandleRequest → ImageResult.
+    [<Literal>]
+    let Image = "fsi/image"
+
     [<Literal>]
     let Variables = "fsi/variables"
 
@@ -153,6 +157,8 @@ type ValueInfo =
         /// The value is a collection of numbers, of (x, y) pairs of numbers, or a map from
         /// numbers to numbers: it can be drawn as a chart.
         chartable: bool
+        /// The value is a picture: a System.Drawing.Image, or the bytes of a PNG, JPEG, GIF or BMP file.
+        image: bool
     }
 
 [<CLIMutable>]
@@ -221,6 +227,15 @@ type QuickInfoResult =
 
 [<CLIMutable>]
 type HandleRequest = { handle: int }
+
+[<CLIMutable>]
+type ImageResult =
+    {
+        /// The picture as a PNG, JPEG, GIF or BMP file.
+        data: byte[]
+        width: int
+        height: int
+    }
 
 [<CLIMutable>]
 type ChartResult =

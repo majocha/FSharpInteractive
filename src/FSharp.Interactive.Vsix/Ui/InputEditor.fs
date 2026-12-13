@@ -32,7 +32,8 @@ open FSharp.Interactive.Logic.History
 
 let historyPath = Path.Combine(Log.folder, "history.txt")
 
-let private maxLines = 14
+/// The most lines the box grows to by itself, until the window says how many fit (AvailableLines).
+let private defaultMaxLines = 14
 
 type private Filter(handler: Guid -> uint32 -> bool) =
     member val Next: IOleCommandTarget = null with get, set
@@ -159,6 +160,36 @@ type InputEditor(onSubmit: string -> unit) =
         finally
             settingText <- false
 
+    // Lines that the user pinned by dragging the grip (0: the box follows the code), and the lines
+    // that the box can grow to by itself (half of the window).
+    let mutable pinnedLines = 0
+    let mutable availableLines = defaultMaxLines
+    let mutable scrollQueued = false
+
+    // When all the code fits, the first line is at the top. A box that grew after the caret moved
+    // (text put in at once, or a pinned height) can keep an old scroll position: the code then
+    // starts above the box. The editor does not allow a scroll during its layout, so after it.
+    let showFromTop () =
+        if not scrollQueued then
+            scrollQueued <- true
+
+            view.VisualElement.Dispatcher.BeginInvoke(
+                DispatcherPriority.Background,
+                Action(fun () ->
+                    scrollQueued <- false
+
+                    try
+                        if not view.IsClosed && not view.InLayout then
+                            let snapshot = view.TextSnapshot
+                            let lines = view.TextViewLines
+
+                            if not (isNull lines) && lines.FirstVisibleLine.Start.Position > 0 then
+                                view.DisplayTextLineContainingBufferPosition(SnapshotPoint(snapshot, 0), 0.0, ViewRelativePosition.Top)
+                    with e ->
+                        Log.exn "input scroll" e)
+            )
+            |> ignore
+
     let updateHeight () =
         try
             let snapshot = view.TextSnapshot
@@ -171,7 +202,9 @@ type InputEditor(onSubmit: string -> unit) =
                     snapshot.LineCount
 
             let wanted = max visual snapshot.LineCount
-            let count = max 1 (min maxLines wanted)
+            // The code makes the box taller up to the cap; a pinned height stays even when the box is emptier.
+            let cap = max pinnedLines availableLines
+            let count = max 1 (max pinnedLines (min cap wanted))
             let lineHeight = if view.LineHeight > 0.0 then view.LineHeight else 16.0
             let height = float count * lineHeight + 6.0
 
@@ -180,7 +213,10 @@ type InputEditor(onSubmit: string -> unit) =
                 host.HostControl.Height <- height
 
             // The scroll bar only when the input is taller than the box.
-            let scroll = wanted > maxLines
+            let scroll = wanted > count
+
+            if not scroll && not (isNull lines) && lines.FirstVisibleLine.Start.Position > 0 then
+                showFromTop ()
 
             if view.Options.GetOptionValue DefaultTextViewHostOptions.VerticalScrollBarId <> scroll then
                 view.Options.SetOptionValue(DefaultTextViewHostOptions.VerticalScrollBarId, scroll)
@@ -339,6 +375,27 @@ type InputEditor(onSubmit: string -> unit) =
         updateHeight ()
 
     member _.Control = root :> FrameworkElement
+
+    /// The height of one line, in device-independent pixels.
+    member _.LineHeight = if view.LineHeight > 0.0 then view.LineHeight else 16.0
+
+    /// The lines that the user pinned by dragging (0: the box follows the code).
+    member _.PinnedLines
+        with get () = pinnedLines
+        and set (value: int) =
+            pinnedLines <- max 0 value
+            updateHeight ()
+
+    /// The lines that the box can grow to by itself; the window sets it from its height.
+    member _.AvailableLines
+        with get () = availableLines
+        and set (value: int) =
+            if value <> availableLines then
+                availableLines <- max 3 value
+                updateHeight ()
+
+    /// The box's height now.
+    member _.CurrentLines = int (Math.Round((host.HostControl.ActualHeight - 6.0) / (if view.LineHeight > 0.0 then view.LineHeight else 16.0)))
     member _.View = view
     member _.VsTextView = viewAdapter
     member _.History = history

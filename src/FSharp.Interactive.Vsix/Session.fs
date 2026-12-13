@@ -60,11 +60,12 @@ type Cell(number: int, code: string, origin: Origin, debug: bool, maxLines: int)
     /// From the saved transcript of an earlier Visual Studio session: no live values behind it.
     member val Restored = false with get, set
 
-    /// The values that the user opened, kept for the saved transcript: children, tables and
-    /// charts, by handle.
+    /// The values that the user opened, kept for the saved transcript: children, tables,
+    /// charts and images, by handle.
     member val Children = Dictionary<int, ValueInfo[]>()
     member val Tables = Dictionary<int, TableResult>()
     member val Charts = Dictionary<int, ChartResult>()
+    member val Images = Dictionary<int, ImageResult>()
 
     /// State, result or input request changed.
     [<CLIEvent>]

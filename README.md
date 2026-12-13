@@ -24,6 +24,9 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   nothing, the dimmed `val it: unit = ()` shows that it finished.
 - Values that you can open: lists, records and objects expand in place. Collections of records
   show as a table. A byte array shows as a hex table (offset, bytes, text).
+- Pictures: a value that is a `System.Drawing.Image` (WinForms, ScottPlot and others) or the bytes of a PNG,
+  JPEG, GIF or BMP file shows as a picture under its cell. Right-click it to copy it or save it. The saved
+  transcript keeps pictures up to 2 MB.
 - Charts: a collection of numbers, of (x, y) pairs, or a map from numbers to numbers has a **chart**
   chip. It draws a line (or dots for pairs that are not in x order). Point at it to see each value.
 - **Load into F# Interactive** on a project in Solution Explorer: it builds the project and sends a cell
@@ -41,7 +44,9 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   in order, to make the values again. A cell keeps its link to the source when the file still has its code.
   You can turn this off in the options ("Keep the transcript").
 - An input box that is a real editor: F# colors, completion, Quick Info, smart indent and history (Up and Down).
-  Enter runs the input when it is complete. Shift+Enter adds a line.
+  Enter runs the input when it is complete. Shift+Enter adds a line. The box grows with the code up to half
+  of the window. Drag its top edge to make it taller (it stays that tall); double-click the edge to size it
+  to the code again.
 - Errors before you run: the session checks the input as you type, with the values and types that it has
   now. Errors and warnings get squiggles (point at one to read it), and the line below the input names the
   first one. While the input is unfinished, there are no squiggles.

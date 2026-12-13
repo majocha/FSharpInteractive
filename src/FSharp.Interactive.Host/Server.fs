@@ -47,6 +47,9 @@ type RpcTarget internal (session: HostSession, shutdown: TaskCompletionSource<un
     [<JsonRpcMethod(Methods.Table, UseSingleObjectParameterDeserialization = true)>]
     member _.Table(request: HandleRequest) = session.Table request.handle
 
+    [<JsonRpcMethod(Methods.Image, UseSingleObjectParameterDeserialization = true)>]
+    member _.Image(request: HandleRequest) = session.Image request.handle
+
     [<JsonRpcMethod(Methods.Chart, UseSingleObjectParameterDeserialization = true)>]
     member _.Chart(request: HandleRequest) = session.Chart request.handle
 

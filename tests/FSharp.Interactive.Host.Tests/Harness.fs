@@ -20,6 +20,7 @@ type TestSession() =
     member _.Interrupt() = session.Interrupt()
     member _.Expand(handle: int) = session.Expand handle
     member _.Table(handle: int) = session.Table handle
+    member _.Image(handle: int) = session.Image handle
     member _.Complete(position: TextPosition) = session.Complete position
     member _.CompletionDetail(request: CompletionDetailRequest) = session.CompletionDetail request
     member _.QuickInfo(position: TextPosition) = session.QuickInfo position

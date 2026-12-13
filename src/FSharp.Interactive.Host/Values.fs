@@ -517,6 +517,34 @@ let private chartElement (e: Type) =
     || (FSharpType.IsTuple e && pair (FSharpType.GetTupleElements e))
     || (isKeyValuePair e && pair (e.GetGenericArguments()))
 
+/// The file format of image bytes, from their first bytes: PNG, JPEG, GIF or BMP.
+let private imageSignature (bytes: byte[]) =
+    let starts (prefix: byte[]) = bytes.Length > prefix.Length && Array.forall2 (=) prefix bytes[.. prefix.Length - 1]
+
+    starts [| 0x89uy; 0x50uy; 0x4Euy; 0x47uy; 0x0Duy; 0x0Auy; 0x1Auy; 0x0Auy |]
+    || starts [| 0xFFuy; 0xD8uy; 0xFFuy |]
+    || starts "GIF8"B
+    || (starts "BM"B && bytes.Length > 26)
+
+/// A picture: a System.Drawing.Image (WinForms, ScottPlot, ...) or the bytes of an image file.
+let isImage (value: obj) =
+    match value with
+    | :? System.Drawing.Image -> true
+    | :? (byte[]) as bytes -> imageSignature bytes
+    | _ -> false
+
+/// The picture of an image value, as a file's bytes.
+let image (value: obj) : ImageResult =
+    match value with
+    | :? System.Drawing.Image as picture ->
+        use stream = new IO.MemoryStream()
+        picture.Save(stream, System.Drawing.Imaging.ImageFormat.Png)
+        { data = stream.ToArray(); width = picture.Width; height = picture.Height }
+    | :? (byte[]) as bytes when imageSignature bytes ->
+        // The size comes from the decoder in the window; the bytes are enough.
+        { data = bytes; width = 0; height = 0 }
+    | _ -> Unchecked.defaultof<_>
+
 /// The description of one value, registered under a handle when it has rows to show.
 let rec describe (registry: Registry) (name: string) (value: obj) (declared: Type) (typeName: string) : ValueInfo =
     let t = effectiveType value declared
@@ -550,12 +578,13 @@ let rec describe (registry: Registry) (name: string) (value: obj) (declared: Typ
         name = name
         typeName = (if String.IsNullOrEmpty typeName then TypeNames.format t else typeName)
         text = preview value t
-        handle = (if expandable then registry.Add(value, t) else 0)
+        handle = (if expandable || isImage value then registry.Add(value, t) else 0)
         kind = kindName shape
         count = (if isCollection then knownCount value shape else -1)
         // A byte array shows as a hex table (offset, bytes, text).
         tabular = isCollection && (t = typeof<byte[]> || tabularElement (if t.IsArray then t.GetElementType() else elementType t))
         chartable = isCollection && chartElement (if t.IsArray then t.GetElementType() else elementType t)
+        image = isImage value
     }
 
 let private row registry name value declared = describe registry name value declared null
@@ -579,7 +608,7 @@ let private itemRows (registry: Registry) (items: IEnumerable) (start: int) (ele
                         handle = registry.Add(box { Items = items; Start = index; ElementType = element }, typeof<Remaining>)
                         kind = "more"
                         count = -1
-                        tabular = false; chartable = false
+                        tabular = false; chartable = false; image = false
                     }
 
                 go <- false
@@ -618,7 +647,7 @@ let private memberRows (registry: Registry) (value: obj) (t: Type) =
                     handle = 0
                     kind = "exception"
                     count = -1
-                    tabular = false; chartable = false
+                    tabular = false; chartable = false; image = false
                 })
 
     let fields =
@@ -626,7 +655,7 @@ let private memberRows (registry: Registry) (value: obj) (t: Type) =
         |> Array.map (fun f ->
             match safeGet (fun () -> f.GetValue value) with
             | Ok v -> row registry f.Name v f.FieldType
-            | Error message -> { name = f.Name; typeName = TypeNames.format f.FieldType; text = message; handle = 0; kind = "exception"; count = -1; tabular = false; chartable = false })
+            | Error message -> { name = f.Name; typeName = TypeNames.format f.FieldType; text = message; handle = 0; kind = "exception"; count = -1; tabular = false; chartable = false; image = false })
 
     Array.append properties fields
 

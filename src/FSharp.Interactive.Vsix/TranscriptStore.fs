@@ -39,6 +39,14 @@ module TranscriptCells =
                     children = Dictionary(cell.Children)
                     tables = Dictionary(cell.Tables)
                     charts = Dictionary(cell.Charts)
+                    images =
+                        let kept = Dictionary<int, FSharp.Interactive.Protocol.ImageResult>()
+
+                        for KeyValue(k, v) in cell.Images do
+                            if not (isNull v.data) && v.data.Length <= Transcript.maxImageBytes then
+                                kept[k] <- v
+
+                        kept
                 }
 
     let private copyInto (target: Dictionary<int, 'T>) (source: Dictionary<int, 'T>) =
@@ -69,6 +77,7 @@ module TranscriptCells =
         copyInto cell.Children saved.children
         copyInto cell.Tables saved.tables
         copyInto cell.Charts saved.charts
+        copyInto cell.Images saved.images
         cell
 
     /// The cell's link to its source when the file still has the code there; else null (the code

@@ -114,6 +114,7 @@ let private layout =
 
   <Border Grid.Row="2" x:Name="InputArea" BorderThickness="0,1,0,0" Background="{{DynamicResource fsi.Background}}"
           BorderBrush="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowBorderBrushKey}}}}">
+    <Grid>
     <Grid Margin="0,4,0,2">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto"/>
@@ -134,6 +135,23 @@ let private layout =
         <TextBlock x:Name="Hints" FontSize="11" Foreground="{{DynamicResource fsi.Dim}}" TextTrimming="CharacterEllipsis"
                    Text="Enter run &#x00B7; Shift+Enter new line &#x00B7; Ctrl+Enter run anyway &#x00B7; &#x2191;&#x2193; history &#x00B7; Esc clear"/>
       </DockPanel>
+    </Grid>
+    <!-- The grip on the top edge: drag it to make the input box taller or shorter; double-click it to size the box to the code. -->
+    <Thumb x:Name="InputGrip" Height="7" VerticalAlignment="Top" Cursor="SizeNS" AutomationProperties.Name="Resize the input box"
+           ToolTip="Drag to resize the input box. Double-click: size it to the code.">
+      <Thumb.Template>
+        <ControlTemplate TargetType="Thumb">
+          <Border Background="Transparent">
+            <Rectangle x:Name="Bar" Width="40" Height="3" RadiusX="1.5" RadiusY="1.5" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Fill="{{DynamicResource fsi.Dim}}" Opacity="0"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bar" Property="Opacity" Value="0.6"/></Trigger>
+            <Trigger Property="IsDragging" Value="True"><Setter TargetName="Bar" Property="Opacity" Value="1"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Thumb.Template>
+    </Thumb>
     </Grid>
   </Border>
 </Grid>
@@ -213,6 +231,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let valuesSplitter = find "ValuesSplitter" :?> GridSplitter
     let valuesPanel = find "ValuesPanel" :?> DockPanel
     let valuesRefresh = find "ValuesRefresh" :?> Button
+    let inputGrip = find "InputGrip" :?> Thumb
     let valuesList = find "ValuesList" :?> ContentControl
     let editorHost = find "EditorHost" :?> ContentControl
     let sendButton = find "SendButton" :?> Button
@@ -300,6 +319,11 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                     match connection () with
                     | Some c -> c.Chart handle
                     | None -> Task.FromResult Unchecked.defaultof<ChartResult>
+            Image =
+                fun handle ->
+                    match connection () with
+                    | Some c -> c.Image handle
+                    | None -> Task.FromResult Unchecked.defaultof<ImageResult>
             OpenText = Controls.openText
             StyleOwner = root
         }
@@ -337,7 +361,8 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                     session.Execute(c.Code, origin, false) |> ignore
             Values = { valueServices with Expand = keep cell.Children expand }
             Table = keep cell.Tables services.Table
-            Chart = keep cell.Charts services.Chart }
+            Chart = keep cell.Charts services.Chart
+            Image = keep cell.Images services.Image }
 
     /// Below the cells of the saved transcript: when they ran, and what to do with them.
     let restoredDivider (count: int) =
@@ -656,6 +681,20 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         // A step of a pipeline (`|> List.sum`) continues the last result.
         input <- InputEditor.InputEditor(fun code -> session.Execute(Submission.pipelineStep code, null, false) |> ignore)
         editorHost.Content <- input.Control
+
+        // The input box grows with the code up to half of the window. The grip on its top edge pins a
+        // taller (or shorter) minimum; a double-click on it goes back to the code's size.
+        root.SizeChanged.Add(fun _ -> input.AvailableLines <- int (root.ActualHeight * 0.5 / input.LineHeight))
+        let mutable dragLines = 0.0
+        inputGrip.DragStarted.Add(fun _ -> dragLines <- float input.CurrentLines)
+
+        inputGrip.DragDelta.Add(fun e ->
+            dragLines <- dragLines - e.VerticalChange / input.LineHeight
+            // The transcript keeps some room.
+            let most = max 3 (int ((root.ActualHeight - 140.0) / input.LineHeight))
+            input.PinnedLines <- max 1 (min most (int (Math.Round dragLines))))
+
+        inputGrip.MouseDoubleClick.Add(fun _ -> input.PinnedLines <- 0)
 
         // The hint line says what is wrong with the input, until it is right.
         input.ErrorsChanged.Add(fun summary ->

@@ -32,6 +32,7 @@ type Services =
         Values: ValueTree.Services
         Table: int -> Task<TableResult>
         Chart: int -> Task<ChartResult>
+        Image: int -> Task<ImageResult>
         OpenText: string -> string -> unit
         /// The control that owns the styles (Controls.createResources).
         StyleOwner: FrameworkElement
@@ -419,12 +420,13 @@ type CellView(cell: Cell, services: Services) =
 
         host
 
-    /// A chip after a `val` line that opens a block below the item's paragraph.
-    let toggleChip (label: string) (openLabel: string) (after: Paragraph) (create: unit -> FrameworkElement) =
+    /// A chip after a `val` line that opens a block below the item's paragraph; `startOpen`
+    /// opens it at once.
+    let toggleChipWith (startOpen: bool) (label: string) (openLabel: string) (after: Paragraph) (create: unit -> FrameworkElement) =
         let chip = Button(Content = label, Style = Controls.style services.StyleOwner "Chip")
         let mutable shown: BlockUIContainer = null
 
-        chip.Click.Add(fun _ ->
+        let toggle () =
             if isNull shown then
                 shown <- BlockUIContainer(create (), Margin = Thickness(8.0, 2.0, 0.0, 4.0))
                 resultSection.Blocks.InsertAfter(after, shown)
@@ -432,9 +434,79 @@ type CellView(cell: Cell, services: Services) =
             else
                 resultSection.Blocks.Remove shown |> ignore
                 shown <- null
-                chip.Content <- label)
+                chip.Content <- label
+
+        chip.Click.Add(fun _ -> toggle ())
+
+        if startOpen then
+            toggle ()
 
         InlineUIContainer(chip, BaselineAlignment = BaselineAlignment.Center)
+
+    let toggleChip label openLabel after create = toggleChipWith false label openLabel after create
+
+    /// A picture value, at its size or smaller. Right-click: copy it, or save it as a file.
+    let picture (handle: int) =
+        let host = StackPanel(Margin = Thickness(8.0, 4.0, 0.0, 4.0), HorizontalAlignment = HorizontalAlignment.Left)
+        host.Children.Add(Controls.text "…" Palette.Dim) |> ignore
+
+        services.Image(handle).ContinueWith(
+            (fun (t: Task<ImageResult>) ->
+                host.Children.Clear()
+
+                if t.IsFaulted || t.IsCanceled || isMissing (box t.Result) || isNull t.Result.data then
+                    host.Children.Add(Controls.text "Cannot show this picture." Palette.Error) |> ignore
+                else
+                    try
+                        let data = t.Result.data
+                        let bitmap = Imaging.BitmapImage()
+                        bitmap.BeginInit()
+                        bitmap.CacheOption <- Imaging.BitmapCacheOption.OnLoad
+                        bitmap.StreamSource <- new MemoryStream(data)
+                        bitmap.EndInit()
+                        bitmap.Freeze()
+
+                        // Pixels as they are (not the file's DPI); smaller when the window is narrow.
+                        let image =
+                            Image(
+                                Source = bitmap,
+                                Stretch = Stretch.Uniform,
+                                MaxWidth = float bitmap.PixelWidth,
+                                MaxHeight = min (float bitmap.PixelHeight) 480.0,
+                                HorizontalAlignment = HorizontalAlignment.Left,
+                                ToolTip = $"{bitmap.PixelWidth} × {bitmap.PixelHeight} pixels. Right-click to copy or save it."
+                            )
+
+                        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality)
+                        let menu = ContextMenu()
+                        let copy = MenuItem(Header = "Copy the picture")
+                        copy.Click.Add(fun _ -> try Clipboard.SetImage bitmap with e -> Log.exn "copy picture" e)
+                        menu.Items.Add copy |> ignore
+                        let save = MenuItem(Header = "Save the picture as…")
+
+                        save.Click.Add(fun _ ->
+                            let extension =
+                                if data.Length > 2 && data[0] = 0xFFuy && data[1] = 0xD8uy then ".jpg"
+                                elif data.Length > 3 && data[0] = byte 'G' && data[1] = byte 'I' && data[2] = byte 'F' then ".gif"
+                                elif data.Length > 1 && data[0] = byte 'B' && data[1] = byte 'M' then ".bmp"
+                                else ".png"
+
+                            let dialog = Microsoft.Win32.SaveFileDialog(FileName = "Picture" + extension, DefaultExt = extension, Filter = $"Picture (*{extension})|*{extension}")
+
+                            if dialog.ShowDialog() = Nullable true then
+                                try File.WriteAllBytes(dialog.FileName, data) with e -> Log.exn "save picture" e)
+
+                        menu.Items.Add save |> ignore
+                        image.ContextMenu <- menu
+                        host.Children.Add image |> ignore
+                    with e ->
+                        Log.exn "picture" e
+                        host.Children.Add(Controls.text "Cannot show this picture." Palette.Error) |> ignore),
+            TaskScheduler.FromCurrentSynchronizationContext()
+        )
+        |> ignore
+
+        host
 
     let renderDiagnostic (d: Diagnostic) =
         let p = Paragraph(Margin = Thickness(0.0, 3.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0))
@@ -541,6 +613,10 @@ type CellView(cell: Cell, services: Services) =
                     // A byte array's table is a hex dump.
                     let name = if v.typeName = "byte array" || v.typeName = "byte[]" then "hex" else "table"
                     p.Inlines.Add(toggleChip $"⊞ {name}" $"⊟ {name}" p (fun () -> table v.handle :> FrameworkElement))
+
+                // A picture opens at once: it is what the value is for.
+                if v.image && kept cell.Images.ContainsKey then
+                    p.Inlines.Add(toggleChipWith true "▸ picture" "▾ picture" p (fun () -> picture v.handle :> FrameworkElement))
 
                 if v.chartable && kept cell.Charts.ContainsKey then
                     p.Inlines.Add(toggleChip "↗ chart" "↘ chart" p (fun () -> chart v.handle :> FrameworkElement))

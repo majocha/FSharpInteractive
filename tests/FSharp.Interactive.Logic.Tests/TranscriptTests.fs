@@ -7,7 +7,7 @@ open FSharp.Interactive.Protocol
 open FSharp.Interactive.Logic.Transcript
 
 let private value name handle : ValueInfo =
-    { name = name; typeName = "float list"; text = "[1.0; 2.0]"; handle = handle; kind = "list"; count = 2; tabular = false; chartable = true }
+    { name = name; typeName = "float list"; text = "[1.0; 2.0]"; handle = handle; kind = "list"; count = 2; tabular = false; chartable = true; image = false }
 
 let private result: ExecuteResult =
     {
@@ -36,6 +36,7 @@ let private cell number code : SavedCell =
         children = Dictionary()
         tables = Dictionary()
         charts = Dictionary()
+        images = Dictionary()
     }
 
 [<Fact>]
@@ -43,6 +44,7 @@ let ``a transcript goes through JSON unchanged`` () =
     let c = cell 1 "let xs = [ 1.0; 2.0 ]"
     c.charts[7] <- { ys = [| 1.0; Double.NaN |]; xs = null; total = 2 }
     c.children[7] <- [| value "[0]" 8 |]
+    c.images[9] <- { data = [| 0x89uy; 0x50uy; 0x4Euy; 0x47uy |]; width = 2; height = 1 }
     let t = { version = 0; saved = DateTime(2026, 12, 13, 11, 0, 0, DateTimeKind.Local); cells = [| c; { cell 2 "1 + 1" with result = Unchecked.defaultof<_> } |] }
 
     let back = (deserialize (serialize t)).Value
@@ -59,6 +61,8 @@ let ``a transcript goes through JSON unchanged`` () =
     Assert.True(Double.IsNaN b.charts[7].ys.[1])
     Assert.Null(b.charts[7].xs)
     Assert.Equal("[0]", b.children[7].[0].name)
+    Assert.Equal<byte[]>(c.images[9].data, b.images[9].data)
+    Assert.Equal(2, b.images[9].width)
     Assert.True(isNull (box back.cells[1].result))
 
 [<Fact>]

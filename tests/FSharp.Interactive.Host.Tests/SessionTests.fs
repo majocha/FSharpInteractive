@@ -140,6 +140,23 @@ type SessionTests(fixture: SessionFixture) =
         Assert.Equal("true", (s.Value(r, "ticked")).text)
 
     [<Fact>]
+    member _.``a Bitmap and PNG bytes are images``() =
+        let r =
+            s.Run
+                "let bmp = new System.Drawing.Bitmap(40, 20)\nlet png = (use m = new System.IO.MemoryStream() in bmp.Save(m, System.Drawing.Imaging.ImageFormat.Png); m.ToArray())\nlet notImage = [| 1uy; 2uy; 3uy |]"
+
+        Assert.True(r.success, sprintf "%A" r)
+        let bmp = s.Value(r, "bmp")
+        Assert.True bmp.image
+        let picture = wait (s.Image bmp.handle)
+        Assert.Equal((40, 20), (picture.width, picture.height))
+        Assert.Equal(0x89uy, picture.data[0])
+        let png = s.Value(r, "png")
+        Assert.True png.image
+        Assert.Equal<byte[]>(picture.data, (wait (s.Image png.handle)).data)
+        Assert.False (s.Value(r, "notImage")).image
+
+    [<Fact>]
     member _.``a byte array shows as a hex table``() =
         let r = s.Run "let bytes = System.Text.Encoding.ASCII.GetBytes \"Hello, F# Interactive!\""
         let v = s.Value(r, "bytes")

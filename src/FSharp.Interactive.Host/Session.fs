@@ -727,6 +727,12 @@ type HostSession(arguments: string[], output: OutputChannel) =
             | ValueSome(struct (value, t)) -> Values.chart value t 10000
             | ValueNone -> { ys = [||]; xs = null; total = 0 })
 
+    member _.Image(handle: int) : Task<ImageResult> =
+        Task.Run(fun () ->
+            match registry.TryGet handle with
+            | ValueSome(struct (value, _)) -> Values.image value
+            | ValueNone -> Unchecked.defaultof<_>)
+
     member _.Variables() : Task<ValueInfo[]> =
         task {
             let! _ = ready
