@@ -57,6 +57,10 @@ type Cell(number: int, code: string, origin: Origin, debug: bool, maxLines: int)
 
     member val InterruptRequested = false with get, set
 
+    /// Notebook mode: the cells of one "Run to here" have the same batch (0 for none). When one
+    /// fails, the cells after it do not run.
+    member val Batch = 0 with get, set
+
     /// From the saved transcript of an earlier Visual Studio session: no live values behind it.
     member val Restored = false with get, set
 
@@ -138,6 +142,12 @@ type SessionManager(ui: SynchronizationContext) =
     let cellAdded = Event<Cell>()
     let cellCompleted = Event<Cell>()
     let cleared = Event<unit>()
+    let cellReplaced = Event<Cell * Cell>()
+    let cellRemoved = Event<Cell>()
+    let cellMoved = Event<Cell * Cell * bool>()
+    let notebookChanged = Event<unit>()
+    let mutable notebook = false
+    let mutable batch = 0
     let transcriptChanged = Event<unit>()
     let noticeAdded = Event<Notice>()
 
@@ -151,7 +161,7 @@ type SessionManager(ui: SynchronizationContext) =
 
     let notice kind text detail = noticeAdded.Trigger { Kind = kind; Text = text; Detail = detail }
 
-    let finish (cell: Cell) (cellState: CellState) =
+    let rec finish (cell: Cell) (cellState: CellState) =
         cell.Output.Flush()
         cell.State <- cellState
 
@@ -162,6 +172,18 @@ type SessionManager(ui: SynchronizationContext) =
         cell.NotifyChanged()
         cellCompleted.Trigger cell
         transcriptChanged.Trigger()
+
+        // Run to here stops at the first cell that fails, as a notebook does.
+        if cellState = Failed && cell.Batch > 0 && queue.Count > 0 then
+            let waiting = queue.ToArray()
+            queue.Clear()
+
+            for c in waiting do
+                if c.Batch = cell.Batch then
+                    c.Output.Write("Not run: a cell above failed.", true)
+                    finish c Cancelled
+                else
+                    queue.Enqueue c
 
     let failCell (cell: Cell) (typeName: string) (message: string) (text: string) =
         cell.Result <-
@@ -260,6 +282,30 @@ type SessionManager(ui: SynchronizationContext) =
 
     [<CLIEvent>]
     member _.Cleared = cleared.Publish
+
+    /// Notebook mode: a cell ran again in place. (the old cell, the new one)
+    [<CLIEvent>]
+    member _.CellReplaced = cellReplaced.Publish
+
+    [<CLIEvent>]
+    member _.CellRemoved = cellRemoved.Publish
+
+    /// A cell changed places with its neighbor. (the cell, the neighbor, it went down)
+    [<CLIEvent>]
+    member _.CellMoved = cellMoved.Publish
+
+    [<CLIEvent>]
+    member _.NotebookChanged = notebookChanged.Publish
+
+    /// Notebook mode: a cell runs again in its place (not as a new cell at the end), and the
+    /// cells can run to a cell, move and be deleted.
+    member _.Notebook
+        with get () = notebook
+        and set (value: bool) =
+            if value <> notebook then
+                notebook <- value
+                notebookChanged.Trigger()
+                transcriptChanged.Trigger()
 
     [<CLIEvent>]
     member _.NoticeAdded = noticeAdded.Publish
@@ -503,6 +549,13 @@ type SessionManager(ui: SynchronizationContext) =
         if state = Stopped then
             this.StartCore()
 
+    member private this.Kick() =
+        match state with
+        | Stopped -> this.StartCore()
+        | Ready -> this.RunNext()
+        | Starting
+        | Busy -> ()
+
     /// Queues code to run; starts the session first if needed.
     member this.Execute(code: string, origin: Origin, debug: bool) =
         number <- number + 1
@@ -510,14 +563,67 @@ type SessionManager(ui: SynchronizationContext) =
         cells.Add cell
         queue.Enqueue cell
         cellAdded.Trigger cell
-
-        match state with
-        | Stopped -> this.StartCore()
-        | Ready -> this.RunNext()
-        | Starting
-        | Busy -> ()
-
+        this.Kick()
         cell
+
+    /// Runs `code` in the place of a finished cell: a new cell with the next run number takes
+    /// the old one's place. Null when the cell is not in the transcript or has not finished.
+    member this.RunInPlace(cell: Cell, code: string, origin: Origin) : Cell =
+        let i = cells.IndexOf cell
+
+        if i < 0 || not cell.State.IsFinished then
+            null
+        else
+            number <- number + 1
+            let fresh = Cell(number, code, origin, false, Settings.current.MaxOutputLines)
+            cells[i] <- fresh
+            queue.Enqueue fresh
+            cellReplaced.Trigger((cell, fresh))
+            this.Kick()
+            fresh
+
+    /// Runs the cells from the first one to `cell`, in place and in order; with `restart`, in a
+    /// new session. It stops at the first cell that fails. `origin` gives a cell's link to its
+    /// source (null when the source changed).
+    member this.RunToHere(cell: Cell, restart: bool, origin: Cell -> Origin) =
+        let i = cells.IndexOf cell
+
+        if i >= 0 then
+            if restart then
+                this.Reset()
+
+            batch <- batch + 1
+
+            let targets =
+                [ for j in 0..i do
+                      let c = cells[j]
+
+                      if not (String.IsNullOrWhiteSpace c.Code) && (Submission.localDirective c.Code).IsNone && c.State.IsFinished then
+                          c ]
+
+            for c in targets do
+                let fresh = this.RunInPlace(c, c.Code, origin c)
+
+                if not (isNull fresh) then
+                    fresh.Batch <- batch
+
+    /// Removes a finished cell from the transcript.
+    member _.Delete(cell: Cell) =
+        if cell.State.IsFinished && cells.Remove cell then
+            cellRemoved.Trigger cell
+            transcriptChanged.Trigger()
+
+    /// Moves a cell one place up (-1) or down (1).
+    member _.Move(cell: Cell, delta: int) =
+        let i = cells.IndexOf cell
+        let j = i + delta
+
+        if i >= 0 && j >= 0 && j < cells.Count then
+            let other = cells[j]
+            cells[i] <- other
+            cells[j] <- cell
+            cellMoved.Trigger((cell, other, delta > 0))
+            transcriptChanged.Trigger()
 
     /// Asks the running code to stop.
     member _.Interrupt() =
@@ -594,6 +700,13 @@ type SessionManager(ui: SynchronizationContext) =
     /// Runs the code of the saved transcript again, in order, in place of its cells: the cells
     /// that succeeded. `origin` gives a cell's link to its source, or null when the source changed.
     member this.RunRestoredAgain(origin: Cell -> Origin) =
+        // A notebook runs them in place.
+        if notebook then
+            match cells |> Seq.filter _.Restored |> Seq.tryLast with
+            | Some last -> this.RunToHere(last, false, origin)
+            | None -> ()
+        else
+
         let again =
             [ for c in cells do
                   if c.Restored && c.State = Succeeded && not (String.IsNullOrWhiteSpace c.Code)

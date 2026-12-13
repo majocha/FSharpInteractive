@@ -98,3 +98,19 @@ let write (title: string) (cells: NotebookCell seq) =
         )
 
     notebook.ToString(Formatting.Indented)
+
+/// Notebook mode: which cells are stale. A cell is stale when a cell above it ran after it, so its
+/// values can come from the state before that run. `runs` has each cell's run number, or -1 for a
+/// cell that does not count (no code, not finished, from an earlier session): it is never stale.
+let stale (runs: int[]) =
+    let mutable highest = -1
+
+    [|
+        for r in runs ->
+            let isStale = r >= 0 && highest > r
+
+            if r > highest then
+                highest <- r
+
+            isStale
+    |]

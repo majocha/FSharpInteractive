@@ -21,7 +21,17 @@ open FSharp.Interactive.Logic
 
 type Services =
     {
+        /// Run the cell again: in place in notebook mode, else as a new cell.
         Rerun: Cell -> unit
+        /// Notebook mode is on.
+        Notebook: unit -> bool
+        /// Run the cells from the first to this one, in place; true: in a new session first.
+        RunToHere: Cell -> bool -> unit
+        /// Edit the cell's code in the input box (notebook mode: the edit runs in its place).
+        EditCell: Cell -> unit
+        Delete: Cell -> unit
+        /// Move the cell up (-1) or down (1).
+        Move: Cell -> int -> unit
         /// Puts code into the input box.
         Edit: string -> unit
         /// Opens a file at a 1-based line and 0-based column.
@@ -100,6 +110,34 @@ type CellView(cell: Cell, services: Services) =
     let mutable renderedClears = 0
     let mutable inputBox: TextBox = null
     let mutable shownState = Queued
+    let mutable stale = false
+    let mutable editing = false
+
+    let staleBadge =
+        Border(
+            Child = TextBlock(Text = "stale", FontSize = 10.0, Foreground = Palette.Warning),
+            BorderBrush = Palette.Warning,
+            BorderThickness = Thickness 1.0,
+            CornerRadius = CornerRadius 3.0,
+            Padding = Thickness(4.0, 0.0, 4.0, 0.0),
+            Margin = Thickness(8.0, 0.0, 0.0, 0.0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            ToolTip = "A cell above this one ran after it, so its values can be out of date. Run this cell again, or Run to here."
+        )
+
+    let editingBadge =
+        Border(
+            Child = TextBlock(Text = "editing", FontSize = 10.0, Foreground = Palette.Accent),
+            BorderBrush = Palette.Accent,
+            BorderThickness = Thickness 1.0,
+            CornerRadius = CornerRadius 3.0,
+            Padding = Thickness(4.0, 0.0, 4.0, 0.0),
+            Margin = Thickness(8.0, 0.0, 0.0, 0.0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            ToolTip = "This cell's code is in the input box. Run it there to update the cell; Esc cancels."
+        )
 
     let actionButton moniker (tip: string) (onClick: unit -> unit) =
         let b = Button(Content = Controls.crisp moniker 14.0, ToolTip = tip, Style = Controls.style services.StyleOwner "CellAction")
@@ -145,6 +183,9 @@ type CellView(cell: Cell, services: Services) =
         if cell.Debug then
             left.Children.Add(Controls.text "  • debug" Palette.Warning) |> ignore
 
+        left.Children.Add staleBadge |> ignore
+        left.Children.Add editingBadge |> ignore
+
         Grid.SetColumn(left, 0)
         headerGrid.Children.Add left |> ignore
 
@@ -155,9 +196,43 @@ type CellView(cell: Cell, services: Services) =
         resetLink.Click.Add(fun _ -> services.Reset())
 
         if not (String.IsNullOrEmpty cell.Code) then
-            actions.Children.Add(actionButton KnownMonikers.Refresh "Run again" (fun () -> services.Rerun cell)) |> ignore
-            actions.Children.Add(actionButton KnownMonikers.Edit "Edit in the input box" (fun () -> services.Edit cell.Code)) |> ignore
+            let run = actionButton KnownMonikers.Refresh "Run again" (fun () -> services.Rerun cell)
+
+            // The tip says what Run again does in the mode of now.
+            run.ToolTipOpening.Add(fun _ ->
+                run.ToolTip <- if services.Notebook() then "Run again, in place" else "Run again, as a new cell")
+
+            actions.Children.Add run |> ignore
+            actions.Children.Add(actionButton KnownMonikers.Edit "Edit in the input box" (fun () -> services.EditCell cell)) |> ignore
             actions.Children.Add(actionButton KnownMonikers.Copy "Copy the code" (fun () -> Controls.copyToClipboard cell.Code)) |> ignore
+
+        // More: the notebook commands, and Delete.
+        let more = Button(Content = TextBlock(Text = "⋯", FontSize = 13.0, Margin = Thickness(2.0, -3.0, 2.0, 0.0)), ToolTip = "More", Style = Controls.style services.StyleOwner "CellAction")
+        System.Windows.Automation.AutomationProperties.SetName(more, "More cell commands")
+
+        more.Click.Add(fun _ ->
+            let menu = ContextMenu(PlacementTarget = more, Placement = Primitives.PlacementMode.Bottom)
+
+            let item (header: string) (enabled: bool) (action: unit -> unit) =
+                let i = MenuItem(Header = header, IsEnabled = enabled)
+                i.Click.Add(fun _ -> action ())
+                menu.Items.Add i |> ignore
+
+            let finished = cell.State.IsFinished
+            let hasCode = not (String.IsNullOrEmpty cell.Code)
+
+            if services.Notebook() then
+                item "Run to here" (finished && hasCode) (fun () -> services.RunToHere cell false)
+                item "Restart and run to here" (finished && hasCode) (fun () -> services.RunToHere cell true)
+                menu.Items.Add(Separator()) |> ignore
+                item "Move up" true (fun () -> services.Move cell -1)
+                item "Move down" true (fun () -> services.Move cell 1)
+                menu.Items.Add(Separator()) |> ignore
+
+            item "Delete the cell" finished (fun () -> services.Delete cell)
+            menu.IsOpen <- true)
+
+        actions.Children.Add more |> ignore
 
         right.Children.Add progress |> ignore
         right.Children.Add statusIcon |> ignore
@@ -662,7 +737,7 @@ type CellView(cell: Cell, services: Services) =
             | Queued
             | Succeeded -> Palette.CellBorder
 
-        section.BorderBrush <- borderBrush
+        section.BorderBrush <- (if editing then Palette.Accent :> Brush else borderBrush)
         progress.Visibility <- (if cell.State = Running then Visibility.Visible else Visibility.Collapsed)
         interruptLink.Visibility <- (if cell.State = Running && not cell.InterruptRequested then Visibility.Visible else Visibility.Collapsed)
         resetLink.Visibility <- (if cell.State = Running && cell.InterruptRequested then Visibility.Visible else Visibility.Collapsed)
@@ -737,6 +812,18 @@ type CellView(cell: Cell, services: Services) =
 
         shownState <- cell.State
         placeParts ()
+        updateStatus ()
+
+    /// Notebook mode: a cell above ran after this one.
+    member _.SetStale(value: bool) =
+        if value <> stale then
+            stale <- value
+            staleBadge.Visibility <- (if value then Visibility.Visible else Visibility.Collapsed)
+
+    /// Notebook mode: the cell's code is in the input box, to run in its place.
+    member _.SetEditing(value: bool) =
+        editing <- value
+        editingBadge.Visibility <- (if value then Visibility.Visible else Visibility.Collapsed)
         updateStatus ()
 
     /// Refreshes the running time.

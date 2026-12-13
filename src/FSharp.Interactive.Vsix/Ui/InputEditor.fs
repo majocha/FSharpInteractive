@@ -320,6 +320,8 @@ type InputEditor(onSubmit: string -> unit) =
         elif force then
             setText "" true
 
+    let escaped = Event<unit>()
+
     let onReturn () =
         let modifiers = Keyboard.Modifiers
 
@@ -379,10 +381,15 @@ type InputEditor(onSubmit: string -> unit) =
                 | None -> ()
 
                 true
-            | VSConstants.VSStd2KCmdID.CANCEL when not (isPopupOpen ()) && view.TextSnapshot.Length > 0 ->
-                history.StopNavigating()
-                setText "" true
-                true
+            | VSConstants.VSStd2KCmdID.CANCEL when not (isPopupOpen ()) ->
+                escaped.Trigger()
+
+                if view.TextSnapshot.Length > 0 then
+                    history.StopNavigating()
+                    setText "" true
+                    true
+                else
+                    false
             | _ -> false
         else
             false
@@ -396,6 +403,23 @@ type InputEditor(onSubmit: string -> unit) =
         view.TextBuffer.Changed.Add(fun e ->
             if not settingText then
                 history.StopNavigating()
+
+            // A typed space or operator ends the word: the completion list closes. Else it stays
+            // open over the rest of the line, and Enter puts its item in place of all of it.
+            match e.Changes |> Seq.tryExactlyOne with
+            | Some change when change.NewLength = 1 && change.OldLength = 0 ->
+                let c = change.NewText[0]
+
+                if not (Lexer.isIdentifierChar c) && c <> '.' && c <> '#' && completion.IsCompletionActive view then
+                    view.VisualElement.Dispatcher.BeginInvoke(
+                        Action(fun () ->
+                            match completion.GetSession view with
+                            | null -> ()
+                            | session when not session.IsDismissed -> session.Dismiss()
+                            | _ -> ())
+                    )
+                    |> ignore
+            | _ -> ()
 
             if e.After.Length = 0 then
                 checkTimer.Stop()
@@ -472,6 +496,9 @@ type InputEditor(onSubmit: string -> unit) =
     /// The first error or warning in the input, and how many more; None when there are none.
     [<CLIEvent>]
     member _.ErrorsChanged = errorsChanged.Publish
+
+    /// Esc in the input box (no completion list open): it clears the input.
+    member _.Escaped = escaped.Publish
 
     /// Checks the input again: the session's bindings changed.
     member _.Recheck() =

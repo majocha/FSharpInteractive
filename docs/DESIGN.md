@@ -198,3 +198,15 @@ dotnet test tests\FSharp.Interactive.Host.Tests
 powershell -File eng\Deploy-Experimental.ps1
 powershell -File eng\Probe-Interactive.ps1 -Steps window,idle,send:2,send:6,idle,shot:first
 ```
+
+## Notebook mode
+
+`SessionManager.Notebook` is a mode of the transcript, saved with it (`SavedTranscript.notebook`). In notebook mode:
+
+- `RunInPlace` makes a new `Cell` with the next run number and puts it in the place of the old one (`CellReplaced`). The window swaps only that cell's view. Values that FSI already made stay: a run shadows the old bindings, it does not remove them.
+- `RunToHere` runs the finished cells from the first to the given one, in place and in order, as one batch (`Cell.Batch`). When a cell of the batch fails, `finish` cancels the cells of the batch that wait in the queue ("Not run: a cell above failed."). With `restart`, it resets the session first.
+- `Delete` and `Move` change the list of cells (`CellRemoved`, `CellMoved`).
+- A cell is stale when a cell above it ran after it (`Notebook.stale`): the run numbers of the cells that ran, top to bottom, are not in order. This needs no extra state, and it also works after a move.
+- Edit in the window keeps the cell in `editing`; the next submit of the input box runs in place of that cell. When the code changed, the cell loses its link to the source lines.
+
+The input box closes the completion list when a character that cannot be in a name is typed. Before, the list stayed open over the rest of the line, and Enter put its item in place of all of it.

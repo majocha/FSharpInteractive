@@ -76,6 +76,13 @@ let private layout =
             <TextBlock Text="Debug" Margin="4,0,2,0" VerticalAlignment="Center"/>
           </StackPanel>
         </ToggleButton>
+        <ToggleButton x:Name="NotebookToggle" AutomationProperties.Name="Notebook" Style="{{StaticResource ToolToggle}}"
+                      ToolTip="Notebook mode: Run again runs a cell in its place, and cells can run to here, move and be deleted">
+          <StackPanel Orientation="Horizontal">
+            <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.EditNotebook}}" Width="16" Height="16"/>
+            <TextBlock Text="Notebook" Margin="4,0,2,0" VerticalAlignment="Center"/>
+          </StackPanel>
+        </ToggleButton>
         <Button x:Name="MoreButton" AutomationProperties.Name="More" Style="{{StaticResource ToolButton}}" ToolTip="More">
           <TextBlock Text="&#x22EF;" FontSize="14" Margin="2,-3,2,0"/>
         </Button>
@@ -146,15 +153,26 @@ let private layout =
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
         <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
-      <TextBlock x:Name="Prompt" Text="&#x276F;" Margin="10,1,6,0" VerticalAlignment="Top" FontWeight="Bold" Foreground="{{DynamicResource fsi.Accent}}"/>
-      <ContentControl x:Name="EditorHost" Grid.Column="1" Focusable="False"/>
-      <Button x:Name="SendButton" AutomationProperties.Name="Send" Grid.Column="2" Style="{{StaticResource ToolButton}}" Margin="4,0,6,0" VerticalAlignment="Top" ToolTip="Run (Enter; Ctrl+Enter runs unfinished code)">
+      <!-- Notebook mode: the input box has the code of a cell, to run in its place. -->
+      <Border x:Name="EditBanner" Grid.Row="0" Grid.ColumnSpan="3" Margin="28,0,8,4" Padding="8,2" CornerRadius="3" Visibility="Collapsed"
+              BorderThickness="1" BorderBrush="{{DynamicResource fsi.Accent}}">
+        <DockPanel>
+          <Button x:Name="EditCancel" DockPanel.Dock="Right" Style="{{StaticResource Link}}" Content="Cancel" FontSize="11" VerticalAlignment="Center"
+                  ToolTip="Stop editing the cell (Esc)"/>
+          <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Edit}}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+          <TextBlock x:Name="EditText" FontSize="11" VerticalAlignment="Center" Foreground="{{DynamicResource fsi.Foreground}}" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+      </Border>
+      <TextBlock x:Name="Prompt" Grid.Row="1" Text="&#x276F;" Margin="10,1,6,0" VerticalAlignment="Top" FontWeight="Bold" Foreground="{{DynamicResource fsi.Accent}}"/>
+      <ContentControl x:Name="EditorHost" Grid.Row="1" Grid.Column="1" Focusable="False"/>
+      <Button x:Name="SendButton" AutomationProperties.Name="Send" Grid.Row="1" Grid.Column="2" Style="{{StaticResource ToolButton}}" Margin="4,0,6,0" VerticalAlignment="Top" ToolTip="Run (Enter; Ctrl+Enter runs unfinished code)">
         <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Run}}" Width="16" Height="16"/>
       </Button>
-      <DockPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="28,2,8,0">
+      <DockPanel Grid.Row="2" Grid.ColumnSpan="3" Margin="28,2,8,0">
         <TextBlock x:Name="Directory" DockPanel.Dock="Right" FontSize="11" Foreground="{{DynamicResource fsi.Dim}}" TextTrimming="CharacterEllipsis" MaxWidth="360" Margin="12,0,0,0"/>
         <TextBlock x:Name="Hints" FontSize="11" Foreground="{{DynamicResource fsi.Dim}}" TextTrimming="CharacterEllipsis"
                    Text="Enter run &#x00B7; Shift+Enter new line &#x00B7; Ctrl+Enter run anyway &#x00B7; &#x2191;&#x2193; history &#x00B7; Esc clear"/>
@@ -269,6 +287,10 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let valuesPanel = find "ValuesPanel" :?> DockPanel
     let valuesRefresh = find "ValuesRefresh" :?> Button
     let inputGrip = find "InputGrip" :?> Thumb
+    let notebookToggle = find "NotebookToggle" :?> ToggleButton
+    let editBanner = find "EditBanner" :?> Border
+    let editText = find "EditText" :?> TextBlock
+    let editCancel = find "EditCancel" :?> Button
     let findBar = find "FindBar" :?> Border
     let findBox = find "FindBox" :?> TextBox
     let findCount = find "FindCount" :?> TextBlock
@@ -332,6 +354,38 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
     let connection () = session.Connection
 
+    // Notebook mode: the cell whose code is in the input box, to run in its place.
+    let mutable editing: Cell = null
+    let mutable dividerBlock: Block = null
+
+    let endEdit () =
+        if not (isNull editing) then
+            match views.TryGetValue editing with
+            | true, v -> v.SetEditing false
+            | _ -> ()
+
+            editing <- null
+
+        editBanner.Visibility <- Visibility.Collapsed
+
+    let startEdit (cell: Cell) =
+        endEdit ()
+        editing <- cell
+
+        match views.TryGetValue cell with
+        | true, v -> v.SetEditing true
+        | _ -> ()
+
+        editText.Text <- $"Editing cell [{cell.Number}]. {InputEditor.runKey ()} runs it in its place."
+        editBanner.Visibility <- Visibility.Visible
+        input.SetText cell.Code
+        input.Focus()
+
+    /// A cell's link to its source for a new run: a restored cell's source can have changed since.
+    let originOf (c: Cell) =
+        if c.Restored then TranscriptCells.currentOrigin c
+        else match c.Origin with null -> null | o -> Origin(o.Path, o.FirstLine, o.LastLine)
+
     let expand (handle: int) : Task<ValueInfo[]> =
         match connection () with
         | Some c -> c.Expand handle
@@ -345,7 +399,21 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
     let services: CellView.Services =
         {
-            Rerun = fun cell -> session.Execute(cell.Code, (match cell.Origin with null -> null | o -> Origin(o.Path, o.FirstLine, o.LastLine)), false) |> ignore
+            Rerun =
+                fun cell ->
+                    if session.Notebook then session.RunInPlace(cell, cell.Code, originOf cell) |> ignore
+                    else session.Execute(cell.Code, originOf cell, false) |> ignore
+            Notebook = fun () -> session.Notebook
+            RunToHere = fun cell restart -> session.RunToHere(cell, restart, originOf)
+            EditCell =
+                fun cell ->
+                    if session.Notebook && cell.State.IsFinished then
+                        startEdit cell
+                    elif not (isNull input) then
+                        input.SetText cell.Code
+                        input.Focus()
+            Delete = fun cell -> session.Delete cell
+            Move = fun cell delta -> session.Move(cell, delta)
             Edit =
                 fun code ->
                     if not (isNull input) then
@@ -398,14 +466,6 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                 )
 
         { services with
-            Rerun =
-                fun c ->
-                    // The source of a restored cell can have changed since.
-                    let origin =
-                        if c.Restored then TranscriptCells.currentOrigin c
-                        else match c.Origin with null -> null | o -> Origin(o.Path, o.FirstLine, o.LastLine)
-
-                    session.Execute(c.Code, origin, false) |> ignore
             Values = { valueServices with Expand = keep cell.Children expand }
             Table = keep cell.Tables services.Table
             Chart = keep cell.Charts services.Chart
@@ -552,14 +612,9 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
         if stickToBottom then scrollToEnd ()
 
-    let addCell (cell: Cell) =
-        if not (isNull welcomeBlock) then
-            document.Blocks.Remove welcomeBlock |> ignore
-            welcomeBlock <- null
-
+    let createView (cell: Cell) =
         let view = CellView.CellView(cell, servicesFor cell)
         views[cell] <- view
-        document.Blocks.Add view.Block
 
         cell.Changed.Add(fun () ->
             view.Update()
@@ -570,13 +625,42 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             if stickToBottom then scrollToEnd ())
 
         cell.OutputArrived.Add(fun () -> view.UpdateOutput())
+        view
+
+    /// Notebook mode: the stale mark on each cell that a cell above it ran after.
+    let refreshStale () =
+        let all = session.Cells |> Array.ofSeq
+
+        let runs =
+            // Only cells that ran count: not queued, running, cancelled or restored ones.
+            all
+            |> Array.map (fun c ->
+                if c.Restored || String.IsNullOrEmpty c.Code || (c.State <> Succeeded && c.State <> Failed) then -1 else c.Number)
+
+        let marks = Notebook.stale runs
+
+        all
+        |> Array.iteri (fun i c ->
+            match views.TryGetValue c with
+            | true, v -> v.SetStale(session.Notebook && marks[i])
+            | _ -> ())
+
+    let addCell (cell: Cell) =
+        if not (isNull welcomeBlock) then
+            document.Blocks.Remove welcomeBlock |> ignore
+            welcomeBlock <- null
+
+        let view = createView cell
+        document.Blocks.Add view.Block
         stickToBottom <- true
         scrollToEnd ()
 
     let rebuild () =
+        endEdit ()
         document.Blocks.Clear()
         views.Clear()
         welcomeBlock <- null
+        dividerBlock <- null
 
         let restored = session.Cells |> Seq.filter _.Restored |> Seq.length
         let mutable added = 0
@@ -588,11 +672,14 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                 added <- added + 1
 
                 if added = restored then
-                    document.Blocks.Add(restoredDivider restored)
+                    dividerBlock <- restoredDivider restored
+                    document.Blocks.Add dividerBlock
 
         if session.Cells.Count = 0 then
             welcomeBlock <- welcome root
             document.Blocks.Add welcomeBlock
+
+        refreshStale ()
 
     let copyTranscript () =
         let sb = StringBuilder()
@@ -729,7 +816,23 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         viewer.ContextMenu <- transcriptMenu ()
 
         // A step of a pipeline (`|> List.sum`) continues the last result.
-        input <- InputEditor.InputEditor(fun code -> session.Execute(Submission.pipelineStep code, null, false) |> ignore)
+        input <-
+            InputEditor.InputEditor(fun code ->
+                match editing with
+                | null -> session.Execute(Submission.pipelineStep code, null, false) |> ignore
+                | cell ->
+                    endEdit ()
+                    // Changed code is not the source's lines any more.
+                    let origin = if code = cell.Code then originOf cell else null
+
+                    if isNull (session.RunInPlace(cell, code, origin)) then
+                        session.Execute(code, null, false) |> ignore)
+
+        input.Escaped.Add(fun () -> endEdit ())
+
+        editCancel.Click.Add(fun _ ->
+            endEdit ()
+            input.SetText "")
         editorHost.Content <- input.Control
 
         // The input box grows with the code up to half of the window. The grip on its top edge pins a
@@ -906,6 +1009,62 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
         session.CellAdded.Add addCell
         session.Cleared.Add(fun () -> rebuild ())
+
+        // Notebook mode: a cell that runs again takes the old one's place.
+        session.CellReplaced.Add(fun (old, fresh) ->
+            if obj.ReferenceEquals(old, editing) then
+                endEdit ()
+
+            match views.TryGetValue old with
+            | true, v ->
+                let view = createView fresh
+                document.Blocks.InsertBefore(v.Block, view.Block)
+                document.Blocks.Remove v.Block |> ignore
+                views.Remove old |> ignore
+            | _ -> addCell fresh
+
+            // The divider says the restored cells have no values: gone with the last of them.
+            if not (isNull dividerBlock) && not (session.Cells |> Seq.exists _.Restored) then
+                document.Blocks.Remove dividerBlock |> ignore
+                dividerBlock <- null
+
+            refreshStale ())
+
+        session.CellRemoved.Add(fun cell ->
+            if obj.ReferenceEquals(cell, editing) then
+                endEdit ()
+
+            match views.TryGetValue cell with
+            | true, v ->
+                document.Blocks.Remove v.Block |> ignore
+                views.Remove cell |> ignore
+            | _ -> ()
+
+            if session.Cells.Count = 0 then rebuild () else refreshStale ())
+
+        session.CellMoved.Add(fun (cell, other, down) ->
+            match views.TryGetValue cell, views.TryGetValue other with
+            | (true, v), (true, o) ->
+                document.Blocks.Remove v.Block |> ignore
+
+                if down then document.Blocks.InsertAfter(o.Block, v.Block)
+                else document.Blocks.InsertBefore(o.Block, v.Block)
+            | _ -> rebuild ()
+
+            refreshStale ())
+
+        notebookToggle.IsChecked <- Nullable session.Notebook
+        // Checked, not Click: UI Automation (screen readers) toggles it without a click.
+        notebookToggle.Checked.Add(fun _ -> session.Notebook <- true)
+        notebookToggle.Unchecked.Add(fun _ -> session.Notebook <- false)
+
+        session.NotebookChanged.Add(fun () ->
+            notebookToggle.IsChecked <- Nullable session.Notebook
+
+            if not session.Notebook then
+                endEdit ()
+
+            refreshStale ())
         session.NoticeAdded.Add addNotice
 
         session.StateChanged.Add(fun _ ->
@@ -915,6 +1074,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                 refreshValues ())
 
         session.CellCompleted.Add(fun _ ->
+            refreshStale ()
             refreshValues ()
             // New bindings: an error about a name that did not exist can be gone.
             input.Recheck())

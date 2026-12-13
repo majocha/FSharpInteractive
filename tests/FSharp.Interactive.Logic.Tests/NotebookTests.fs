@@ -33,3 +33,13 @@ let ``a notebook has a title, then the cells with their outputs`` () =
     Assert.Equal("// Demo.fsx:5\n", string second["source"].[0])
     Assert.Equal("error", string second["outputs"].[0].["output_type"])
     Assert.Equal("DivideByZeroException", string second["outputs"].[0].["ename"])
+
+[<Fact>]
+let ``a cell is stale when a cell above it ran later`` () =
+    // Cells 1 2 3 ran in order; then the first one ran again (4).
+    Assert.Equal<bool[]>([| false; true; true |], stale [| 4; 2; 3 |])
+    Assert.Equal<bool[]>([| false; false; false |], stale [| 1; 2; 3 |])
+    // A cell that does not count is never stale, and does not make others stale.
+    Assert.Equal<bool[]>([| false; false; true |], stale [| 5; -1; 3 |])
+    // Run again in order: nothing is stale.
+    Assert.Equal<bool[]>([| false; false |], stale [| 4; 5 |])

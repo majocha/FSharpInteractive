@@ -108,12 +108,13 @@ type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
 
     let snapshot () =
         let cells = session.Cells |> Seq.choose TranscriptCells.toSaved |> Array.ofSeq
-        { version = Transcript.currentVersion; saved = DateTime.Now; cells = cells }
+        { version = Transcript.currentVersion; saved = DateTime.Now; cells = cells; notebook = session.Notebook }
 
     let write (file: string) (transcript: SavedTranscript) =
         lock writeLock (fun () ->
             try
-                if transcript.cells.Length = 0 then
+                // An empty notebook is kept: its mode is.
+                if transcript.cells.Length = 0 && not transcript.notebook then
                     if File.Exists file then File.Delete file
                 else
                     Directory.CreateDirectory(Path.GetDirectoryName file) |> ignore
@@ -168,12 +169,18 @@ type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
                 path <- Transcript.fileFor (solutionFile ()) localAppData
 
             try
+                // The mode belongs to the transcript of the solution.
+                let mutable notebook = false
+
                 if File.Exists path then
                     match Transcript.deserialize (File.ReadAllText path) with
                     | Some t ->
                         restoredFrom <- t.saved
+                        notebook <- t.notebook
                         session.AddRestored [ for c in t.cells -> TranscriptCells.ofSaved c ]
                     | None -> Log.write ("not a transcript: " + path)
+
+                session.Notebook <- notebook
             with e ->
                 Log.exn "load transcript" e
 

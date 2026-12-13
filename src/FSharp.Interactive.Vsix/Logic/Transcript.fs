@@ -43,7 +43,14 @@ type SavedCell =
     }
 
 [<CLIMutable>]
-type SavedTranscript = { version: int; saved: DateTime; cells: SavedCell[] }
+type SavedTranscript =
+    {
+        version: int
+        saved: DateTime
+        cells: SavedCell[]
+        /// The window was in notebook mode. A transcript saved before notebook mode reads as false.
+        notebook: bool
+    }
 
 let currentVersion = 1
 

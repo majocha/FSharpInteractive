@@ -45,12 +45,13 @@ let ``a transcript goes through JSON unchanged`` () =
     c.charts[7] <- { ys = [| 1.0; Double.NaN |]; xs = null; total = 2 }
     c.children[7] <- [| value "[0]" 8 |]
     c.images[9] <- { data = [| 0x89uy; 0x50uy; 0x4Euy; 0x47uy |]; width = 2; height = 1 }
-    let t = { version = 0; saved = DateTime(2026, 12, 13, 11, 0, 0, DateTimeKind.Local); cells = [| c; { cell 2 "1 + 1" with result = Unchecked.defaultof<_> } |] }
+    let t = { version = 0; saved = DateTime(2026, 12, 13, 11, 0, 0, DateTimeKind.Local); cells = [| c; { cell 2 "1 + 1" with result = Unchecked.defaultof<_> } |]; notebook = true }
 
     let back = (deserialize (serialize t)).Value
 
     Assert.Equal(currentVersion, back.version)
     Assert.Equal(t.saved, back.saved)
+    Assert.True(back.notebook)
     Assert.Equal(2, back.cells.Length)
     let b = back.cells[0]
     Assert.Equal(c.code, b.code)
@@ -67,7 +68,7 @@ let ``a transcript goes through JSON unchanged`` () =
 
 [<Fact>]
 let ``only the newest cells are kept`` () =
-    let t = { version = 0; saved = DateTime.Now; cells = [| for i in 1 .. maxCells + 5 -> cell i "1" |] }
+    let t = { version = 0; saved = DateTime.Now; cells = [| for i in 1 .. maxCells + 5 -> cell i "1" |]; notebook = false }
     let back = (deserialize (serialize t)).Value
     Assert.Equal(maxCells, back.cells.Length)
     Assert.Equal(6, back.cells.[0].number)
@@ -91,3 +92,8 @@ let ``the source still has the code`` () =
     Assert.False(originMatches file 2 3 "let f x =\n    x + 2")
     Assert.False(originMatches file 4 9 "let b = 2")
     Assert.False(originMatches file 0 1 "let a = 1")
+
+[<Fact>]
+let ``a transcript from before notebook mode reads as not a notebook`` () =
+    let back = (deserialize """{"version":1,"saved":"2026-12-13T10:00:00","cells":[]}""").Value
+    Assert.False(back.notebook)
