@@ -18,6 +18,7 @@
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Projects.fs" Link="Logic\Projects.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Transcript.fs" Link="Logic\Transcript.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Checking.fs" Link="Logic\Checking.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Notebook.fs" Link="Logic\Notebook.fs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,6 +31,7 @@
     <Compile Include="ProjectsTests.fs" />
     <Compile Include="TranscriptTests.fs" />
     <Compile Include="CheckingTests.fs" />
+    <Compile Include="NotebookTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

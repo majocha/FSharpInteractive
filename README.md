@@ -21,7 +21,7 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   code, and exceptions with their stack trace. Below an exception, each line of your files in the stack trace
   is a link.
 - Values that you can open: lists, records and objects expand in place. Collections of records
-  show as a table.
+  show as a table. A byte array shows as a hex table (offset, bytes, text).
 - Charts: a collection of numbers, of (x, y) pairs, or a map from numbers to numbers has a **chart**
   chip. It draws a line (or dots for pairs that are not in x order). Point at it to see each value.
 - **Load into F# Interactive** on a project in Solution Explorer: it builds the project and sends a cell
@@ -50,6 +50,8 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   ![Results at the end of the code in the editor](docs/images/editor.png)
 
 - Alt+Enter without a selection sends the declaration at the caret and moves to the next one.
+- Pipelines one step at a time: code that starts with `|>` continues the last result (`it |> List.map f`).
+  Send the first line, then each `|>` line with Alt+'. This works in the input box too.
 - Debugging that works:
   - **Debug in F# Interactive** saves the file, attaches the debugger, waits until it is attached,
     and stops on the first line of the sent code (or on your breakpoints in that code).
@@ -62,6 +64,8 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 - The old commands go to this window. Alt+Enter, Alt+' and Debug In Interactive go here from F# editors.
   Ctrl+Alt+F, Stop and Reset go here from anywhere. A setting turns this off.
 - `#clear` clears the transcript, and `#quit` ends the session (the next code starts a new one).
+- Save the session (the **⋯** menu) as an `.fsx` script (the code that ran without errors) or as an `.ipynb`
+  notebook for Polyglot Notebooks or Jupyter (each cell with its output, result and error).
   `#help` text shows as plain text, and timing lines (`#time`) are dimmed.
 - `FSharpInteractive.Evaluate <code>` in the Command Window (`alias fsi FSharpInteractive.Evaluate`).
 - Buttons have accessible names for screen readers.

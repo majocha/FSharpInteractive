@@ -105,3 +105,11 @@ let ``localDirective finds clear, quit and exit`` () =
     Assert.Equal(Some Quit, localDirective "#exit")
     Assert.Equal(None, localDirective "#clear\nlet x = 1")
     Assert.Equal(None, localDirective "#help")
+
+[<Fact>]
+let ``a pipeline step continues the last result`` () =
+    Assert.Equal("it |> List.map f", pipelineStep "    |> List.map f")
+    Assert.Equal("it |> List.map f\n    |> List.sum", pipelineStep "    |> List.map f\n    |> List.sum")
+    Assert.Equal("it ||> Seq.zip", pipelineStep "||> Seq.zip")
+    Assert.Equal("let x = 1 |> id", pipelineStep "let x = 1 |> id")
+    Assert.Equal("  xs |> f", pipelineStep "  xs |> f")

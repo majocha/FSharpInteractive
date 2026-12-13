@@ -529,7 +529,9 @@ type CellView(cell: Cell, services: Services) =
                     p.Inlines.Add(toggleChip label "▾ hide" p (fun () -> ValueTree.createExpanded services.Values v.handle :> FrameworkElement))
 
                 if v.tabular && kept cell.Tables.ContainsKey then
-                    p.Inlines.Add(toggleChip "⊞ table" "⊟ table" p (fun () -> table v.handle :> FrameworkElement))
+                    // A byte array's table is a hex dump.
+                    let name = if v.typeName = "byte array" || v.typeName = "byte[]" then "hex" else "table"
+                    p.Inlines.Add(toggleChip $"⊞ {name}" $"⊟ {name}" p (fun () -> table v.handle :> FrameworkElement))
 
                 if v.chartable && kept cell.Charts.ContainsKey then
                     p.Inlines.Add(toggleChip "↗ chart" "↘ chart" p (fun () -> chart v.handle :> FrameworkElement))

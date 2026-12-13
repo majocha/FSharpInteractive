@@ -372,7 +372,8 @@ let private run (view: IWpfTextView) (path: string) (span: SnapshotSpan) (debug:
     let snapshot = span.Snapshot
     let first = snapshot.GetLineNumberFromPosition span.Start.Position + 1
     let last = snapshot.GetLineNumberFromPosition(max span.Start.Position (span.End.Position - (if span.Length > 0 then 1 else 0))) + 1
-    let code = span.GetText()
+    // A step of a pipeline (`|> List.map f`) continues the last result.
+    let code = Submission.pipelineStep (span.GetText())
     let origin = Origin(path, first, last)
     let cell = SessionManager.Instance.Execute(code, origin, debug)
 

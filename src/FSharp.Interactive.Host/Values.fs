@@ -553,7 +553,8 @@ let rec describe (registry: Registry) (name: string) (value: obj) (declared: Typ
         handle = (if expandable then registry.Add(value, t) else 0)
         kind = kindName shape
         count = (if isCollection then knownCount value shape else -1)
-        tabular = isCollection && tabularElement (if t.IsArray then t.GetElementType() else elementType t)
+        // A byte array shows as a hex table (offset, bytes, text).
+        tabular = isCollection && (t = typeof<byte[]> || tabularElement (if t.IsArray then t.GetElementType() else elementType t))
         chartable = isCollection && chartElement (if t.IsArray then t.GetElementType() else elementType t)
     }
 
@@ -710,7 +711,24 @@ let private cellText (value: obj) (t: Type) =
     | _ -> preview value t
 
 /// The first `maxRows` items as rows of cells, with columns from the item type.
+/// A hex dump: 16 bytes in a row, with their offset and their ASCII text.
+let private hexTable (bytes: byte[]) (maxRows: int) : TableResult =
+    let rowCount = (bytes.Length + 15) / 16
+
+    let rows =
+        [| for r in 0 .. min rowCount maxRows - 1 do
+               let start = r * 16
+               let chunk = bytes[start .. min (start + 15) (bytes.Length - 1)]
+               let hex = chunk |> Array.map (fun b -> b.ToString "X2") |> String.concat " "
+               let text = chunk |> Array.map (fun b -> if b >= 32uy && b < 127uy then char b else '.') |> String
+               [| start.ToString "X8"; hex; text |] |]
+
+    { columns = [| "Offset"; "Bytes"; "Text" |]; rows = rows; total = rowCount }
+
 let table (value: obj) (t: Type) (maxRows: int) : TableResult =
+  match value with
+  | :? (byte[]) as bytes -> hexTable bytes maxRows
+  | _ ->
     let t = effectiveType value t
     let element = if t.IsArray then t.GetElementType() else elementType t
     let items, more = firstItems (value :?> IEnumerable) maxRows

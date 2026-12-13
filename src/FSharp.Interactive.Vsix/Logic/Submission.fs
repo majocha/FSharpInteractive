@@ -120,6 +120,18 @@ let indentAfter (lineText: string) =
 
 /// Directives that the window does itself: FSI's own versions need a console (#clear) or end
 /// the process as if it failed (#quit).
+/// Code that starts with a pipe, such as one step of a pipeline (`|> List.map f`), continues the last
+/// result: `it |> List.map f`. Other code does not change.
+let pipelineStep (code: string) =
+    let trimmed = code.TrimStart()
+
+    if trimmed.StartsWith("|>", StringComparison.Ordinal)
+       || trimmed.StartsWith("||>", StringComparison.Ordinal)
+       || trimmed.StartsWith("|||>", StringComparison.Ordinal) then
+        "it " + trimmed
+    else
+        code
+
 type LocalDirective =
     | Clear
     | Quit

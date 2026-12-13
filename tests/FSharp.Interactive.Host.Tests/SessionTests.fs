@@ -121,6 +121,27 @@ type SessionTests(fixture: SessionFixture) =
         Assert.Equal("string", v.typeName)
 
     [<Fact>]
+    member _.``a byte array shows as a hex table``() =
+        let r = s.Run "let bytes = System.Text.Encoding.ASCII.GetBytes \"Hello, F# Interactive!\""
+        let v = s.Value(r, "bytes")
+        Assert.True v.tabular
+        let t = wait (s.Table v.handle)
+        Assert.Equal<string[]>([| "Offset"; "Bytes"; "Text" |], t.columns)
+        Assert.Equal(2, t.total)
+        Assert.Equal<string[]>([| "00000000"; "48 65 6C 6C 6F 2C 20 46 23 20 49 6E 74 65 72 61"; "Hello, F# Intera" |], t.rows[0])
+        Assert.Equal<string[]>([| "00000010"; "63 74 69 76 65 21"; "ctive!" |], t.rows[1])
+
+    [<Fact>]
+    member _.``a string that does not end leaves the session working``() =
+        let broken = s.Run "let unfinished = \"abc"
+        Assert.False broken.success
+        let comment = s.Run "(* a comment that does not end"
+        Assert.False comment.success
+        let r = s.Run "let afterBroken = 1 + 1"
+        Assert.True(r.success, sprintf "%A" r)
+        Assert.Equal("2", (s.Value(r, "afterBroken")).text)
+
+    [<Fact>]
     member _.``tables of records``() =
         let r = s.Run "type R = { A: int; B: string }\nlet rs = [ { A = 1; B = \"x\" }; { A = 2; B = \"y\" } ]"
         let rs = s.Value(r, "rs")

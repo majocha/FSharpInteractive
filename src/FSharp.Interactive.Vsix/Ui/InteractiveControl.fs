@@ -566,6 +566,44 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             File.WriteAllText(dialog.FileName, sb.ToString())
             Controls.openDocumentAt dialog.FileName 1 0
 
+    /// The transcript as a notebook (.ipynb) for Polyglot Notebooks or Jupyter, with the outputs.
+    let saveAsNotebook () =
+        let dialog = Microsoft.Win32.SaveFileDialog(Filter = "Notebook (*.ipynb)|*.ipynb", FileName = "Session.ipynb", DefaultExt = ".ipynb")
+
+        match session.WorkingDirectory with
+        | null -> ()
+        | d -> dialog.InitialDirectory <- d
+
+        if dialog.ShowDialog() = Nullable true then
+            let cells =
+                [ for cell in session.Cells do
+                      if cell.State.IsFinished && not (String.IsNullOrWhiteSpace cell.Code) && (Submission.localDirective cell.Code).IsNone then
+                          let result, error =
+                              match cell.Result with
+                              | None -> "", (if cell.State = Cancelled then Some("Cancelled", "The code did not finish.") else None)
+                              | Some r ->
+                                  let echo = Echo.split r.echo |> List.map _.Text |> String.concat Environment.NewLine
+
+                                  let error =
+                                      if not (isNull (box r.error)) then
+                                          Some(r.error.typeName, r.error.message)
+                                      else
+                                          (if isNull r.diagnostics then [||] else r.diagnostics)
+                                          |> Array.tryFind (fun d -> d.severity = Severity.Error)
+                                          |> Option.map (fun d -> $"FS{d.code:D4}", d.message)
+
+                                  echo, error
+
+                          { Notebook.Number = cell.Number
+                            Notebook.Code = cell.Code
+                            Notebook.Origin = (match cell.Origin with null -> null | o -> Echo.origin o.Path o.FirstLine o.LastLine)
+                            Notebook.Output = cell.Output.PlainText
+                            Notebook.Result = result
+                            Notebook.Error = error } ]
+
+            let stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+            File.WriteAllText(dialog.FileName, Notebook.write $"F# Interactive session, {stamp}" cells)
+
     let moreMenu () =
         let menu = ContextMenu(PlacementTarget = moreButton, Placement = PlacementMode.Bottom)
 
@@ -575,6 +613,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             menu.Items.Add i |> ignore
 
         item "Save the session as a script…" saveAsScript
+        item "Save the session as a notebook…" saveAsNotebook
         item "Copy the transcript" copyTranscript
         menu.Items.Add(Separator()) |> ignore
         item "Reset with debugging on" (fun () -> session.Reset(true))
@@ -614,7 +653,8 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         transcriptHost.Child <- viewer
         viewer.ContextMenu <- transcriptMenu ()
 
-        input <- InputEditor.InputEditor(fun code -> session.Execute(code, null, false) |> ignore)
+        // A step of a pipeline (`|> List.sum`) continues the last result.
+        input <- InputEditor.InputEditor(fun code -> session.Execute(Submission.pipelineStep code, null, false) |> ignore)
         editorHost.Content <- input.Control
 
         // The hint line says what is wrong with the input, until it is right.
