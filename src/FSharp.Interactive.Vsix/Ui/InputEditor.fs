@@ -5,10 +5,13 @@ module FSharp.Interactive.Ui.InputEditor
 
 open System
 open System.IO
+open System.Threading
+open System.Threading.Tasks
 open System.Windows
 open System.Windows.Controls
 open System.Windows.Input
 open System.Windows.Media
+open System.Windows.Threading
 
 open Microsoft.VisualStudio
 open Microsoft.VisualStudio.ComponentModelHost
@@ -186,6 +189,61 @@ type InputEditor(onSubmit: string -> unit) =
         with e ->
             Log.exn "input height" e
 
+    // The session checks the input as you type: squiggles, and a summary for the line below.
+    let errors = InputErrorTagger.For view.TextBuffer
+    let errorsChanged = Event<string option>()
+    let checkTimer = DispatcherTimer(Interval = TimeSpan.FromMilliseconds 500.0)
+    let mutable checking: CancellationTokenSource = null
+    let mutable summary: string option = None
+
+    let report (value: string option) =
+        if value <> summary then
+            summary <- value
+            errorsChanged.Trigger value
+
+    let clearErrors () =
+        errors.Clear()
+        report None
+
+    let check () =
+        checkTimer.Stop()
+
+        if not (isNull checking) then
+            checking.Cancel()
+            checking <- null
+
+        let snapshot = view.TextBuffer.CurrentSnapshot
+        let code = snapshot.GetText()
+
+        match Connection.current () with
+        | Some conn when Submission.isComplete code ->
+            let cancel = new CancellationTokenSource()
+            checking <- cancel
+
+            conn
+                .Check({ FSharp.Interactive.Protocol.TextPosition.code = code; line = 0; column = 0 }, cancel.Token)
+                .ContinueWith(
+                    (fun (t: Task<FSharp.Interactive.Protocol.Diagnostic[]>) ->
+                        // Only for the text that was checked: a newer check comes for newer text.
+                        if not cancel.IsCancellationRequested && obj.ReferenceEquals(view.TextBuffer.CurrentSnapshot, snapshot) then
+                            if t.Status = TaskStatus.RanToCompletion then
+                                let shown = Checking.shown code t.Result
+
+                                errors.Set(
+                                    snapshot,
+                                    [ for d in shown do
+                                          let struct (first, last) = Checking.span code d
+                                          first, last, d.severity = FSharp.Interactive.Protocol.Severity.Error, Checking.describe d ]
+                                )
+
+                                report (Checking.summary shown)
+                            elif t.IsFaulted then
+                                Log.write ("check: " + t.Exception.InnerException.Message)),
+                    TaskScheduler.FromCurrentSynchronizationContext()
+                )
+            |> ignore
+        | _ -> clearErrors ()
+
     let caretLine () = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber
     let isPopupOpen () = completion.IsCompletionActive view || quickInfo.IsQuickInfoActive view
 
@@ -262,11 +320,20 @@ type InputEditor(onSubmit: string -> unit) =
         viewAdapter.AddCommandFilter(filter, &next) |> ignore
         filter.Next <- next
 
-        view.TextBuffer.Changed.Add(fun _ ->
+        view.TextBuffer.Changed.Add(fun e ->
             if not settingText then
                 history.StopNavigating()
 
+            if e.After.Length = 0 then
+                checkTimer.Stop()
+                clearErrors ()
+            else
+                checkTimer.Stop()
+                checkTimer.Start()
+
             updateHeight ())
+
+        checkTimer.Tick.Add(fun _ -> check ())
 
         view.LayoutChanged.Add(fun _ -> updateHeight ())
         updateHeight ()
@@ -305,7 +372,18 @@ type InputEditor(onSubmit: string -> unit) =
 
     member _.Submit() = submit true
 
+    /// The first error or warning in the input, and how many more; None when there are none.
+    [<CLIEvent>]
+    member _.ErrorsChanged = errorsChanged.Publish
+
+    /// Checks the input again: the session's bindings changed.
+    member _.Recheck() =
+        if view.TextBuffer.CurrentSnapshot.Length > 0 then
+            check ()
+
     member _.Close() =
+        checkTimer.Stop()
+
         try
             view.Close()
         with _ ->

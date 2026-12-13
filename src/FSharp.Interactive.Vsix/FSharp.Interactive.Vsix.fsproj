@@ -41,6 +41,7 @@
     <Compile Include="Logic\Echo.fs" />
     <Compile Include="Logic\Projects.fs" />
     <Compile Include="Logic\Transcript.fs" />
+    <Compile Include="Logic\Checking.fs" />
     <Compile Include="Log.fs" />
     <Compile Include="Settings.fs" />
     <Compile Include="HostConnection.fs" />
@@ -48,6 +49,7 @@
     <Compile Include="TranscriptStore.fs" />
     <Compile Include="Editor\ContentType.fs" />
     <Compile Include="Editor\Completion.fs" />
+    <Compile Include="Editor\InputErrors.fs" />
     <Compile Include="Ui\Palette.fs" />
     <Compile Include="Ui\Controls.fs" />
     <Compile Include="Ui\Chart.fs" />

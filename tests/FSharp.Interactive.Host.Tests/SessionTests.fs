@@ -107,6 +107,13 @@ type SessionTests(fixture: SessionFixture) =
         Assert.Contains(ds, fun d -> d.code = 1)
 
     [<Fact>]
+    member _.``check knows the session's bindings``() =
+        s.Run "let checkedBinding = 41" |> ignore
+        Assert.Empty(wait (s.Check "checkedBinding + 1"))
+        let ds = wait (s.Check "checkedBinding + \"a\"")
+        Assert.Contains(ds, fun d -> d.severity = "error" && d.startLine = 1)
+
+    [<Fact>]
     member _.``variables list the bindings``() =
         s.Run "let listedVariable = \"v\"" |> ignore
         let vars = wait (s.Variables())

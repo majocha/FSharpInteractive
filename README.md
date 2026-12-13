@@ -36,6 +36,11 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   You can turn this off in the options ("Keep the transcript").
 - An input box that is a real editor: F# colors, completion, Quick Info, smart indent and history (Up and Down).
   Enter runs the input when it is complete. Shift+Enter adds a line.
+- Errors before you run: the session checks the input as you type, with the values and types that it has
+  now. Errors and warnings get squiggles (point at one to read it), and the line below the input names the
+  first one. While the input is unfinished, there are no squiggles.
+
+  ![Squiggles in the input box for a type error and a name that is not defined](docs/images/errors.png)
 - Results in the editor: after Alt+Enter in an `.fsx` file, the result shows at the end of the code.
 
   ![Results at the end of the code in the editor](docs/images/editor.png)

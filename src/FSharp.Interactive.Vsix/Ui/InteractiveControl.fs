@@ -217,6 +217,8 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let editorHost = find "EditorHost" :?> ContentControl
     let sendButton = find "SendButton" :?> Button
     let directoryText = find "Directory" :?> TextBlock
+    let hintsText = find "Hints" :?> TextBlock
+    let hints = hintsText.Text
 
     let document =
         FlowDocument(
@@ -615,6 +617,18 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         input <- InputEditor.InputEditor(fun code -> session.Execute(code, null, false) |> ignore)
         editorHost.Content <- input.Control
 
+        // The hint line says what is wrong with the input, until it is right.
+        input.ErrorsChanged.Add(fun summary ->
+            match summary with
+            | Some text ->
+                hintsText.Text <- text
+                hintsText.ToolTip <- text
+                hintsText.Foreground <- Palette.Error
+            | None ->
+                hintsText.Text <- hints
+                hintsText.ToolTip <- null
+                hintsText.SetResourceReference(TextBlock.ForegroundProperty, "fsi.Dim"))
+
         runButton.Click.Add(fun _ -> input.Submit())
         sendButton.Click.Add(fun _ -> input.Submit())
         stopButton.Click.Add(fun _ -> session.Interrupt())
@@ -658,7 +672,10 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             if session.State = Ready then
                 refreshValues ())
 
-        session.CellCompleted.Add(fun _ -> refreshValues ())
+        session.CellCompleted.Add(fun _ ->
+            refreshValues ()
+            // New bindings: an error about a name that did not exist can be gone.
+            input.Recheck())
 
         viewer.SizeChanged.Add(fun _ -> updatePrintWidth ())
 
