@@ -1,6 +1,7 @@
 # F# Interactive (Modern)
 
 [![Visual Studio Marketplace](https://vsmarketplacebadges.dev/version-short/majocha.FSharpInteractiveModern.svg)](https://marketplace.visualstudio.com/items?itemName=majocha.FSharpInteractiveModern)
+[![User guide](https://img.shields.io/badge/docs-user%20guide-6a1b9a)](https://majocha.github.io/FSharpInteractive/)
 
 A new F# Interactive window for Visual Studio 2026 and later. It is a separate VSIX. It replaces the
 built-in F# Interactive and runs scripts on .NET (not .NET Framework).
