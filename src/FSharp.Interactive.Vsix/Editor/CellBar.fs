@@ -144,7 +144,8 @@ type CellBar(view: IWpfTextView) =
             let line = snapshot.GetLineNumberFromPosition((r.Span.GetStartPoint snapshot).Position)
 
             match ScriptCells.at cells line with
-            | Some i when isNull last[i] || last[i].Cell.Number < r.Cell.Number -> last[i] <- r
+            // On a tie (the same cell), the later record wins: it has the code that ran.
+            | Some i when isNull last[i] || last[i].Cell.Number <= r.Cell.Number -> last[i] <- r
             | _ -> ()
 
         last
@@ -255,21 +256,24 @@ type CellBar(view: IWpfTextView) =
             update ()
         | _ -> ()
 
-    /// The cell that took the place of `old` (notebook mode in the window).
+    /// The cell that took the place of `old` (notebook mode in the window). A run from this
+    /// editor has its own record already; a run from the window takes over the old record.
     member this.Replaced(old: Cell, fresh: Cell) =
         let mutable any = false
+        let ownRun = runs |> Seq.exists (fun r -> obj.ReferenceEquals(r.Cell, fresh))
 
-        for r in runs do
-            if obj.ReferenceEquals(r.Cell, old) then
-                r.Cell <- fresh
-                r.Generation <- -1
-                any <- true
+        if not ownRun then
+            for r in runs do
+                if obj.ReferenceEquals(r.Cell, old) then
+                    r.Cell <- fresh
+                    r.Generation <- -1
+                    any <- true
 
-                fresh.Changed.Add(fun () ->
-                    if r.Generation < 0 && fresh.State.IsFinished then
-                        r.Generation <- generation ()
+                    fresh.Changed.Add(fun () ->
+                        if r.Generation < 0 && fresh.State.IsFinished then
+                            r.Generation <- generation ()
 
-                    view.VisualElement.Dispatcher.BeginInvoke(Action(fun () -> this.Render())) |> ignore)
+                        view.VisualElement.Dispatcher.BeginInvoke(Action(fun () -> this.Render())) |> ignore)
 
         if any then this.Render()
 

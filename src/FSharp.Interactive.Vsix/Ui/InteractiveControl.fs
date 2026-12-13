@@ -51,7 +51,7 @@ let private layout =
           BorderBrush="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolWindowBorderBrushKey}}}}" BorderThickness="0,0,0,1">
     <DockPanel LastChildFill="False">
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-        <Button x:Name="RunButton" AutomationProperties.Name="Run" Style="{{StaticResource ToolButton}}" ToolTip="Run the input (Enter)">
+        <Button x:Name="RunButton" AutomationProperties.Name="Run" Style="{{StaticResource ToolButton}}" ToolTip="Run the input">
           <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Run}}" Width="16" Height="16"/>
         </Button>
         <Button x:Name="StopButton" AutomationProperties.Name="Stop" Style="{{StaticResource ToolButton}}" ToolTip="Stop the running code">
@@ -169,7 +169,7 @@ let private layout =
       </Border>
       <TextBlock x:Name="Prompt" Grid.Row="1" Text="&#x276F;" Margin="10,1,6,0" VerticalAlignment="Top" FontWeight="Bold" Foreground="{{DynamicResource fsi.Accent}}"/>
       <ContentControl x:Name="EditorHost" Grid.Row="1" Grid.Column="1" Focusable="False"/>
-      <Button x:Name="SendButton" AutomationProperties.Name="Send" Grid.Row="1" Grid.Column="2" Style="{{StaticResource ToolButton}}" Margin="4,0,6,0" VerticalAlignment="Top" ToolTip="Run (Enter; Ctrl+Enter runs unfinished code)">
+      <Button x:Name="SendButton" AutomationProperties.Name="Send" Grid.Row="1" Grid.Column="2" Style="{{StaticResource ToolButton}}" Margin="4,0,6,0" VerticalAlignment="Top" ToolTip="Run the input (Ctrl+Enter runs it also when it is not complete)">
         <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.Run}}" Width="16" Height="16"/>
       </Button>
       <DockPanel Grid.Row="2" Grid.ColumnSpan="3" Margin="28,2,8,0">

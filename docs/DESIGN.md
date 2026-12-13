@@ -214,3 +214,25 @@ The input box closes the completion list when a character that cannot be in a na
 ## The window and the debug layout
 
 Visual Studio has one window layout for design and one for debugging. A tool window that is open in one layout is not always in the other, so the window went away when debugging started. `InteractiveToolWindow` gets the frame notices (`IVsWindowFrameNotify3`, through `VSFPROPID_ViewHelper`). A close by the user sends `FRAMESHOW_BeforeWinHidden` and `FRAMESHOW_Hidden`; a change of the layout sends neither. When the debugging UI context changes and the user has the window open, the window shows again (`ShowNoActivate`). In each layout, the window is where the user put it last in that layout.
+
+## Cells in scripts
+
+`Logic/ScriptCells.fs` finds the cells of a script: a line that starts with `// %%` starts a cell (the percent format of Jupytext). The code before the first marker is a cell when it has code. A cell without code (only comments) does not run.
+
+`Editor/CellBar.fs` puts a bar after each marker line, in an adornment layer. The bar keeps a record of each run: a tracking span of the lines that ran, the session cell, the code, and the session generation when it finished. The record of a cell is the record with the highest run number whose span starts in the cell now, so the records follow edits. From the records the bar shows:
+
+- stale: `Notebook.stale` over the run numbers of the cells (in this session only).
+- edited: the code of the cell is not the code of the run.
+- earlier session: the run finished in an earlier generation of the session.
+
+A run counts for a cell only when it is all the code of the cell, also for Alt+Enter on a selection.
+
+Ctrl+Enter (`OPENLINEABOVE`) and Shift+Enter (`RETURN` with Shift) come to the priority command target. It takes them only in an `.fsx` file with cells and with no completion list open, so the keys keep their usual meaning elsewhere.
+
+The package sets `SessionManager.Instance` after Visual Studio can restore editors, so the bar does not keep the session. The package sends the session events to the bars (`CellBar.NotifyReplaced`, `CellBar.NotifySessionChanged`). In notebook mode, a cell runs in the place of its last run (`SessionManager.RunInPlace`). When the window runs a cell again in its place, the record moves to the new cell, except when the run came from the bar, which has its own record.
+
+`finish` in the session calls the handlers of a finished cell in `try`/`with`. A handler that throws must not stop the session, because the session would stay busy.
+
+## The web site
+
+`mkdocs.yml` builds the site from `docs/` with MkDocs Material. `.github/workflows/pages.yml` builds it with `--strict` (a broken link stops the build) and publishes it on GitHub Pages. To try it: `pip install mkdocs-material`, then `mkdocs serve`.

@@ -1,0 +1,69 @@
+# The web site: https://majocha.github.io/FSharpInteractive/ (.github/workflows/pages.yml).
+# Try it on your computer: pip install mkdocs-material, then mkdocs serve.
+site_name: F# Interactive (Modern)
+site_description: A new F# Interactive window for Visual Studio 2026
+site_url: https://majocha.github.io/FSharpInteractive/
+repo_url: https://github.com/majocha/FSharpInteractive
+repo_name: majocha/FSharpInteractive
+edit_uri: edit/main/docs/
+docs_dir: docs
+
+theme:
+  name: material
+  icon:
+    logo: material/console-line
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep purple
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Dark theme
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep purple
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Light theme
+  features:
+    - navigation.sections
+    - navigation.footer
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+nav:
+  - Home: index.md
+  - Guide:
+      - Getting started: guide/getting-started.md
+      - The window: guide/window.md
+      - The input box: guide/input-box.md
+      - Code from the editor: guide/sending-code.md
+      - Cells in scripts: guide/script-cells.md
+      - Notebook mode: guide/notebook-mode.md
+      - Debugging: guide/debugging.md
+      - Projects and packages: guide/projects-and-packages.md
+      - Sessions: guide/sessions.md
+  - Reference:
+      - Settings: guide/settings.md
+      - Keys: guide/keyboard.md
+      - Problems and logs: guide/troubleshooting.md
+  - Contributors:
+      - Design: DESIGN.md
+      - Ideas from the issues: ISSUES.md
+
+not_in_nav: |
+  guide/README.md

@@ -5,6 +5,9 @@
 A new F# Interactive window for Visual Studio 2026 and later. It is a separate VSIX. It replaces the
 built-in F# Interactive and runs scripts on .NET (not .NET Framework).
 
+**The user guide: [majocha.github.io/FSharpInteractive](https://majocha.github.io/FSharpInteractive/)**
+(also in [docs/guide](docs/guide/README.md)).
+
 ![The F# Interactive window with cells, a table and the Values panel](docs/images/window.png)
 
 ## Install
@@ -57,6 +60,14 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   A live value cannot go to a new process, so **Run all again** runs the cells that succeeded again,
   in order, to make the values again. A cell keeps its link to the source when the file still has its code.
   You can turn this off in the options ("Keep the transcript").
+- Cells in scripts: a `// %%` line in an `.fsx` file starts a cell (the percent format of Jupytext and
+  VS Code). Ctrl+Enter runs the cell at the caret, and Shift+Enter runs it and goes to the next cell.
+  A bar on each `// %%` line has **Run**, **Run to here** and **Debug**, and the state of the last run:
+  the run number, the time, and the marks **stale** (a cell above ran after it), **edited** (the code
+  changed after the run) and **earlier session** (a reset after the run).
+  See [Cells in scripts](https://majocha.github.io/FSharpInteractive/guide/script-cells/).
+
+  ![Cells in a script, with run numbers and stale marks](docs/images/script-cells.png)
 - Notebook mode (the **Notebook** button): a cell runs again in its place, not as a new cell at the end, and
   its number changes to the new run number. **Edit** puts a cell's code in the input box with a banner; run it,
   and the cell changes in its place (Esc cancels). The **⋯** menu of a cell has **Run to here** (the cells from

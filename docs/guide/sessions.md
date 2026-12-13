@@ -1,0 +1,52 @@
+# Sessions
+
+The session is a separate .NET process. It runs your code and keeps its values. If your code stops the
+process, Visual Studio continues to work, and the next code starts a new session.
+
+## Stop code
+
+Click **Stop** on the toolbar, or click **Stop** on the running cell. The session stops the code and keeps
+its values.
+
+## Reset
+
+Click **Reset** on the toolbar. The session ends, and a new session starts. All the values go away.
+
+Reset is fast: a spare session process starts in the background and waits. So Reset takes less than a
+second. The spare process uses memory. To stop the spare process, turn off "Fast Reset" in the
+[settings](settings.md).
+
+After a Reset, the [script cells](script-cells.md) show **earlier session**, because their values are not
+in the new session.
+
+## The startup script
+
+The startup script runs when a session starts. Set its path in "Startup script" in the
+[settings](settings.md). Environment variables in the path expand, for example `%USERPROFILE%\init.fsx`.
+
+## Session options
+
+"More F# Interactive options" adds options as on the `dotnet fsi` command line. For example:
+
+```text
+--langversion:preview --define:INTERACTIVE
+```
+
+The options apply to the next session. To use them now, click Reset.
+
+## The working folder
+
+The working folder of the session is the folder of the script that the code came from. For code from the
+input box, it is the folder of the last script. The line under the input box shows the folder.
+
+## Console input
+
+When code reads from the console (for example `Console.ReadLine()`), the cell shows an input field. Type
+the text, and press Enter.
+
+## WinForms
+
+The session references WinForms. A window that a cell shows stays open, and it answers between cells.
+
+WPF does not work in the session yet, because of a limit in the F# compiler. The window tells you when
+code uses WPF.

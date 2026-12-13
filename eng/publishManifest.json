@@ -10,7 +10,8 @@
     { "pathOnDisk": "../docs/images/editor.png", "targetPath": "docs/images/editor.png" },
     { "pathOnDisk": "../docs/images/errors.png", "targetPath": "docs/images/errors.png" },
     { "pathOnDisk": "../docs/images/chart.png", "targetPath": "docs/images/chart.png" },
-    { "pathOnDisk": "../docs/images/debug.png", "targetPath": "docs/images/debug.png" }
+    { "pathOnDisk": "../docs/images/debug.png", "targetPath": "docs/images/debug.png" },
+    { "pathOnDisk": "../docs/images/script-cells.png", "targetPath": "docs/images/script-cells.png" }
   ],
   "priceCategory": "free",
   "publisher": "majocha",
