@@ -1,5 +1,7 @@
 # F# Interactive (Modern)
 
+[![Visual Studio Marketplace](https://vsmarketplacebadges.dev/version-short/majocha.FSharpInteractiveModern.svg)](https://marketplace.visualstudio.com/items?itemName=majocha.FSharpInteractiveModern)
+
 A new F# Interactive window for Visual Studio 2026 and later. It is a separate VSIX. It replaces the
 built-in F# Interactive and runs scripts on .NET (not .NET Framework).
 
@@ -7,14 +9,18 @@ built-in F# Interactive and runs scripts on .NET (not .NET Framework).
 
 ## Install
 
-Get the latest build from the [Open VSIX Gallery](https://www.vsixgallery.com/extension/FSharp.Interactive.Modern.8c4e2a71-5f3b-4d9e-a6c0-1b2d3e4f5a60).
-Each push to `main` publishes a new build there. From version 0.1.20, the extension adds this gallery's feed
+- **Releases:** install [F# Interactive (Modern) from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=majocha.FSharpInteractiveModern),
+  or in Visual Studio from Extensions > Manage Extensions (search for "F# Interactive (Modern)").
+  Visual Studio updates it when a new release comes out.
+- **The latest build:** get it from the [Open VSIX Gallery](https://www.vsixgallery.com/extension/FSharp.Interactive.Modern.8c4e2a71-5f3b-4d9e-a6c0-1b2d3e4f5a60).
+
+Each push to `main` publishes a new build on the Open VSIX Gallery. From version 0.1.20, the extension adds this gallery's feed
 to Visual Studio, and Visual Studio finds the updates (Extensions > Manage Extensions > Updates). For an
 earlier version, install the latest build once by hand, or add
 `https://www.vsixgallery.com/feed/extension/FSharp.Interactive.Modern.8c4e2a71-5f3b-4d9e-a6c0-1b2d3e4f5a60`
 in Tools > Options > Environment > Extensions > Additional Extension Galleries.
 
-Releases go to the Visual Studio Marketplace and to
+Releases go to the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=majocha.FSharpInteractiveModern) and to
 [GitHub releases](https://github.com/majocha/FSharpInteractive/releases). The Marketplace build does not add the
 gallery feed: it gets only releases. To make a release, run the Release workflow in the Actions tab. It publishes with
 Marketplace Trusted Publishing, so no token is kept in the repository. The top of
