@@ -9,6 +9,7 @@
 module internal FSharp.Interactive.Host.Session
 
 open System
+open System.Text.RegularExpressions
 open System.Collections.Concurrent
 open System.Collections.Generic
 open System.Diagnostics
@@ -279,6 +280,16 @@ let private directives =
 // The session
 //-------------------------------------------------------------------------------------------------
 
+
+/// #help ends with "See 'dotnet FSharp.Interactive.Host --help' for options": not something a user
+/// of the window can run. The window has a setting for the options instead.
+let private helpText (text: string) =
+    Regex.Replace(
+        text,
+        @"See '[^'\r\n]*--help' for options",
+        "Options: Tools > Options > Languages > F# > F# Interactive (Modern) > More F# Interactive options"
+    )
+
 type private Job = unit -> unit
 
 /// A thread with a queue: jobs run one at a time, in order.
@@ -507,7 +518,7 @@ type HostSession(arguments: string[], output: OutputChannel) =
             cancelled = cancelled
             diagnostics = ds
             error = error
-            echo = echo.Take()
+            echo = helpText (echo.Take())
             values = values
             elapsedMilliseconds = watch.Elapsed.TotalMilliseconds
             workingDirectory = Directory.GetCurrentDirectory()

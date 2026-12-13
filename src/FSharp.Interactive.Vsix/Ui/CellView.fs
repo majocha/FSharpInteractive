@@ -459,7 +459,10 @@ type CellView(cell: Cell, services: Services) =
 
         for item in Echo.split r.echo do
             let p = Paragraph(Margin = Thickness(0.0, 3.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0), FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize)
-            p.Inlines.AddRange(Controls.codeInlines item.Text)
+            match Echo.kind item.Text with
+            | Echo.Code -> p.Inlines.AddRange(Controls.codeInlines item.Text)
+            | Echo.Note -> p.Inlines.Add(Run(item.Text, Foreground = Palette.Dim))
+            | Echo.Prose -> p.Inlines.Add(Run(item.Text))
             resultSection.Blocks.Add p
 
             match values |> Array.tryFind (fun v -> v.name = item.ValueName) with

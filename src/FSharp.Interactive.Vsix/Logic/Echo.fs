@@ -41,6 +41,23 @@ let split (echo: string) : EchoItem list =
                     { Text = text; ValueName = (if m.Success then m.Groups[1].Value.Trim('`') else null) }
         ]
 
+/// How the window shows an echo item.
+type EchoKind =
+    /// A declaration (`val x: int = 1`, `type T = ...`): colored as F#.
+    | Code
+    /// `#time` lines ("Real: ...") and FSI notes ("--> ..."): dimmed.
+    | Note
+    /// Other text, as `#help` prints: plain, because colors would mark its words as keywords.
+    | Prose
+
+let private codePattern =
+    Regex(@"^(\[<|(val|type|module|namespace|exception|and|member|static|abstract|override|new|inherit|interface)\b)", RegexOptions.Compiled)
+
+let kind (text: string) =
+    if text.StartsWith("-->", StringComparison.Ordinal) || text.StartsWith("Real: ", StringComparison.Ordinal) then Note
+    elif codePattern.IsMatch text then Code
+    else Prose
+
 /// "12 ms", "1.3 s", "2 min 5 s".
 let elapsed (milliseconds: float) =
     if milliseconds < 1.0 then "<1 ms"

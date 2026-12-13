@@ -7,6 +7,7 @@ open System.Threading
 open System.Threading.Tasks
 
 open FSharp.Interactive.Protocol
+open FSharp.Interactive.Logic
 open FSharp.Interactive.Logic.Terminal
 open FSharp.Interactive.HostConnection
 
@@ -332,6 +333,42 @@ type SessionManager(ui: SynchronizationContext) =
 
     member private this.RunNext() =
         match state, connection with
+        | Ready, Some conn when queue.Count > 0 && (Submission.localDirective (queue.Peek().Code)).IsSome ->
+            let cell = queue.Dequeue()
+            cell.Started <- DateTime.Now
+
+            cell.Result <-
+                Some
+                    {
+                        success = true
+                        cancelled = false
+                        diagnostics = [||]
+                        error = Unchecked.defaultof<_>
+                        echo = ""
+                        values = [||]
+                        elapsedMilliseconds = 0.0
+                        workingDirectory = workingDirectory
+                        outputSequence = 0L
+                    }
+
+            match Submission.localDirective cell.Code with
+            | Some Submission.Quit ->
+                cell.Output.Write("The session ended.", false)
+                finish cell Succeeded
+                generation <- generation + 1
+                conn.Kill()
+                connection <- None
+                info <- None
+                setState Stopped
+                notice Info "Session ended. It starts again with the next code you run." ""
+
+                if queue.Count > 0 then
+                    this.StartCore()
+            | _ ->
+                finish cell Succeeded
+                this.Clear()
+                this.RunNext()
+
         | Ready, Some conn when queue.Count > 0 ->
             let cell = queue.Dequeue()
             let gen = generation

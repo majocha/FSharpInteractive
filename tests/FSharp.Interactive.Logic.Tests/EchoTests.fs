@@ -75,3 +75,14 @@ let ``summary marks more lines and truncates long lines`` () =
     Assert.Equal("let f () = \u2026", summary 40 "let f () =\r\n    1")
     Assert.Equal("hello wor\u2026", summary 10 "hello world, long")
     Assert.Equal("0123456789", summary 10 "0123456789")
+
+[<Fact>]
+let ``kind colors declarations only`` () =
+    Assert.Equal(EchoKind.Code, kind "val x: int = 1")
+    Assert.Equal(EchoKind.Code, kind "type Person =")
+    Assert.Equal(EchoKind.Code, kind "[<Struct>]")
+    Assert.Equal(EchoKind.Note, kind "Real: 00:00:00.006, CPU: 00:00:00.000, GC gen0: 0, gen1: 0, gen2: 0")
+    Assert.Equal(EchoKind.Note, kind "--> Timing now on")
+    Assert.Equal(EchoKind.Prose, kind "Builds a new collection whose elements are the results of applying")
+    Assert.Equal(EchoKind.Prose, kind "Description:")
+    Assert.Equal(EchoKind.Prose, kind "valid: not a declaration")

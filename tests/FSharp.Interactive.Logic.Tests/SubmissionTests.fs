@@ -96,3 +96,12 @@ let ``indentAfter keeps the indentation otherwise`` () =
     Assert.Equal(4, indentAfter "    x + 1")
     Assert.Equal(4, indentAfter "    ")
     Assert.Equal(0, indentAfter "")
+
+[<Fact>]
+let ``localDirective finds clear, quit and exit`` () =
+    Assert.Equal(Some Clear, localDirective "#clear")
+    Assert.Equal(Some Clear, localDirective "  #clear;;  ")
+    Assert.Equal(Some Quit, localDirective "#quit;;")
+    Assert.Equal(Some Quit, localDirective "#exit")
+    Assert.Equal(None, localDirective "#clear\nlet x = 1")
+    Assert.Equal(None, localDirective "#help")

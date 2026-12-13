@@ -117,3 +117,17 @@ let indentAfter (lineText: string) =
             | _ -> false
 
         if opens then indent + 4 else indent
+
+/// Directives that the window does itself: FSI's own versions need a console (#clear) or end
+/// the process as if it failed (#quit).
+type LocalDirective =
+    | Clear
+    | Quit
+
+/// The directive when the whole submission is `#clear`, `#quit` or `#exit` (with or without `;;`).
+let localDirective (text: string) =
+    match (stripDoubleSemicolon text).Trim() with
+    | "#clear" -> Some Clear
+    | "#quit"
+    | "#exit" -> Some Quit
+    | _ -> None

@@ -38,6 +38,8 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 
 - The old commands go to this window. Alt+Enter, Alt+' and Debug In Interactive go here from F# editors.
   Ctrl+Alt+F, Stop and Reset go here from anywhere. A setting turns this off.
+- `#clear` clears the transcript, and `#quit` ends the session (the next code starts a new one).
+  `#help` text shows as plain text, and timing lines (`#time`) are dimmed.
 - `FSharpInteractive.Evaluate <code>` in the Command Window (`alias fsi FSharpInteractive.Evaluate`).
 - Buttons have accessible names for screen readers.
 - Settings in Tools > Options > Languages > F# > F# Interactive (Modern).
