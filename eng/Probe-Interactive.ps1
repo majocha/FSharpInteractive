@@ -34,6 +34,7 @@
     clearbp       delete all breakpoints
     attached      say how many processes the debugger has
     detach        detach the debugger from all processes
+    caret:N       move the caret to line N of the script (runs nothing)
     float:WxH     float the F# Interactive window at that size (dock puts it back)
     mouse:XxY     put the mouse pointer at (X, Y) of the floating window, as in its screenshot
     drag:AxB-CxD  drag with the left button from (A, B) to (C, D) of the floating window
@@ -270,6 +271,7 @@ foreach ($step in $Steps) {
         '^debug:(\d+)-(\d+)$' { Select-Lines ([int]$Matches[1]) ([int]$Matches[2]); Invoke-Command $interactiveCmdSet 0x01 }
         '^script$' { $script:document.Activate(); Invoke-Command $ourCmdSet 0x0103 }
         '^detach$' { $dte.Debugger.DetachAll() }
+        '^caret:(\d+)$' { Select-Lines ([int]$Matches[1]) 0 }
         '^reset$' { Invoke-Command $stdCmds11 0x1B }
         '^stop$' { Invoke-Command $stdCmds11 0x1A }
         '^clear$' { Invoke-Command $ourCmdSet 0x0107 }
@@ -450,7 +452,6 @@ foreach ($step in $Steps) {
             $count = $dte.Debugger.DebuggedProcesses.Count
             Write-Host "  debugged processes: $count, mode $($dte.Debugger.CurrentMode)"
         }
-        '^detach$' { $dte.Debugger.DetachAll() }
         '^closebuiltin$' {
             try {
                 $builtIn = $dte.Windows.Item('{dee22b65-9761-4a26-8fb2-759b971d6dfc}')

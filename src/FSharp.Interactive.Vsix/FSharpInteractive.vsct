@@ -79,6 +79,70 @@
         </Strings>
       </Button>
 
+      <!-- Cells in scripts (// %% lines): only in .fsx files with cells, except Add Cell Marker. -->
+      <Button guid="guidFSharpInteractiveCmdSet" id="RunCell" priority="0x0110" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Run"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Run Cell</ButtonText>
+          <CanonicalName>.FSharpInteractive.RunCell</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.RunCell</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="RunCellsToHere" priority="0x0111" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Run Cells to Here</ButtonText>
+          <CanonicalName>.FSharpInteractive.RunCellsToHere</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.RunCellsToHere</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="RunAllCells" priority="0x0112" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Run All Cells</ButtonText>
+          <CanonicalName>.FSharpInteractive.RunAllCells</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.RunAllCells</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="DebugCell" priority="0x0113" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <Icon guid="ImageCatalogGuid" id="DebugSelection"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Debug Cell</ButtonText>
+          <CanonicalName>.FSharpInteractive.DebugCell</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.DebugCell</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="AddCellMarker" priority="0x0114" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>Add Cell Marker (// %%)</ButtonText>
+          <CanonicalName>.FSharpInteractive.AddCellMarker</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.AddCellMarker</LocCanonicalName>
+        </Strings>
+      </Button>
+      <!-- No menu: Shift+Enter in a script with cells. -->
+      <Button guid="guidFSharpInteractiveCmdSet" id="RunCellAndNext" priority="0x0204" type="Button">
+        <CommandFlag>CommandWellOnly</CommandFlag>
+        <Strings>
+          <ButtonText>Run Cell and Go to the Next</ButtonText>
+          <CanonicalName>.FSharpInteractive.RunCellAndNext</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.RunCellAndNext</LocCanonicalName>
+        </Strings>
+      </Button>
       <!-- No menu: for key bindings (Tools > Options > Keyboard). -->
       <Button guid="guidFSharpInteractiveCmdSet" id="Reset" priority="0x0200" type="Button">
         <CommandFlag>CommandWellOnly</CommandFlag>
@@ -144,6 +208,12 @@
       <IDSymbol name="Evaluate" value="0x0108"/>
       <IDSymbol name="LoadProject" value="0x0109"/>
       <IDSymbol name="ProjectGroup" value="0x1001"/>
+      <IDSymbol name="RunCell" value="0x010A"/>
+      <IDSymbol name="RunCellAndNext" value="0x010B"/>
+      <IDSymbol name="RunCellsToHere" value="0x010C"/>
+      <IDSymbol name="RunAllCells" value="0x010D"/>
+      <IDSymbol name="AddCellMarker" value="0x010E"/>
+      <IDSymbol name="DebugCell" value="0x010F"/>
     </GuidSymbol>
   </Symbols>
 </CommandTable>

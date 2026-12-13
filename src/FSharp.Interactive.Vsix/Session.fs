@@ -169,9 +169,16 @@ type SessionManager(ui: SynchronizationContext) =
             cell.Input.TrySetResult null |> ignore
             cell.Input <- null
 
-        cell.NotifyChanged()
-        cellCompleted.Trigger cell
-        transcriptChanged.Trigger()
+        // A handler that throws must not stop the session: it would stay busy.
+        let safely (name: string) (f: unit -> unit) =
+            try
+                f ()
+            with e ->
+                Log.exn $"cell {name} handler" e
+
+        safely "changed" cell.NotifyChanged
+        safely "completed" (fun () -> cellCompleted.Trigger cell)
+        safely "transcript" transcriptChanged.Trigger
 
         // Run to here stops at the first cell that fails, as a notebook does.
         if cellState = Failed && cell.Batch > 0 && queue.Count > 0 then
@@ -606,6 +613,11 @@ type SessionManager(ui: SynchronizationContext) =
 
                 if not (isNull fresh) then
                     fresh.Batch <- batch
+
+    /// A new batch: the cells that have it stop running when one of them fails.
+    member _.NewBatch() =
+        batch <- batch + 1
+        batch
 
     /// Removes a finished cell from the transcript.
     member _.Delete(cell: Cell) =

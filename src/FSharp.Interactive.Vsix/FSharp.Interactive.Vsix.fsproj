@@ -46,6 +46,7 @@
     <Compile Include="Logic\Hints.fs" />
     <Compile Include="Logic\TextSearch.fs" />
     <Compile Include="Logic\Drop.fs" />
+    <Compile Include="Logic\ScriptCells.fs" />
     <Compile Include="Log.fs" />
     <Compile Include="Settings.fs" />
     <Compile Include="HostConnection.fs" />
@@ -64,6 +65,7 @@
     <Compile Include="Ui\InteractiveControl.fs" />
     <Compile Include="Ui\ToolWindow.fs" />
     <Compile Include="Editor\InlineResults.fs" />
+    <Compile Include="Editor\CellBar.fs" />
     <Compile Include="Commands.fs" />
     <Compile Include="Package.fs" />
   </ItemGroup>

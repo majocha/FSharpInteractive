@@ -65,6 +65,20 @@
       "description": "A second session process starts in the background and waits, so Reset takes less than a second. It uses more memory.",
       "order": 7
     },
+    "languages.fsharp.modernInteractive.scriptCells": {
+      "type": "boolean",
+      "default": true,
+      "title": "Cells in scripts",
+      "description": "In an .fsx file, a line that starts with // %% starts a cell. A bar on that line runs the cell, runs the cells to it, and shows the state of its last run.",
+      "order": 8
+    },
+    "languages.fsharp.modernInteractive.scriptCellKeys": {
+      "type": "boolean",
+      "default": true,
+      "title": "Ctrl+Enter and Shift+Enter run cells",
+      "description": "In an .fsx file with cells: Ctrl+Enter runs the cell at the caret, and Shift+Enter runs it and goes to the next cell. In files without cells, the keys do what they usually do.",
+      "order": 9
+    },
     "languages.fsharp.modernInteractive.scriptDebugging": {
       "type": "boolean",
       "default": true,

@@ -11,6 +11,7 @@ open System.Threading.Tasks
 open Microsoft.VisualStudio
 open Microsoft.VisualStudio.ComponentModelHost
 open Microsoft.VisualStudio.Editor
+open Microsoft.VisualStudio.Language.Intellisense.AsyncCompletion
 open Microsoft.VisualStudio.OLE.Interop
 open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.Shell.Interop
@@ -55,6 +56,25 @@ module Ids =
 
     [<Literal>]
     let LoadProject = 0x0109
+
+    // Cells in scripts.
+    [<Literal>]
+    let RunCell = 0x010A
+
+    [<Literal>]
+    let RunCellAndNext = 0x010B
+
+    [<Literal>]
+    let RunCellsToHere = 0x010C
+
+    [<Literal>]
+    let RunAllCells = 0x010D
+
+    [<Literal>]
+    let AddCellMarker = 0x010E
+
+    [<Literal>]
+    let DebugCell = 0x010F
 
     // The commands of the built-in F# Interactive.
     let VsStd11 = Guid("D63DB1F0-404E-4B21-9648-CA8D99245EC3")
@@ -381,6 +401,10 @@ let private run (view: IWpfTextView) (path: string) (span: SnapshotSpan) (debug:
     | null -> ()
     | results -> results.Sent(cell, span)
 
+    match CellBar.TryGet view with
+    | null -> ()
+    | bar -> bar.Sent(cell, span)
+
     cell
 
 /// Sends code from the active F# editor to the session.
@@ -400,44 +424,160 @@ let send (mode: SendMode) =
 /// Debug in F# Interactive: saves the file (so the debugger trusts its symbols), attaches the
 /// debugger, waits until it is attached, stops on the first line unless a breakpoint is already
 /// in the code, then runs it.
+let private debugSpan (view: IWpfTextView) (path: string) (span: SnapshotSpan) =
+    match span with
+    | span when not (String.IsNullOrWhiteSpace(span.GetText())) ->
+        saveDocument path
+        showWindow false |> ignore
+        let tracking = span.Snapshot.CreateTrackingSpan(span.Span, SpanTrackingMode.EdgeInclusive)
+
+        task {
+            let! attached = attachDebugger ()
+
+            if not attached then
+                VsShellUtilities.ShowMessageBox(
+                    ServiceProvider.GlobalProvider,
+                    "The debugger could not attach to the F# Interactive session. The F# Interactive log has details.",
+                    "F# Interactive",
+                    OLEMSGICON.OLEMSGICON_WARNING,
+                    OLEMSGBUTTON.OLEMSGBUTTON_OK,
+                    OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST
+                )
+                |> ignore
+            else
+                let span = tracking.GetSpan view.TextSnapshot
+                let snapshot = span.Snapshot
+                let lines = [| for l in snapshot.Lines -> l.GetText() |]
+                let first = snapshot.GetLineNumberFromPosition span.Start.Position
+                let last = snapshot.GetLineNumberFromPosition(max span.Start.Position (span.End.Position - 1))
+                let codeLine = if String.IsNullOrWhiteSpace lines[first] then Blocks.nextCodeLine lines first else first
+                let removeWhenDone =
+                    if hasBreakpoint path (first + 1) (last + 1) then ignore
+                    else temporaryBreakpoint path (codeLine + 1)
+
+                run view path span true |> removeWhenDone
+        }
+        |> ignore
+    | _ -> ()
+
 let debug (mode: SendMode) =
     match activeFSharpView () with
     | None -> ()
     | Some(view, path) ->
         match sendSpan view mode with
-        | Some(span, _) when not (String.IsNullOrWhiteSpace(span.GetText())) ->
-            saveDocument path
-            showWindow false |> ignore
-            let tracking = span.Snapshot.CreateTrackingSpan(span.Span, SpanTrackingMode.EdgeInclusive)
+        | Some(span, _) -> debugSpan view path span
+        | None -> ()
 
-            task {
-                let! attached = attachDebugger ()
+//-------------------------------------------------------------------------------------------------
+// Cells in scripts
+//-------------------------------------------------------------------------------------------------
 
-                if not attached then
-                    VsShellUtilities.ShowMessageBox(
-                        ServiceProvider.GlobalProvider,
-                        "The debugger could not attach to the F# Interactive session. The F# Interactive log has details.",
-                        "F# Interactive",
-                        OLEMSGICON.OLEMSGICON_WARNING,
-                        OLEMSGBUTTON.OLEMSGBUTTON_OK,
-                        OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST
-                    )
-                    |> ignore
-                else
-                    let span = tracking.GetSpan view.TextSnapshot
-                    let snapshot = span.Snapshot
-                    let lines = [| for l in snapshot.Lines -> l.GetText() |]
-                    let first = snapshot.GetLineNumberFromPosition span.Start.Position
-                    let last = snapshot.GetLineNumberFromPosition(max span.Start.Position (span.End.Position - 1))
-                    let codeLine = if String.IsNullOrWhiteSpace lines[first] then Blocks.nextCodeLine lines first else first
-                    let removeWhenDone =
-                        if hasBreakpoint path (first + 1) (last + 1) then ignore
-                        else temporaryBreakpoint path (codeLine + 1)
+/// Runs cells of the script in `view`: `index` is the cell (None: the cell at the caret). In
+/// notebook mode, a cell that ran before runs in the place of its last run in the window.
+let runCells (view: IWpfTextView) (path: string) (kind: CellRun) (index: int option) =
+    match CellBar.TryGet view with
+    | null -> ()
+    | bar ->
+        let lines, cells = bar.Current
+        let caretLine = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber
 
-                    run view path span true |> removeWhenDone
-            }
-            |> ignore
-        | _ -> ()
+        match index |> Option.orElse (ScriptCells.at cells caretLine) with
+        | None -> ()
+        | Some i ->
+            match kind with
+            | Debug -> if ScriptCells.hasCode lines cells[i] then debugSpan view path (bar.SpanOf cells[i])
+            | _ ->
+                let targets =
+                    match kind with
+                    | ToHere -> [ 0..i ]
+                    | All -> [ 0 .. cells.Length - 1 ]
+                    | _ -> [ i ]
+                    |> List.filter (fun k -> ScriptCells.hasCode lines cells[k])
+
+                if not targets.IsEmpty then
+                    showWindow false |> ignore
+                    let session = SessionManager.Instance
+                    let batch = if targets.Length > 1 then session.NewBatch() else 0
+
+                    for k in targets do
+                        let c = cells[k]
+                        let span = bar.SpanOf c
+                        let code = span.GetText()
+                        let origin = Origin(path, c.First + 1, c.Last + 1)
+
+                        let inPlace =
+                            match bar.Previous k with
+                            | previous when session.Notebook && not (isNull previous) && Seq.contains previous session.Cells ->
+                                session.RunInPlace(previous, code, origin)
+                            | _ -> null
+
+                        let cell = if isNull inPlace then session.Execute(code, origin, false) else inPlace
+                        cell.Batch <- batch
+
+                        match InlineResults.TryGet view with
+                        | null -> ()
+                        | results -> results.Sent(cell, span)
+
+                        bar.Sent(cell, span)
+
+                if kind = OneAndNext then
+                    let snapshot = view.TextSnapshot
+
+                    let line =
+                        match ScriptCells.nextLine lines cells i with
+                        | Some line -> snapshot.GetLineFromLineNumber(min line (snapshot.LineCount - 1))
+                        | None -> snapshot.GetLineFromLineNumber(max cells[i].Last cells[i].Start)
+
+                    view.Caret.MoveTo line.End |> ignore
+                    view.Selection.Clear()
+                    view.Caret.EnsureVisible()
+
+/// The cells of the active editor's script, if it is an .fsx file with cells.
+let private activeScriptWithCells () =
+    match activeFSharpView () with
+    | Some(view, path) when Settings.current.ScriptCells && path.EndsWith(".fsx", StringComparison.OrdinalIgnoreCase) ->
+        match CellBar.TryGet view with
+        | null -> None
+        | bar ->
+            let _, cells = bar.Current
+            if cells.IsEmpty then None else Some(view, path)
+    | _ -> None
+
+let private runActiveCells (kind: CellRun) =
+    match activeScriptWithCells () with
+    | Some(view, path) -> runCells view path kind None
+    | None -> ()
+
+/// Adds a `// %%` line above the caret line (in a blank line: makes it the marker).
+let private addCellMarker () =
+    match activeFSharpView () with
+    | Some(view, _) ->
+        let line = view.Caret.Position.BufferPosition.GetContainingLine()
+        let newLine = match line.GetLineBreakText() with "" -> Environment.NewLine | b -> b
+
+        if String.IsNullOrWhiteSpace(line.GetText()) then
+            view.TextBuffer.Replace(line.Extent.Span, "// %%") |> ignore
+        else
+            view.TextBuffer.Insert(line.Start.Position, "// %%" + newLine) |> ignore
+    | None -> ()
+
+/// Ctrl+Enter (Edit.LineOpenAbove) and Shift+Enter (Edit.BreakLine) in an .fsx file with cells,
+/// when no completion list is open.
+let private cellKey (group: Guid) (id: uint32) : CellRun option =
+    if group <> VSConstants.VSStd2K || not Settings.current.ScriptCellKeys then
+        None
+    else
+        let modifiers = System.Windows.Input.Keyboard.Modifiers
+        let ctrlEnter = id = uint32 VSConstants.VSStd2KCmdID.OPENLINEABOVE && modifiers = System.Windows.Input.ModifierKeys.Control
+        let shiftEnter = id = uint32 VSConstants.VSStd2KCmdID.RETURN && modifiers = System.Windows.Input.ModifierKeys.Shift
+
+        if not (ctrlEnter || shiftEnter) then
+            None
+        else
+            match activeScriptWithCells () with
+            | Some(view, _) when not (componentModel().GetService<IAsyncCompletionBroker>().IsCompletionActive view) ->
+                Some(if ctrlEnter then One else OneAndNext)
+            | _ -> None
 
 //-------------------------------------------------------------------------------------------------
 // Commands
@@ -689,13 +829,21 @@ type private PriorityTarget() =
 
     interface IOleCommandTarget with
         member _.QueryStatus(pguidCmdGroup: byref<Guid>, cCmds: uint32, prgCmds: OLECMD[], _pCmdText: nativeint) =
-            if isOurs pguidCmdGroup && cCmds > 0u && handles pguidCmdGroup prgCmds[0].cmdID then
+            if cCmds > 0u && (cellKey pguidCmdGroup prgCmds[0].cmdID).IsSome then
+                prgCmds[0].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
+                VSConstants.S_OK
+            elif isOurs pguidCmdGroup && cCmds > 0u && handles pguidCmdGroup prgCmds[0].cmdID then
                 prgCmds[0].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
                 VSConstants.S_OK
             else
                 int Constants.OLECMDERR_E_NOTSUPPORTED
 
         member _.Exec(pguidCmdGroup: byref<Guid>, nCmdID: uint32, _nCmdexecopt: uint32, _pvaIn: nativeint, _pvaOut: nativeint) =
+            match cellKey pguidCmdGroup nCmdID with
+            | Some kind ->
+                (try runActiveCells kind with e -> Log.exn "cell key" e)
+                VSConstants.S_OK
+            | None ->
             if isOurs pguidCmdGroup && handles pguidCmdGroup nCmdID then
                 try
                     let group = pguidCmdGroup
@@ -761,6 +909,17 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
     addCommand service Ids.SendLine (fun () -> send Line) (Some notTakenOver)
     addCommand service Ids.RunScript (fun () -> send File) (Some inScript)
     addCommand service Ids.DebugInInteractive (fun () -> debug Selection) (Some notTakenOver)
+    let withCells (command: OleMenuCommand) =
+        let visible = (activeScriptWithCells ()).IsSome
+        command.Visible <- visible
+        command.Enabled <- visible
+
+    addCommand service Ids.RunCell (fun () -> runActiveCells One) (Some withCells)
+    addCommand service Ids.RunCellAndNext (fun () -> runActiveCells OneAndNext) (Some withCells)
+    addCommand service Ids.RunCellsToHere (fun () -> runActiveCells ToHere) (Some withCells)
+    addCommand service Ids.RunAllCells (fun () -> runActiveCells All) (Some withCells)
+    addCommand service Ids.DebugCell (fun () -> runActiveCells Debug) (Some withCells)
+    addCommand service Ids.AddCellMarker addCellMarker (Some inScript)
     addCommand service Ids.Reset (fun () -> SessionManager.Instance.Reset()) None
     addCommand service Ids.Interrupt (fun () -> SessionManager.Instance.Interrupt()) None
     addCommand service Ids.Clear (fun () -> SessionManager.Instance.Clear()) None
@@ -819,6 +978,18 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
         }
 
     InlineResults.OnClick <- fun _ -> showWindow true |> ignore
+
+    SessionManager.Instance.CellReplaced.Add CellBar.NotifyReplaced
+    SessionManager.Instance.StateChanged.Add(fun _ -> CellBar.NotifySessionChanged())
+
+    CellBar.OnRun <-
+        fun view index kind ->
+            try
+                match view.TextBuffer.Properties.TryGetProperty<ITextDocument> typeof<ITextDocument> with
+                | true, document -> runCells view document.FilePath kind (Some index)
+                | _ -> ()
+            with e ->
+                Log.exn "cell bar" e
 
     try
         // Keep a reference: DTE events stop when their object is collected.
