@@ -24,19 +24,36 @@ type Registry() =
     let gate = obj ()
     let items = Dictionary<int, struct (obj * Type)>()
     let order = Queue<int>()
+    // The handle of each object already registered. The variables list describes the same values
+    // after each submission, and new handles each time would evict handles the window still shows.
+    let handles = Dictionary<obj, int>(ReferenceEqualityComparer.Instance)
     let mutable next = 0
     let capacity = 200_000
 
     member _.Add(value: obj, t: Type) =
         lock gate (fun () ->
-            next <- next + 1
-            items[next] <- struct (value, t)
-            order.Enqueue next
+            let reusable = not (isNull value) && not (value.GetType().IsValueType)
 
-            while order.Count > capacity do
-                items.Remove(order.Dequeue()) |> ignore
+            match (if reusable then handles.TryGetValue value else (false, 0)) with
+            | true, handle when (let struct (_, known) = items[handle] in known = t) -> handle
+            | _ ->
+                next <- next + 1
+                items[next] <- struct (value, t)
+                order.Enqueue next
 
-            next)
+                if reusable then
+                    handles[value] <- next
+
+                while order.Count > capacity do
+                    let old = order.Dequeue()
+                    let struct (oldValue, _) = items[old]
+                    items.Remove old |> ignore
+
+                    match (if isNull oldValue then (false, 0) else handles.TryGetValue oldValue) with
+                    | true, h when h = old -> handles.Remove oldValue |> ignore
+                    | _ -> ()
+
+                next)
 
     member _.TryGet(handle: int) =
         lock gate (fun () ->
@@ -207,15 +224,23 @@ let private kindName shape =
     | Shape.Lazy
     | Shape.Object -> "object"
 
+/// The longest F# list that knownCount counts.
+let countCap = 100_000
+
 /// The number of items of a collection that knows it without being enumerated.
 let private knownCount (value: obj) shape =
     try
         match shape, value with
         | Shape.FSharpList, (:? IEnumerable as items) ->
+            // An F# list does not store its length. Stop at a cap so that a huge list does not
+            // cost a full walk each time the window describes it: the count is then unknown.
+            let e = items.GetEnumerator()
             let mutable n = 0
-            for _ in items do
+
+            while n <= countCap && e.MoveNext() do
                 n <- n + 1
-            n
+
+            if n > countCap then -1 else n
         | (Shape.Array | Shape.Map | Shape.Set | Shape.Dictionary | Shape.Collection), (:? ICollection as c) -> c.Count
         | (Shape.Map | Shape.Set | Shape.Collection), v ->
             match v.GetType().GetProperty("Count", BindingFlags.Public ||| BindingFlags.Instance) with
@@ -397,11 +422,16 @@ let rec private write (sb: StringBuilder) (depth: int) (value: obj) (declared: T
 
             match fields with
             | [||] -> ()
+            // A recursive union (`S (S (S Z))`) can nest deeper than the stack allows.
+            | _ when depth > 2 -> sb.Append " …" |> ignore
             | [| single |] ->
                 // `Some (Circle 1.0)`, `Some (1, 2)`, but `Some 1` and `Some [1; 2]`.
-                let inner = StringBuilder()
-                write inner (depth + 1) single types[0].PropertyType
-                let text = inner.ToString()
+                // Write the field into sb itself, so that the length budget counts it, then
+                // take it out again to see whether it needs parentheses.
+                let start = sb.Length
+                write sb (depth + 1) single types[0].PropertyType
+                let text = sb.ToString(start, sb.Length - start)
+                sb.Length <- start
 
                 let bracketed = text.Length > 0 && "[{(\"'<".IndexOf text[0] >= 0
                 let needsParens = not bracketed && text.Contains " "

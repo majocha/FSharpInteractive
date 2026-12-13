@@ -53,6 +53,18 @@ type CellRunRecord(span: ITrackingSpan, session: SessionManager, cell: Cell, cod
     member _.Code = code
     /// The session generation when the cell finished; -1 until then.
     member val Generation = -1 with get, set
+    /// The subscription to the changes of the cell. The cell lives in the session, longer than
+    /// the editor: the record stops it when it goes.
+    member val Subscription: IDisposable = null with get, set
+
+    member this.Watch(cell: Cell, changed: unit -> unit) =
+        this.Stop()
+        this.Subscription <- cell.Changed.Subscribe changed
+
+    member this.Stop() =
+        if not (isNull this.Subscription) then
+            this.Subscription.Dispose()
+            this.Subscription <- null
 
 [<AllowNullLiteral>]
 type CellBar(view: IWpfTextView) =
@@ -71,6 +83,12 @@ type CellBar(view: IWpfTextView) =
         match view.TextBuffer.Properties.TryGetProperty<ITextDocument> typeof<ITextDocument> with
         | true, document -> document.FilePath
         | _ -> null
+
+    /// Script cells are only in scripts. The other F# files do no work for them.
+    let isScript () =
+        match scriptPath () with
+        | null -> false
+        | path -> path.EndsWith(".fsx", StringComparison.OrdinalIgnoreCase)
 
     /// The session that the script runs in now. The package makes the sessions; an editor can
     /// open before that (null).
@@ -150,9 +168,11 @@ type CellBar(view: IWpfTextView) =
             let line = snapshot.GetLineNumberFromPosition((r.Span.GetStartPoint snapshot).Position)
 
             match ScriptCells.at cells line with
-            // On a tie (the same cell), the later record wins: it has the code that ran.
-            | Some i when isNull last[i] || last[i].Cell.Number <= r.Cell.Number -> last[i] <- r
-            | _ -> ()
+            // On a tie (the same cell), the later record wins: it has the code that ran. The
+            // records are in the order of the runs. The numbers are not, because each session
+            // has its own numbers.
+            | Some i -> last[i] <- r
+            | None -> ()
 
         last
 
@@ -170,7 +190,7 @@ type CellBar(view: IWpfTextView) =
     member this.Render() =
         layer.RemoveAllAdornments()
 
-        if Settings.current.ScriptCells && not view.IsClosed && not (isNull view.TextViewLines) then
+        if Settings.current.ScriptCells && not view.IsClosed && not (isNull view.TextViewLines) && isScript () then
             let lines, cells = this.Current
 
             if not cells.IsEmpty then
@@ -269,7 +289,8 @@ type CellBar(view: IWpfTextView) =
 
                 view.VisualElement.Dispatcher.BeginInvoke(Action(fun () -> this.Render())) |> ignore
 
-            cell.Changed.Add update
+            record.Watch(cell, update)
+            this.Prune()
             update ()
         | _ -> ()
 
@@ -286,13 +307,31 @@ type CellBar(view: IWpfTextView) =
                     r.Generation <- -1
                     any <- true
 
-                    fresh.Changed.Add(fun () ->
+                    r.Watch(fresh, fun () ->
                         if r.Generation < 0 && fresh.State.IsFinished then
                             r.Generation <- r.Session.Generation
 
                         view.VisualElement.Dispatcher.BeginInvoke(Action(fun () -> this.Render())) |> ignore)
 
         if any then this.Render()
+
+    /// Keeps only the last run of each cell, from a session that still exists. Each run keeps its
+    /// cell and the output of the cell.
+    member this.Prune() =
+        let sessions = Sessions.list ()
+        let keep = HashSet<CellRunRecord>(this.LastRuns() |> Seq.filter (fun r -> not (isNull r)), HashIdentity.Reference)
+
+        for r in runs |> Seq.toArray do
+            if not (keep.Contains r) || not (sessions |> Seq.exists (fun s -> obj.ReferenceEquals(s, r.Session))) then
+                r.Stop()
+                runs.Remove r |> ignore
+
+    /// The view closed: the runs stop their subscriptions.
+    member _.Close() =
+        for r in runs do
+            r.Stop()
+
+        runs.Clear()
 
     /// A cell took the place of another in the window (notebook mode); the package sends it.
     static member NotifyReplaced(old: Cell, fresh: Cell) = replaced.Trigger((old, fresh))
@@ -329,9 +368,14 @@ type internal CellBarListener() =
             let render () = view.VisualElement.Dispatcher.BeginInvoke(Action(fun () -> bar.Render())) |> ignore
             let settings = Settings.Changed.Subscribe(fun _ -> render ())
             let session = CellBar.SessionChangedEvent.Subscribe(fun () -> render ())
-            let sessions = Sessions.Changed.Subscribe(fun () -> render ())
+            let sessions =
+                Sessions.Changed.Subscribe(fun () ->
+                    view.VisualElement.Dispatcher.BeginInvoke(Action(fun () ->
+                        bar.Prune()
+                        bar.Render())) |> ignore)
 
             view.Closed.Add(fun _ ->
+                bar.Close()
                 replaced.Dispose()
                 settings.Dispose()
                 session.Dispose()

@@ -77,8 +77,13 @@ let quote (arg: string) =
 [<Sealed>]
 type Connection internal (proc: Process, rpc: JsonRpc, stderr: StringBuilder, exited: Task<int>) =
     let mutable disposed = false
+    let processId = proc.Id
 
-    member _.ProcessId = proc.Id
+    // The Process object holds handles and the readers of the redirected output: it goes when the
+    // process has ended, for each way to end (Kill, Reset, a crash, exit).
+    do exited.ContinueWith(fun (_: Task<int>) -> try proc.Dispose() with _ -> ()) |> ignore
+
+    member _.ProcessId = processId
 
     /// Completes with the exit code when the process ends.
     member _.Exited = exited
@@ -132,7 +137,7 @@ type Connection internal (proc: Process, rpc: JsonRpc, stderr: StringBuilder, ex
                 ()
 
             try
-                if not proc.HasExited then
+                if not exited.IsCompleted then
                     proc.Kill()
             with e ->
                 Log.exn "kill host" e
@@ -221,25 +226,41 @@ let start
         if not (proc.Start()) then
             failwith "The F# Interactive host did not start."
 
-        proc.BeginErrorReadLine()
-        proc.BeginOutputReadLine()
-
         let pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous)
 
-        use timeout = new CancellationTokenSource(TimeSpan.FromSeconds 60.0)
-        let connect = pipe.ConnectAsync(timeout.Token)
-        let! first = Task.WhenAny(connect, exited.Task :> Task)
-
-        if first <> connect then
+        // A host that does not connect (it hangs at startup, or the connect times out) must not
+        // stay as a process that nothing knows.
+        let fail () =
             pipe.Dispose()
-            let errors = lock stderr (fun () -> stderr.ToString().Trim())
-            failwith $"The F# Interactive host stopped at startup (exit code {exited.Task.Result}).{Environment.NewLine}{errors}"
 
-        do! connect
+            try
+                if not proc.HasExited then
+                    proc.Kill()
+            with e ->
+                Log.exn "kill host" e
 
-        let formatter = new JsonMessageFormatter()
-        let rpc = new JsonRpc(new HeaderDelimitedMessageHandler(pipe, pipe, formatter))
-        rpc.AddLocalRpcTarget(WindowTarget(onOutput, onReadLine))
-        rpc.StartListening()
-        return new Connection(proc, rpc, stderr, exited.Task)
+            proc.Dispose()
+
+        try
+            proc.BeginErrorReadLine()
+            proc.BeginOutputReadLine()
+
+            use timeout = new CancellationTokenSource(TimeSpan.FromSeconds 60.0)
+            let connect = pipe.ConnectAsync(timeout.Token)
+            let! first = Task.WhenAny(connect, exited.Task :> Task)
+
+            if first <> connect then
+                let errors = lock stderr (fun () -> stderr.ToString().Trim())
+                failwith $"The F# Interactive host stopped at startup (exit code {exited.Task.Result}).{Environment.NewLine}{errors}"
+
+            do! connect
+
+            let formatter = new JsonMessageFormatter()
+            let rpc = new JsonRpc(new HeaderDelimitedMessageHandler(pipe, pipe, formatter))
+            rpc.AddLocalRpcTarget(WindowTarget(onOutput, onReadLine))
+            rpc.StartListening()
+            return new Connection(proc, rpc, stderr, exited.Task)
+        with e ->
+            fail ()
+            return raise e
     }

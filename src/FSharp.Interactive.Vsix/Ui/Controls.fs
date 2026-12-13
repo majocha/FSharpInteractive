@@ -409,9 +409,17 @@ let hoverActions (paragraph: Paragraph) (panel: FrameworkElement) =
     let mutable shown: (AdornerLayer * HoverOverlay) option = None
     // One overlay: it is the panel's parent, and a panel can have only one.
     let mutable overlay: HoverOverlay option = None
-    let mutable watchingScroll = false
+    // The scroll handler is on the viewer, which lives longer than the paragraph: it is there only
+    // while the buttons show, so that the viewer does not keep the paragraphs of old cells.
+    let mutable watching: (FlowDocumentScrollViewer * ScrollChangedEventHandler) option = None
 
     let hide () =
+        match watching with
+        | Some(viewer, handler) ->
+            watching <- None
+            viewer.RemoveHandler(ScrollViewer.ScrollChangedEvent, handler)
+        | None -> ()
+
         match shown with
         | Some(layer, o) ->
             shown <- None
@@ -430,9 +438,10 @@ let hoverActions (paragraph: Paragraph) (panel: FrameworkElement) =
                 | _, null -> ()
                 | layer, scope ->
                     // A scroll moves the paragraph away from the buttons: they go until the next hover.
-                    if not watchingScroll then
-                        watchingScroll <- true
-                        viewer.AddHandler(ScrollViewer.ScrollChangedEvent, ScrollChangedEventHandler(fun _ e -> if e.VerticalChange <> 0.0 then hide ()))
+                    if watching.IsNone then
+                        let handler = ScrollChangedEventHandler(fun _ e -> if e.VerticalChange <> 0.0 then hide ())
+                        viewer.AddHandler(ScrollViewer.ScrollChangedEvent, handler)
+                        watching <- Some(viewer, handler)
 
                     let toViewer = scope.TransformToAncestor viewer
                     let top = toViewer.Transform(paragraph.ContentStart.GetCharacterRect(LogicalDirection.Forward).TopLeft).Y

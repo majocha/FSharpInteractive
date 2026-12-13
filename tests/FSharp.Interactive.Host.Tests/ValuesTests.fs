@@ -141,3 +141,39 @@ let ``charts stop at the limit and other collections are not chartable`` () =
     let registry = Values.Registry()
     Assert.False (Values.describe registry "s" (box [ "a" ]) typeof<string list> null).chartable
     Assert.False (Values.describe registry "n" (box 1.0) typeof<float> null).chartable
+
+type Peano =
+    | Z
+    | S of Peano
+
+[<Fact>]
+let ``a deeply nested union preview stops`` () =
+    let mutable n = Z
+
+    for _ in 1..100_000 do
+        n <- S n
+
+    let text = preview n
+    Assert.StartsWith("S (S (S (S …)))", text)
+    Assert.True(text.Length < 300, text)
+
+[<Fact>]
+let ``a huge list is not counted to its end`` () =
+    let registry = Values.Registry()
+    let atCap = [ 1 .. Values.countCap ]
+    Assert.Equal(Values.countCap, (Values.describe registry "a" (box atCap) typeof<int list> null).count)
+    let huge = [ 1 .. 3_000_000 ]
+    let watch = Diagnostics.Stopwatch.StartNew()
+    let info = Values.describe registry "b" (box huge) typeof<int list> null
+    Assert.Equal(-1, info.count)
+    Assert.True(watch.ElapsedMilliseconds < 1000L, $"took {watch.ElapsedMilliseconds} ms")
+
+[<Fact>]
+let ``the same object keeps its handle`` () =
+    let registry = Values.Registry()
+    let p = { X = 1; Y = 2 }
+    let first = Values.describe registry "p" (box p) typeof<Point> null
+    let second = Values.describe registry "p" (box p) typeof<Point> null
+    Assert.Equal(first.handle, second.handle)
+    let other = Values.describe registry "q" (box { X = 1; Y = 2 }) typeof<Point> null
+    Assert.NotEqual(first.handle, other.handle)

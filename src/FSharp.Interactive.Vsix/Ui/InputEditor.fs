@@ -405,8 +405,9 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
         else
             false
 
+    let filter = Filter(handle)
+
     do
-        let filter = Filter(handle)
         let mutable next = null
         viewAdapter.AddCommandFilter(filter, &next) |> ignore
         filter.Next <- next
@@ -514,7 +515,13 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
     member _.Close() =
         checkTimer.Stop()
 
+        if not (isNull checking) then
+            checking.Cancel()
+            checking <- null
+
+        // The adapter owns the view: CloseView also ends the command chain and the view host.
         try
-            view.Close()
-        with _ ->
-            ()
+            viewAdapter.RemoveCommandFilter filter |> ignore
+            viewAdapter.CloseView() |> ignore
+        with e ->
+            Log.exn "close input" e

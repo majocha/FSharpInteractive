@@ -100,18 +100,35 @@ type private Highlights(viewer: FlowDocumentScrollViewer) =
                 let transform = scope.TransformToAncestor viewer
                 dc.PushClip(RectangleGeometry this.Viewport)
 
-                this.Ranges
-                |> Array.iteri (fun i range ->
-                    let r = bounds range
+                // The ranges are in the order of the document, and a scroll or new output draws
+                // again: measure only the ranges near the viewport, not all of them.
+                let ranges = this.Ranges
+                let place i = let r = bounds ranges[i] in if r.IsEmpty then r else transform.TransformBounds r
+                let mutable lo = 0
+                let mutable hi = ranges.Length
+
+                while lo < hi do
+                    let mid = (lo + hi) / 2
+                    let r = place mid
+
+                    if r.IsEmpty || r.Bottom < this.Viewport.Top then lo <- mid + 1 else hi <- mid
+
+                let mutable i = max 0 (lo - 1)
+                let mutable past = false
+
+                while i < ranges.Length && not past do
+                    let r = place i
 
                     if not r.IsEmpty then
-                        let r = transform.TransformBounds r
-
-                        if r.IntersectsWith this.Viewport then
+                        if r.Top > this.Viewport.Bottom then
+                            past <- true
+                        elif r.IntersectsWith this.Viewport then
                             if i = this.Current then
                                 dc.DrawRectangle(currentBrush, currentPen, r)
                             else
-                                dc.DrawRectangle(matchBrush, null, r))
+                                dc.DrawRectangle(matchBrush, null, r)
+
+                    i <- i + 1
 
                 dc.Pop()
         with e ->

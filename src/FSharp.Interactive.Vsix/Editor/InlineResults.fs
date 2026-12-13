@@ -39,7 +39,7 @@ module internal InlineLayers =
     [<Order(Before = PredefinedAdornmentLayers.Text)>]
     let FlashLayer: AdornmentLayerDefinition = null
 
-type private Entry = { Span: ITrackingSpan; Cell: Cell }
+type private Entry = { Span: ITrackingSpan; Cell: Cell; Subscription: IDisposable }
 
 /// The inline results of one F# editor view.
 [<AllowNullLiteral>]
@@ -47,6 +47,17 @@ type InlineResults(view: IWpfTextView) =
     let layer = view.GetAdornmentLayer InlineLayers.Results
     let flashLayer = view.GetAdornmentLayer InlineLayers.Flash
     let entries = List<Entry>()
+
+    // The cells belong to the sessions and live longer than the view: an entry stops its
+    // subscription when it goes, or the cell keeps the view.
+    let removeWhere (test: Entry -> bool) =
+        let gone = entries |> Seq.filter test |> Seq.toArray
+
+        for entry in gone do
+            entry.Subscription.Dispose()
+
+        entries.RemoveAll(fun entry -> test entry) |> ignore
+        gone.Length
 
     static let mutable onClick: Cell -> unit = ignore
 
@@ -164,18 +175,24 @@ type InlineResults(view: IWpfTextView) =
     do
         view.LayoutChanged.Add(fun _ -> render ())
 
-        // Editing the code makes its result stale.
-        view.TextBuffer.Changed.Add(fun e ->
-            let before = entries.Count
+        // Editing the code makes its result stale. The buffer and the settings live longer than
+        // the view: the view stops these subscriptions when it closes.
+        let bufferChanged =
+            view.TextBuffer.Changed.Subscribe(fun e ->
+                let gone =
+                    removeWhere (fun entry ->
+                        let span = entry.Span.GetSpan e.After
+                        e.Changes |> Seq.exists (fun c -> c.NewSpan.IntersectsWith span.Span || (c.NewSpan.Start >= span.Start.Position && c.NewSpan.Start <= span.End.Position)))
 
-            entries.RemoveAll(fun entry ->
-                let span = entry.Span.GetSpan e.After
-                e.Changes |> Seq.exists (fun c -> c.NewSpan.IntersectsWith span.Span || (c.NewSpan.Start >= span.Start.Position && c.NewSpan.Start <= span.End.Position)))
-            |> ignore
+                if gone > 0 then render ())
 
-            if entries.Count <> before then render ())
+        let settingsChanged =
+            Settings.Changed.Subscribe(fun _ -> view.VisualElement.Dispatcher.BeginInvoke(Action render) |> ignore)
 
-        Settings.Changed.Add(fun _ -> view.VisualElement.Dispatcher.BeginInvoke(Action render) |> ignore)
+        view.Closed.Add(fun _ ->
+            bufferChanged.Dispose()
+            settingsChanged.Dispose()
+            removeWhere (fun _ -> true) |> ignore)
 
     /// What clicking a result does: show the cell in the window.
     static member OnClick
@@ -190,14 +207,13 @@ type InlineResults(view: IWpfTextView) =
     /// `span` was sent as `cell`.
     member _.Sent(cell: Cell, span: SnapshotSpan) =
         let tracking = span.Snapshot.CreateTrackingSpan(span.Span, SpanTrackingMode.EdgeExclusive)
-        entries.RemoveAll(fun e -> (e.Span.GetSpan span.Snapshot).IntersectsWith span) |> ignore
-        entries.Add { Span = tracking; Cell = cell }
-        cell.Changed.Add(fun () -> render ())
+        removeWhere (fun e -> (e.Span.GetSpan span.Snapshot).IntersectsWith span) |> ignore
+        entries.Add { Span = tracking; Cell = cell; Subscription = cell.Changed.Subscribe(fun () -> render ()) }
         flash span
         render ()
 
     member _.Clear() =
-        entries.Clear()
+        removeWhere (fun _ -> true) |> ignore
         render ()
 
 [<Export(typeof<IWpfTextViewCreationListener>)>]

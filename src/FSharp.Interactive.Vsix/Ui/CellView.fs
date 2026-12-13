@@ -106,6 +106,8 @@ type CellView(cell: Cell, services: Services) =
     let mutable shownLines = 0
     let mutable renderedAny = false
     let mutable truncated: Paragraph = null
+    let mutable truncatedCount: Run = null
+    let mutable outputPending = false
     let mutable renderedVersion = -1
     let mutable renderedClears = 0
     let mutable inputBox: TextBox = null
@@ -293,15 +295,18 @@ type CellView(cell: Cell, services: Services) =
     let showTruncated () =
         let hidden = cell.Output.Dropped + cell.Output.Lines.Count - shownLines
 
+        // Output can continue for a long time after the limit: make the notice once, and then
+        // change only its count.
         if isNull truncated then
             truncated <- Paragraph(Margin = Thickness(0.0, 4.0, 0.0, 0.0), Foreground = Palette.Warning, FontSize = 11.0)
+            truncatedCount <- Run()
+            truncated.Inlines.Add truncatedCount
+            let openAll = Button(Content = "Open the output in an editor", Style = Controls.style services.StyleOwner "Link", FontSize = 11.0)
+            openAll.Click.Add(fun _ -> services.OpenText $"Output-{cell.Number}.txt" cell.Output.PlainText)
+            truncated.Inlines.Add(InlineUIContainer(openAll, BaselineAlignment = BaselineAlignment.Center))
             outputSection.Blocks.Add truncated
 
-        truncated.Inlines.Clear()
-        truncated.Inlines.Add(Run($"The output is long: the window shows its first {shownLines} lines ({hidden} more). "))
-        let openAll = Button(Content = "Open the output in an editor", Style = Controls.style services.StyleOwner "Link", FontSize = 11.0)
-        openAll.Click.Add(fun _ -> services.OpenText $"Output-{cell.Number}.txt" cell.Output.PlainText)
-        truncated.Inlines.Add(InlineUIContainer(openAll, BaselineAlignment = BaselineAlignment.Center))
+        truncatedCount.Text <- $"The output is long: the window shows its first {shownLines} lines ({hidden} more). "
 
     // Copy and Open, at the top right of the console output while the pointer is on it.
     let outputActions =
@@ -799,10 +804,20 @@ type CellView(cell: Cell, services: Services) =
     member _.Cell = cell
     member _.Block = section :> Block
 
-    /// Shows new output.
+    /// Shows new output. Fast output arrives in many small parts: one render after the parts
+    /// that are waiting shows them all, with one layout.
     member _.UpdateOutput() =
-        renderOutput ()
-        placeParts ()
+        if not outputPending then
+            outputPending <- true
+
+            section.Dispatcher.BeginInvoke(
+                Threading.DispatcherPriority.Background,
+                Action(fun () ->
+                    outputPending <- false
+                    renderOutput ()
+                    placeParts ())
+            )
+            |> ignore
 
     /// Shows a new state, result or input request.
     member _.Update() =

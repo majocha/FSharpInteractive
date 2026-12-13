@@ -921,13 +921,23 @@ let newSession () =
 /// The user closed the window of the session, or the session's menu closed it: the session ends,
 /// and its saved transcript goes.
 let endSession (session: SessionManager) =
-    if not (isNull session) && session.Id <> 0 then
+    // The window closes first and ends the session. The menu command then ends it again: once is enough.
+    let current = not (isNull session) && (match Sessions.tryGet session.Id with Some s -> obj.ReferenceEquals(s, session) | None -> false)
+
+    if current && session.Id <> 0 then
         Log.write $"session {session.Id} ends"
 
         match TranscriptStore.For session with
         | null -> ()
         | store -> store.Forget()
 
+        // A new session can get the same id later: it must not find the projects of this one.
+        let prefix = $"{session.Id}|"
+
+        for key in loadedProjects.Keys |> Seq.filter (fun k -> k.StartsWith(prefix, StringComparison.Ordinal)) |> Seq.toArray do
+            loadedProjects.Remove key |> ignore
+
+        toldRebuilt.RemoveWhere(fun struct (key, _) -> key.StartsWith(prefix, StringComparison.Ordinal)) |> ignore
         Sessions.remove session
 
 /// Closes the window of the session; the session ends.

@@ -13,22 +13,39 @@ open FSharp.Interactive.Protocol
 /// Buffers console text and sends it in batches: at most every `interval` ms while the program
 /// writes, and at once on Flush (before a submission's result goes out, so output never arrives
 /// after the result it belongs to). Until a sender is attached, text accumulates.
+///
+/// Write only buffers. A sender thread does the sending, so that an interrupt, which aborts the
+/// evaluation thread, never stops in the middle of a message on the pipe.
 [<Sealed>]
 type OutputChannel(interval: int) =
     let gate = obj ()
     let sendGate = obj ()
+    // Consecutive text of one stream is one entry, so a batch is as few notifications as the
+    // order of stdout and stderr allows.
     let pending = ResizeArray<struct (string * StringBuilder)>()
+    let mutable pendingSize = 0
     let mutable sender: (OutputNotification -> unit) option = None
-    let mutable timer: Timer = null
     let mutable sequence = 0L
 
-    /// Batches above this size go out without waiting for the timer.
+    /// Set when pending text is there to send.
+    let ready = new AutoResetEvent(false)
+
+    /// Set when the pending text is large enough to send without waiting for the interval.
+    let full = new AutoResetEvent(false)
+
+    /// Batches above this size go out without waiting for the interval.
     let eagerSize = 32 * 1024
+
+    /// Above this size, Write waits for the sender, so that a program that writes without end
+    /// does not fill the memory.
+    let limit = 1024 * 1024
 
     let take () =
         lock gate (fun () ->
             let batch = pending.ToArray()
             pending.Clear()
+            pendingSize <- 0
+            Monitor.PulseAll gate
             batch)
 
     let send () =
@@ -44,28 +61,47 @@ type OutputChannel(interval: int) =
                     with e ->
                         Log.exn "output" e)
 
+    let senderLoop () =
+        while true do
+            ready.WaitOne() |> ignore
+            // Collect more text for one interval, unless there is already enough.
+            full.WaitOne interval |> ignore
+
+            try
+                send ()
+            with e ->
+                Log.exn "output" e
+
     /// The sequence number of the last notification sent.
     member _.Sequence = lock sendGate (fun () -> sequence)
 
     member _.Write(stream: string, text: string) =
         if not (String.IsNullOrEmpty text) then
-            let size =
-                lock gate (fun () ->
-                    let n = pending.Count
+            lock gate (fun () ->
+                let n = pending.Count
 
-                    if n > 0 && (let struct (s, _) = pending[n - 1] in s = stream) then
-                        let struct (_, sb) = pending[n - 1]
-                        sb.Append(text).Length
-                    else
-                        pending.Add(struct (stream, StringBuilder(text)))
-                        text.Length)
+                if n > 0 && (let struct (s, _) = pending[n - 1] in s = stream) then
+                    let struct (_, sb) = pending[n - 1]
+                    sb.Append text |> ignore
+                else
+                    pending.Add(struct (stream, StringBuilder(text)))
 
-            if size >= eagerSize then
-                send ()
+                pendingSize <- pendingSize + text.Length
+                ready.Set() |> ignore
+
+                if pendingSize >= eagerSize then
+                    full.Set() |> ignore
+
+                // The sender itself, or Flush, must not wait for the sender: it would wait for good.
+                // The short timeout lets an interrupt stop a write that waits.
+                while pendingSize > limit && sender.IsSome && not (Monitor.IsEntered sendGate) do
+                    Monitor.Wait(gate, 50) |> ignore)
 
     member _.Attach(notify: OutputNotification -> unit) =
         lock sendGate (fun () -> sender <- Some notify)
-        timer <- new Timer((fun _ -> send ()), null, interval, interval)
+        Thread(senderLoop, Name = "FSI output", IsBackground = true).Start()
+        // Text written before the sender was there.
+        ready.Set() |> ignore
 
     member _.Flush() = send ()
 

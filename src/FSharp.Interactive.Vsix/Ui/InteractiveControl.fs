@@ -361,6 +361,24 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                 session.SendPrintWidth()
 
     let views = Dictionary<Cell, CellView.CellView>(HashIdentity.Reference)
+    // The cells belong to the session, which lives longer than this control: a view must stop
+    // its subscriptions when it goes, or the cell keeps the view and the whole control.
+    let viewSubscriptions = Dictionary<Cell, IDisposable list>(HashIdentity.Reference)
+
+    let dropView (cell: Cell) =
+        match viewSubscriptions.TryGetValue cell with
+        | true, subscriptions ->
+            for s in subscriptions do
+                s.Dispose()
+
+            viewSubscriptions.Remove cell |> ignore
+        | _ -> ()
+
+        views.Remove cell |> ignore
+
+    let dropAllViews () =
+        for cell in Seq.toArray views.Keys do
+            dropView cell
     let mutable welcomeBlock: Block = null
     let mutable scroller: ScrollViewer = null
     let mutable stickToBottom = true
@@ -628,18 +646,21 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         if stickToBottom then scrollToEnd ()
 
     let createView (cell: Cell) =
+        dropView cell
         let view = CellView.CellView(cell, servicesFor cell)
         views[cell] <- view
 
-        cell.Changed.Add(fun () ->
-            view.Update()
+        let changed =
+            cell.Changed.Subscribe(fun () ->
+                view.Update()
 
-            if not (isNull cell.Input) then
-                view.FocusInput()
+                if not (isNull cell.Input) then
+                    view.FocusInput()
 
-            if stickToBottom then scrollToEnd ())
+                if stickToBottom then scrollToEnd ())
 
-        cell.OutputArrived.Add(fun () -> view.UpdateOutput())
+        let output = cell.OutputArrived.Subscribe(fun () -> view.UpdateOutput())
+        viewSubscriptions[cell] <- [ changed; output ]
         view
 
     /// Notebook mode: the stale mark on each cell that a cell above it ran after.
@@ -673,7 +694,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let rebuild () =
         endEdit ()
         document.Blocks.Clear()
-        views.Clear()
+        dropAllViews ()
         welcomeBlock <- null
         dividerBlock <- null
 
@@ -1046,7 +1067,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                 let view = createView fresh
                 document.Blocks.InsertBefore(v.Block, view.Block)
                 document.Blocks.Remove v.Block |> ignore
-                views.Remove old |> ignore
+                dropView old
             | _ -> addCell fresh
 
             // The divider says the restored cells have no values: gone with the last of them.
@@ -1063,7 +1084,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             match views.TryGetValue cell with
             | true, v ->
                 document.Blocks.Remove v.Block |> ignore
-                views.Remove cell |> ignore
+                dropView cell
             | _ -> ()
 
             if session.Cells.Count = 0 then rebuild () else refreshStale ())
@@ -1179,6 +1200,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             s.Dispose()
 
         subscriptions.Clear()
+        dropAllViews ()
 
         if not (isNull input) then
             input.Close()

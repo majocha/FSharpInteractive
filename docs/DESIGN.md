@@ -256,3 +256,18 @@ All the sessions share one spare process (Fast Reset). Only a session without it
 The input boxes share the history file. Each box reads the file again before it adds an entry.
 
 The completion and the checks of an input box use the session in the properties of its text buffer (`Connection.SessionKey`).
+
+## Subscriptions and lifetimes
+
+The sessions and their cells live longer than the windows and the editor views. A subscription from a short-lived object to a long-lived source keeps the short-lived object in memory. So each such subscription has an `IDisposable`, and its owner disposes it:
+
+- A cell view in the window: when the cell goes (Clear, delete, a run in place) and when the window closes (`InteractiveControl.Close`).
+- An inline result and a cell bar run in an editor: when the result or the run goes, and when the view closes.
+- The settings, the session list and the text buffer: when the editor view closes.
+- The hover buttons of an output: the scroll handler on the transcript viewer is there only while the buttons show.
+
+A cell bar keeps only the last run of each cell, from a session that still exists.
+
+The host process: the `Process` object goes when the process ends. A host that does not connect in 60 seconds is killed. `Shutdown` ends the running and the queued cells, so that the code that waits for the session (a debugger attach, a temporary breakpoint) sees the end.
+
+In the host, user code that the window starts (Expand, Table, Chart, Variables) runs on its own thread with a time limit of 5 seconds. A lazy sequence that does not end cannot keep a thread busy for good. Console output goes out on one sender thread, so an interrupt never stops a message in the middle.

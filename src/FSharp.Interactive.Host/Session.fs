@@ -5,7 +5,8 @@
 ///   F# Interactive console does (its own interrupt only works inside its console loop).
 /// - Completion, Quick Info and diagnostics run on a second thread, against the session's current
 ///   state, so they answer while a submission runs.
-/// - Expanding values runs on the thread pool: it reads values the program already made.
+/// - Expanding values runs on a thread of its own per request, with a time limit: it reads values
+///   the program already made, but a lazy seq or a property getter can run forever.
 module internal FSharp.Interactive.Host.Session
 
 open System
@@ -108,20 +109,22 @@ let private errorInfo (e: exn) =
 //-------------------------------------------------------------------------------------------------
 
 module private XmlDocs =
-    let private files = ConcurrentDictionary<string, Dictionary<string, XElement>>(StringComparer.OrdinalIgnoreCase)
+    // The XML text of each member, not its XElement: an XElement keeps its whole XDocument alive,
+    // and the documentation files of the framework are large.
+    let private files = ConcurrentDictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase)
 
     let private load (xmlPath: string) =
         files.GetOrAdd(
             xmlPath,
             fun path ->
-                let members = Dictionary<string, XElement>(StringComparer.Ordinal)
+                let members = Dictionary<string, string>(StringComparer.Ordinal)
 
                 try
                     if File.Exists path then
                         for m in XDocument.Load(path).Descendants(XName.Get "member") do
                             match m.Attribute(XName.Get "name") with
                             | null -> ()
-                            | name -> members[name.Value] <- m
+                            | name -> members[name.Value] <- m.ToString(SaveOptions.DisableFormatting)
                 with e ->
                     Log.exn $"loading {path}" e
 
@@ -209,7 +212,7 @@ module private XmlDocs =
         candidates
         |> List.tryPick (fun path ->
             match (load path).TryGetValue signature with
-            | true, element -> Some(summaryOf element)
+            | true, xml -> Some(try summaryOf (XElement.Parse(xml, LoadOptions.PreserveWhitespace)) with _ -> "")
             | _ -> None)
         |> Option.defaultValue ""
 
@@ -356,6 +359,44 @@ type private Worker(name: string, apartment: ApartmentState, stackSize: int) =
         added.Set() |> ignore
 
         completion.Task
+
+/// How long the window waits for a value's rows, table, chart or the variables list.
+let userCodeTimeout = 5000
+
+/// Runs f on a thread of its own and stops it after `timeoutMs`. Expanding a value runs user code
+/// (MoveNext of a lazy seq, property getters) that may never return: without a limit, each try
+/// keeps a thread busy for good. ControlledExecution stops it, as Interrupt does for a submission.
+/// A timeout gives onTimeout (), which runs after f has stopped.
+let runUserCode (timeoutMs: int) (onTimeout: unit -> 'T) (f: unit -> 'T) : Task<'T> =
+    let completion = TaskCompletionSource<'T>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+    let run () =
+        use cancellation = new CancellationTokenSource(timeoutMs)
+        let result = ref Unchecked.defaultof<'T>
+
+        try
+            System.Runtime.ControlledExecution.Run((fun () -> result.Value <- f ()), cancellation.Token)
+            completion.TrySetResult result.Value |> ignore
+        with
+        | _ when cancellation.IsCancellationRequested -> completion.TrySetResult(onTimeout ()) |> ignore
+        | e -> completion.TrySetException(stripReflection e) |> ignore
+
+    Thread(run, 16 * 1024 * 1024, Name = "FSI values", IsBackground = true).Start()
+    completion.Task
+
+/// The row that takes the place of rows that took too long.
+let private timedOutRow =
+    {
+        name = "…"
+        typeName = ""
+        text = $"<timed out after {userCodeTimeout / 1000} s>"
+        handle = 0
+        kind = "exception"
+        count = -1
+        tabular = false
+        chartable = false
+        image = false
+    }
 
 /// Startup files the window passes as --use: or --load:, which a hosted session does not run itself.
 let private splitStartupFiles (args: string[]) =
@@ -710,19 +751,19 @@ type HostSession(arguments: string[], output: OutputChannel) =
             diagnostics (Seq.append parse.Diagnostics check.Diagnostics))
 
     member _.Expand(handle: int) : Task<ValueInfo[]> =
-        Task.Run(fun () ->
+        runUserCode userCodeTimeout (fun () -> [| timedOutRow |]) (fun () ->
             match registry.TryGet handle with
             | ValueSome(struct (value, t)) -> Values.children registry value t
             | ValueNone -> [||])
 
     member _.Table(handle: int) : Task<TableResult> =
-        Task.Run(fun () ->
+        runUserCode userCodeTimeout (fun () -> { columns = [| "Value" |]; rows = [| [| timedOutRow.text |] |]; total = -1 }) (fun () ->
             match registry.TryGet handle with
             | ValueSome(struct (value, t)) -> Values.table value t 1000
             | ValueNone -> { columns = [||]; rows = [||]; total = 0 })
 
     member _.Chart(handle: int) : Task<ChartResult> =
-        Task.Run(fun () ->
+        runUserCode userCodeTimeout (fun () -> { ys = [||]; xs = null; total = -1 }) (fun () ->
             match registry.TryGet handle with
             | ValueSome(struct (value, t)) -> Values.chart value t 10000
             | ValueNone -> { ys = [||]; xs = null; total = 0 })
@@ -736,15 +777,27 @@ type HostSession(arguments: string[], output: OutputChannel) =
     member _.Variables() : Task<ValueInfo[]> =
         task {
             let! _ = ready
+            let bound = session.GetBoundValues() |> List.toArray
+            // Filled in order: on a timeout, the values described so far are still shown.
+            let described: ValueInfo[] = Array.zeroCreate bound.Length
 
-            return
-                session.GetBoundValues()
-                |> List.map (fun bound ->
-                    let value = bound.Value
-                    let typeName = formatType value.FSharpType FSharpDisplayContext.Empty value.ReflectionType
-                    Values.describe registry bound.Name value.ReflectionValue value.ReflectionType typeName)
-                |> List.sortBy (fun v -> if v.name = "it" then 1 else 0)
-                |> List.toArray
+            let finish (rows: ValueInfo seq) =
+                rows |> Seq.sortBy (fun v -> if v.name = "it" then 1 else 0) |> Seq.toArray
+
+            return!
+                runUserCode
+                    userCodeTimeout
+                    (fun () ->
+                        let shown = described |> Array.filter (isMissing >> not)
+                        finish (Array.append shown [| timedOutRow |]))
+                    (fun () ->
+                        bound
+                        |> Array.iteri (fun i b ->
+                            let value = b.Value
+                            let typeName = formatType value.FSharpType FSharpDisplayContext.Empty value.ReflectionType
+                            described[i] <- Values.describe registry b.Name value.ReflectionValue value.ReflectionType typeName)
+
+                        finish described)
         }
 
     /// What F# Interactive printed to its error stream during startup, for a session that failed to start.

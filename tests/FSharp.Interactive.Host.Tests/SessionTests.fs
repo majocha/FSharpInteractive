@@ -186,6 +186,27 @@ type SessionTests(fixture: SessionFixture) =
         Assert.Equal<string[]>([| "A"; "B" |], t.columns)
         Assert.Equal<string[]>([| "2"; "y" |], t.rows[1])
 
+    [<Fact>]
+    member _.``variables keep their handles``() =
+        s.Run "let keptRecord = {| A = 1 |}" |> ignore
+        let handleOf () = (wait (s.Variables()) |> Array.find (fun v -> v.name = "keptRecord")).handle
+        let first = handleOf ()
+        Assert.True(first > 0)
+        Assert.Equal(first, handleOf ())
+
+    [<Fact>]
+    member _.``expanding a seq that never yields times out``() =
+        let r = s.Run "let neverYields = Seq.initInfinite (fun _ -> 0) |> Seq.filter (fun x -> x < 0)"
+        let v = s.Value(r, "neverYields")
+        let watch = Stopwatch.StartNew()
+        let rows = wait (s.Expand v.handle)
+        Assert.True(watch.ElapsedMilliseconds < 10000L, $"took {watch.ElapsedMilliseconds} ms")
+        let row = Assert.Single rows
+        Assert.Contains("timed out", row.text)
+        // The session still answers.
+        let after = s.Run "1 + 2"
+        Assert.Equal("3", (s.Value(after, "it")).text)
+
 /// Interrupts get a session of their own: an aborted submission must not disturb the other tests.
 type InterruptTests() =
 

@@ -11,6 +11,7 @@ let path = Path.Combine(folder, "vsix.log")
 
 let private gate = obj ()
 let mutable private started = false
+let mutable private writes = 0
 
 let write (message: string) =
     try
@@ -19,9 +20,12 @@ let write (message: string) =
                 started <- true
                 Directory.CreateDirectory folder |> ignore
 
-                // Keep the file small: start over when it is big.
-                if File.Exists path && FileInfo(path).Length > 2L * 1024L * 1024L then
-                    File.Delete path
+            // Keep the file small: start over when it is big. Visual Studio can run for days, so
+            // the check is not only at the start.
+            if writes % 500 = 0 && File.Exists path && FileInfo(path).Length > 2L * 1024L * 1024L then
+                File.Delete path
+
+            writes <- writes + 1
 
             File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + message + Environment.NewLine))
     with _ ->

@@ -390,6 +390,11 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
     member private this.OnExited (gen: int) (code: int) (stderr: string) =
         if gen = generation then
+            // The process is gone, but the connection still has its JSON-RPC object.
+            match connection with
+            | Some conn -> conn.Kill()
+            | None -> ()
+
             connection <- None
             info <- None
             let details = stderr.Trim()
@@ -789,6 +794,17 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         | None -> ()
 
         connection <- None
+        info <- None
+
+        // The code that waits for the session (a debugger attach, a temporary breakpoint) must
+        // see that it ended.
+        if not (isNull running) then
+            let cell = running
+            running <- null
+            finish cell Cancelled
+
+        cancelQueued "The session ended before this code ran."
+        setState Stopped
 
 /// The sessions: one for each F# Interactive window, with the instance number of the window as
 /// its id. Session 0 always exists. A script runs in the session where it ran first.
