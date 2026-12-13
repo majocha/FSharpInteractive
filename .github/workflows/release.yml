@@ -3,17 +3,19 @@ name: Release
 # Publishes the head of main to the Visual Studio Marketplace, and makes a GitHub release with the
 # tag v<version>. Start it from the Actions tab (Run workflow).
 #
-# Set these once in the repository settings (Settings > Secrets and variables > Actions):
-# - the secret VS_MARKETPLACE_TOKEN: an Azure DevOps personal access token with the scope
-#   Marketplace (Manage), for "All accessible organizations";
-# - the variable MARKETPLACE_PUBLISHER: the ID of your publisher on
-#   https://marketplace.visualstudio.com/manage.
+# It signs in to the Marketplace with Trusted Publishing (GitHub OIDC), so it needs no token. Set up once:
+# - on https://marketplace.visualstudio.com/manage, a Trusted Publishing policy of the publisher for this
+#   repository and the workflow file release.yml, with no environment;
+# - in the repository settings (Settings > Secrets and variables > Actions > Variables), the variable
+#   MARKETPLACE_PUBLISHER: the ID of that publisher.
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: write
+  # The OIDC token that the Marketplace trades for a publishing credential of 15 minutes.
+  id-token: write
 
 jobs:
   release:
@@ -22,10 +24,8 @@ jobs:
       - name: Check the settings
         shell: pwsh
         env:
-          TOKEN: ${{ secrets.VS_MARKETPLACE_TOKEN }}
           PUBLISHER: ${{ vars.MARKETPLACE_PUBLISHER }}
         run: |
-          if (-not $env:TOKEN) { throw "Add the secret VS_MARKETPLACE_TOKEN (see the top of release.yml)." }
           if (-not $env:PUBLISHER) { throw "Add the variable MARKETPLACE_PUBLISHER (see the top of release.yml)." }
 
       - uses: actions/checkout@v4
@@ -69,20 +69,20 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "Version $version"
 
-      - name: Publish to the Visual Studio Marketplace
+      - name: Write the publish manifest
         shell: pwsh
         env:
-          TOKEN: ${{ secrets.VS_MARKETPLACE_TOKEN }}
           PUBLISHER: ${{ vars.MARKETPLACE_PUBLISHER }}
-        run: |
-          $version = (Select-Xml -Path Directory.Packages.props -XPath "//PackageVersion[@Include='Microsoft.VSSDK.BuildTools']").Node.Version
-          $publisher = Get-ChildItem "$env:USERPROFILE\.nuget\packages\microsoft.vssdk.buildtools\$version" -Recurse -Filter VsixPublisher.exe |
-            Where-Object { $_.Directory.Name -eq "bin" } | Select-Object -First 1
-          if (-not $publisher) { throw "VsixPublisher.exe is not in Microsoft.VSSDK.BuildTools $version." }
-          (Get-Content eng/publishManifest.json -Raw).Replace('$PUBLISHER$', $env:PUBLISHER) | Set-Content eng/publishManifest.release.json
-          & $publisher.FullName publish -payload "${{ steps.vsix.outputs.path }}" -publishManifest eng/publishManifest.release.json `
-            -personalAccessToken $env:TOKEN -ignoreWarnings "VSIXValidatorWarning01,VSIXValidatorWarning02"
-          if ($LASTEXITCODE -ne 0) { throw "VsixPublisher failed with exit code $LASTEXITCODE." }
+        run: (Get-Content eng/publishManifest.json -Raw).Replace('$PUBLISHER$', $env:PUBLISHER) | Set-Content eng/publishManifest.release.json
+
+      # The action does the OIDC exchange itself (VsixPublisher -oidc has a bug, microsoft/vsmarketplace#2310)
+      # and gets a VsixPublisher that works. Pinned to the commit of v2.2.3.
+      - name: Publish to the Visual Studio Marketplace
+        uses: madskristensen/publish-marketplace@13c084dbc985120c3e88f5cb194df3b97f39ad3b
+        with:
+          extension-file: ${{ steps.vsix.outputs.path }}
+          publish-manifest-file: eng/publishManifest.release.json
+          oidc: true
 
       - name: Make the GitHub release
         shell: pwsh
