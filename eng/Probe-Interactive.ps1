@@ -371,6 +371,12 @@ foreach ($step in $Steps) {
             while ((Get-Date) -lt $deadline -and $dte.Solution.Projects.Count -eq 0) { Start-Sleep -Milliseconds 500 }
             Start-Sleep -Seconds 5
         }
+        '^ping$' {
+            # A DTE call runs on the UI thread of Visual Studio: its time shows if the UI thread is free.
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $state = $dte.Solution.SolutionBuild.BuildState
+            Write-Host "  ping: $($sw.ElapsedMilliseconds) ms, build state $state"
+        }
         '^load:(.+)$' { $dte.ExecuteCommand('FSharpInteractive.LoadProject', $Matches[1]) }
         '^eval:(.+)$' { $dte.ExecuteCommand('FSharpInteractive.Evaluate', $Matches[1]) }
         '^cmd:(.+)$' { $dte.ExecuteCommand($Matches[1]) }

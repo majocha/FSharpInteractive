@@ -5,7 +5,8 @@
 1. Right-click a project in Solution Explorer.
 2. Click **Load into F# Interactive**.
 
-The window builds the project. Then it runs a cell with these lines:
+The window builds the project. You can continue to work in Visual Studio during the build. When the
+build is complete, the window runs a cell with these lines:
 
 - `#r "nuget: ..."` for each package of the project.
 - `#r` for a copy of the build output.
@@ -16,6 +17,9 @@ projects that it needs.
 The session uses a copy of the build output. So you can build the project again while the session runs.
 When a loaded project builds again, the window tells you. To use the new build, load the project again.
 This resets the session.
+
+When a different build runs, the window does not start a build. Load the project again when the other
+build is complete.
 
 When an assembly needs a newer FSharp.Core than the session has, the window shows a warning.
 
