@@ -71,8 +71,8 @@ powershell -File eng\Deploy-Experimental.ps1
 
 Work in progress. Checked in the Exp instance of VS 2026: the window, sending code, inline results, errors,
 Debug in F# Interactive, breakpoints hit by code that you send, completion and its descriptions,
-history (Up), `FSharpInteractive.Evaluate`, the Values panel, tables, Stop, Reset, Run Script,
-reading console input, and the dark and light themes. Not checked yet: Quick Info in the input box.
+Quick Info, history (Up), `FSharpInteractive.Evaluate`, the Values panel, tables, Stop, Reset,
+Run Script, reading console input, and the dark and light themes.
 
 ## Known problems
 

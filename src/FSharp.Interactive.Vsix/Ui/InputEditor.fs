@@ -115,6 +115,9 @@ type InputEditor(onSubmit: string -> unit) =
         setNamed "TextViewHost/ShowNavigationBar" false
         set DefaultTextViewOptions.WordWrapStyleId (WordWrapStyles.WordWrap ||| WordWrapStyles.AutoIndent)
         set DefaultWpfViewOptions.EnableHighlightCurrentLineId false
+        // The view gets the "output" category, which Fonts and Colors does not theme: keywords then
+        // have the light theme's colors on a dark background. "text" is the code editor's category.
+        set DefaultWpfViewOptions.AppearanceCategory "text"
         set DefaultOptions.ConvertTabsToSpacesOptionId true
         set DefaultOptions.IndentSizeOptionId 4
         set DefaultOptions.TabSizeOptionId 4
