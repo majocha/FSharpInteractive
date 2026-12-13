@@ -3,11 +3,9 @@ name: Release
 # Publishes the head of main to the Visual Studio Marketplace, and makes a GitHub release with the
 # tag v<version>. Start it from the Actions tab (Run workflow).
 #
-# It signs in to the Marketplace with Trusted Publishing (GitHub OIDC), so it needs no token. Set up once:
-# - on https://marketplace.visualstudio.com/manage, a Trusted Publishing policy of the publisher for this
-#   repository and the workflow file release.yml, with no environment;
-# - in the repository settings (Settings > Secrets and variables > Actions > Variables), the variable
-#   MARKETPLACE_PUBLISHER: the ID of that publisher.
+# It signs in to the Marketplace with Trusted Publishing (GitHub OIDC), so it needs no token. The publisher
+# "majocha" (eng/publishManifest.json) has a Trusted Publishing policy for this repository and the workflow
+# file release.yml, with no environment (https://marketplace.visualstudio.com/manage).
 
 on:
   workflow_dispatch:
@@ -21,13 +19,6 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
-      - name: Check the settings
-        shell: pwsh
-        env:
-          PUBLISHER: ${{ vars.MARKETPLACE_PUBLISHER }}
-        run: |
-          if (-not $env:PUBLISHER) { throw "Add the variable MARKETPLACE_PUBLISHER (see the top of release.yml)." }
-
       - uses: actions/checkout@v4
         with:
           # The third part of the version is the commit count (Directory.Build.targets).
@@ -69,19 +60,13 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "Version $version"
 
-      - name: Write the publish manifest
-        shell: pwsh
-        env:
-          PUBLISHER: ${{ vars.MARKETPLACE_PUBLISHER }}
-        run: (Get-Content eng/publishManifest.json -Raw).Replace('$PUBLISHER$', $env:PUBLISHER) | Set-Content eng/publishManifest.release.json
-
       # The action does the OIDC exchange itself (VsixPublisher -oidc has a bug, microsoft/vsmarketplace#2310)
       # and gets a VsixPublisher that works. Pinned to the commit of v2.2.3.
       - name: Publish to the Visual Studio Marketplace
         uses: madskristensen/publish-marketplace@13c084dbc985120c3e88f5cb194df3b97f39ad3b
         with:
           extension-file: ${{ steps.vsix.outputs.path }}
-          publish-manifest-file: eng/publishManifest.release.json
+          publish-manifest-file: eng/publishManifest.json
           oidc: true
 
       - name: Make the GitHub release

@@ -13,7 +13,7 @@
     { "pathOnDisk": "../docs/images/debug.png", "targetPath": "docs/images/debug.png" }
   ],
   "priceCategory": "free",
-  "publisher": "$PUBLISHER$",
+  "publisher": "majocha",
   "private": false,
   "qna": true,
   "repo": "https://github.com/majocha/FSharpInteractive"

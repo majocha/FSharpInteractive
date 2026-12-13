@@ -18,7 +18,7 @@ Releases go to the Visual Studio Marketplace and to
 [GitHub releases](https://github.com/majocha/FSharpInteractive/releases). The Marketplace build does not add the
 gallery feed: it gets only releases. To make a release, run the Release workflow in the Actions tab. It publishes with
 Marketplace Trusted Publishing, so no token is kept in the repository. The top of
-[release.yml](.github/workflows/release.yml) tells the setup that it needs.
+[release.yml](.github/workflows/release.yml) tells the Marketplace setup.
 
 You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or later.
 
