@@ -67,4 +67,6 @@ You can assign keys to these commands in Tools > Options > Environment > Keyboar
 | `FSharpInteractive.Stop` | Stops the code that runs now. |
 | `FSharpInteractive.Clear` | Clears the transcript. |
 | `FSharpInteractive.Evaluate` | Runs code from the Command Window. |
-| `FSharpInteractive.LoadProject` | Loads a project into the session. |
+| `FSharpInteractive.LoadProject` | Loads a project into the active session. |
+| `FSharpInteractive.NewSession` | Opens a new session in its own window. |
+| `FSharpInteractive.RunScriptInNewSession` | Moves the script to a new session. |

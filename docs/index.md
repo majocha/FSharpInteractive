@@ -14,6 +14,7 @@ and it runs F# code and scripts on .NET.
 | --- | --- |
 | **A transcript of cells** | Each run shows its code, console output, values, errors and time. Values open in place, and collections of records show as tables. [The window](guide/window.md) |
 | **Cells in scripts** | `// %%` lines split an `.fsx` file into cells. Ctrl+Enter runs a cell, and stale marks show cells with old values. [Cells in scripts](guide/script-cells.md) |
+| **More than one session** | Each session has its own process, transcript and options, in its own window. Dock them as tabs, side by side, or on another monitor. [More than one session](guide/multiple-sessions.md) |
 | **Notebook mode** | Cells run again in their place. Run to here, edit, move and delete cells. [Notebook mode](guide/notebook-mode.md) |
 | **Results in the editor** | After Alt+Enter, the result shows at the end of the code. [Code from the editor](guide/sending-code.md) |
 | **Debugging that works** | Breakpoints in scripts stop the code that you run. Debug In Interactive stops on the first line. [Debugging](guide/debugging.md) |

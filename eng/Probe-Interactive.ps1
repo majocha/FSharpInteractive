@@ -323,6 +323,7 @@ foreach ($step in $Steps) {
             $window.Width = [int]$Matches[1]
             $window.Height = [int]$Matches[2]
         }
+        '^closefsi$' { $dte.Windows.Item('{6b1e3c55-4a8f-4a52-9d3e-2f7b9a8c1d40}').Close(2) }
         '^dock$' { $dte.Windows.Item('{6b1e3c55-4a8f-4a52-9d3e-2f7b9a8c1d40}').IsFloating = $false }
         '^break$' {
             # dbgBreakMode = 2
@@ -401,8 +402,10 @@ foreach ($step in $Steps) {
                 (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsTogglePatternAvailableProperty), $true)
             foreach ($h in @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd)) {
                 $rootElement = [System.Windows.Automation.AutomationElement]::FromHandle($h)
-                foreach ($element in $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
-                    if ($element.Current.Name -notlike "*$name*") { continue }
+                # An element with the exact name first, then one whose name contains NAME.
+                $all = @($rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition))
+                $ordered = @($all | Where-Object { $_.Current.Name -eq $name }) + @($all | Where-Object { $_.Current.Name -ne $name -and $_.Current.Name -like "*$name*" })
+                foreach ($element in $ordered) {
                     $pattern = $null
                     if ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref] $pattern)) {
                         $isOn = $pattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
@@ -414,6 +417,36 @@ foreach ($step in $Steps) {
                 if ($clicked) { break }
             }
             if (-not $clicked) { throw "No element named like '$name' that can be clicked." }
+        }
+        '^expand:(.+)$' {
+            # Opens the submenu (or another element that expands) whose name is NAME.
+            $name = $Matches[1]
+            $condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsExpandCollapsePatternAvailableProperty), $true
+            $expanded = $false
+            foreach ($h in @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd)) {
+                $rootElement = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+                $match = @($rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1
+                if ($match) { $match.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); $expanded = $true; break }
+            }
+            if (-not $expanded) { throw "Nothing named '$name' expands." }
+        }
+        '^tab:(.+)$' {
+            # Selects the tab (a tool window in a tab group) whose name is NAME.
+            $name = $Matches[1]
+            $condition = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty), $true
+            $selected = $false
+            foreach ($h in @($hwnd) + @([Shot]::Others([uint32]$vsPid, $hwnd))) {
+                $rootElement = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+                # The exact name, else a name that contains NAME.
+                $all = @($rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition))
+                $match = @($all | Where-Object { $_.Current.Name -eq $name }) + @($all | Where-Object { $_.Current.Name -like "*$name*" }) | Select-Object -First 1
+                if ($match) {
+                    $match.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                    $selected = $true
+                }
+                if ($selected) { break }
+            }
+            if (-not $selected) { throw "No tab named '$name'." }
         }
         '^expr:(.+)$' {
             $e = $dte.Debugger.GetExpression($Matches[1], $true, 3000)
@@ -457,6 +490,19 @@ foreach ($step in $Steps) {
                 $builtIn = $dte.Windows.Item('{dee22b65-9761-4a26-8fb2-759b971d6dfc}')
                 $builtIn.Close([EnvDTE.vsSaveChanges]::vsSaveChangesNo)
             } catch { Write-Host '  no built-in window' }
+        }
+        '^windows$' {
+            # The F# Interactive windows (one for each session): title and whether it shows.
+            foreach ($w in @($dte.Windows)) {
+                try { $caption = $w.Caption; $kind = $w.ObjectKind } catch { continue }
+                if ($kind -ieq '{6b1e3c55-4a8f-4a52-9d3e-2f7b9a8c1d40}') { Write-Host "  window '$caption' visible=$($w.Visible)" }
+            }
+        }
+        '^activate:(.+)$' {
+            $name = $Matches[1]
+            $w = $null
+            foreach ($candidate in @($dte.Windows)) { try { if ($candidate.Caption -eq $name) { $w = $candidate } } catch { } }
+            if ($w) { $w.Activate() } else { Write-Warning "No window '$name'." }
         }
         '^close$' { $dte.Quit() }
         default { throw "Unknown step '$step'." }

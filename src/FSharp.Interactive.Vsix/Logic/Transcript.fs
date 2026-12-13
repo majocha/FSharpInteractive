@@ -50,6 +50,12 @@ type SavedTranscript =
         cells: SavedCell[]
         /// The window was in notebook mode. A transcript saved before notebook mode reads as false.
         notebook: bool
+        /// The name of the session that the user gave; null for the default name.
+        name: string
+        /// More F# Interactive options of the session; null for none.
+        options: string
+        /// The scripts that run in this session; null for none.
+        scripts: string[]
     }
 
 let currentVersion = 1
@@ -88,13 +94,18 @@ let deserialize (json: string) : SavedTranscript option =
     with _ ->
         None
 
-/// The file for a solution: in its .vs folder, which source control usually ignores. Without a
-/// solution: a file under %LOCALAPPDATA%.
-let fileFor (solutionFile: string) (localAppData: string) =
+/// The file of a session (0 for the first window) for a solution: in its .vs folder, which source
+/// control usually ignores. Without a solution: a file under %LOCALAPPDATA%.
+let fileForSession (solutionFile: string) (localAppData: string) (session: int) =
+    let name = if session = 0 then "transcript.json" else $"transcript-{session}.json"
+
     if String.IsNullOrEmpty solutionFile then
-        Path.Combine(localAppData, "FSharpInteractive", "transcript.json")
+        Path.Combine(localAppData, "FSharpInteractive", name)
     else
-        Path.Combine(Path.GetDirectoryName solutionFile, ".vs", Path.GetFileNameWithoutExtension solutionFile, "FSharpInteractive", "transcript.json")
+        Path.Combine(Path.GetDirectoryName solutionFile, ".vs", Path.GetFileNameWithoutExtension solutionFile, "FSharpInteractive", name)
+
+/// The file of the first session for a solution.
+let fileFor (solutionFile: string) (localAppData: string) = fileForSession solutionFile localAppData 0
 
 let private normalize (text: string) =
     text.Replace("\r\n", "\n").Trim()

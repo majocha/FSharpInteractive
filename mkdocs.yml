@@ -57,6 +57,7 @@ nav:
       - Debugging: guide/debugging.md
       - Projects and packages: guide/projects-and-packages.md
       - Sessions: guide/sessions.md
+      - More than one session: guide/multiple-sessions.md
   - Reference:
       - Settings: guide/settings.md
       - Keys: guide/keyboard.md

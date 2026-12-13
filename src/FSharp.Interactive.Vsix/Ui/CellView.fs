@@ -211,7 +211,9 @@ type CellView(cell: Cell, services: Services) =
         System.Windows.Automation.AutomationProperties.SetName(more, "More cell commands")
 
         more.Click.Add(fun _ ->
-            let menu = ContextMenu(PlacementTarget = more, Placement = Primitives.PlacementMode.Bottom)
+            let menu = Controls.contextMenu ()
+            menu.PlacementTarget <- more
+            menu.Placement <- Primitives.PlacementMode.Bottom
 
             let item (header: string) (enabled: bool) (action: unit -> unit) =
                 let i = MenuItem(Header = header, IsEnabled = enabled)
@@ -553,7 +555,7 @@ type CellView(cell: Cell, services: Services) =
                             )
 
                         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality)
-                        let menu = ContextMenu()
+                        let menu = Controls.contextMenu ()
                         let copy = MenuItem(Header = "Copy the picture")
                         copy.Click.Add(fun _ -> try Clipboard.SetImage bitmap with e -> Log.exn "copy picture" e)
                         menu.Items.Add copy |> ignore

@@ -45,13 +45,16 @@ let ``a transcript goes through JSON unchanged`` () =
     c.charts[7] <- { ys = [| 1.0; Double.NaN |]; xs = null; total = 2 }
     c.children[7] <- [| value "[0]" 8 |]
     c.images[9] <- { data = [| 0x89uy; 0x50uy; 0x4Euy; 0x47uy |]; width = 2; height = 1 }
-    let t = { version = 0; saved = DateTime(2026, 12, 13, 11, 0, 0, DateTimeKind.Local); cells = [| c; { cell 2 "1 + 1" with result = Unchecked.defaultof<_> } |]; notebook = true }
+    let t = { version = 0; saved = DateTime(2026, 12, 13, 11, 0, 0, DateTimeKind.Local); cells = [| c; { cell 2 "1 + 1" with result = Unchecked.defaultof<_> } |]; notebook = true; name = "Data"; options = null; scripts = [| @"C:\a.fsx" |] }
 
     let back = (deserialize (serialize t)).Value
 
     Assert.Equal(currentVersion, back.version)
     Assert.Equal(t.saved, back.saved)
     Assert.True(back.notebook)
+    Assert.Equal("Data", back.name)
+    Assert.Null(back.options)
+    Assert.Equal<string[]>([| @"C:\a.fsx" |], back.scripts)
     Assert.Equal(2, back.cells.Length)
     let b = back.cells[0]
     Assert.Equal(c.code, b.code)
@@ -68,7 +71,7 @@ let ``a transcript goes through JSON unchanged`` () =
 
 [<Fact>]
 let ``only the newest cells are kept`` () =
-    let t = { version = 0; saved = DateTime.Now; cells = [| for i in 1 .. maxCells + 5 -> cell i "1" |]; notebook = false }
+    let t = { version = 0; saved = DateTime.Now; cells = [| for i in 1 .. maxCells + 5 -> cell i "1" |]; notebook = false; name = null; options = null; scripts = null }
     let back = (deserialize (serialize t)).Value
     Assert.Equal(maxCells, back.cells.Length)
     Assert.Equal(6, back.cells.[0].number)
@@ -83,6 +86,8 @@ let ``other text is not a transcript`` () =
 let ``the file is in the solution's .vs folder`` () =
     Assert.Equal(@"C:\src\App\.vs\App\FSharpInteractive\transcript.json", fileFor @"C:\src\App\App.slnx" @"C:\L")
     Assert.Equal(@"C:\L\FSharpInteractive\transcript.json", fileFor null @"C:\L")
+    Assert.Equal(@"C:\src\App\.vs\App\FSharpInteractive\transcript-2.json", fileForSession @"C:\src\App\App.slnx" @"C:\L" 2)
+    Assert.Equal(@"C:\L\FSharpInteractive\transcript.json", fileForSession null @"C:\L" 0)
 
 [<Fact>]
 let ``the source still has the code`` () =

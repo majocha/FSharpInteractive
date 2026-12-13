@@ -236,3 +236,23 @@ The package sets `SessionManager.Instance` after Visual Studio can restore edito
 ## The web site
 
 `mkdocs.yml` builds the site from `docs/` with MkDocs Material. `.github/workflows/pages.yml` builds it with `--strict` (a broken link stops the build) and publishes it on GitHub Pages. To try it: `pip install mkdocs-material`, then `mkdocs serve`.
+
+## More than one session
+
+Each session is a `SessionManager` with an id. The `Sessions` module (end of `Session.fs`) keeps the list, the active session, and the session of each script. Session 0 always exists.
+
+Each session has its own window: an instance of `InteractiveToolWindow` (`MultiInstances = true`) with the id of the session as its instance number. Visual Studio docks, tabs and floats the windows. The window knows its instance number only when its frame exists, so it makes its control in `OnToolWindowCreated`. It has a `Border` as its content from the start, because the frame needs content when Visual Studio makes it.
+
+Visual Studio does not restore tool windows with more than one instance. When Visual Studio asks to close (`QueryClose`), the package writes the ids of the open windows to `%LOCALAPPDATA%\FSharpInteractive\windows.txt`, and it opens them again after the next start. During the close, `ToolWindowIds.shuttingDown` is true, so the windows that close do not end their sessions.
+
+When the user closes a window (`FRAMESHOW_DestroyMultInst`), its session ends and its transcript file goes. The first window is different: its session stays, and a new window shows it again.
+
+The active session is the session of the window that had the keyboard focus last. A tab that comes to the front does not change it, because the window of a session comes to the front when code runs in it.
+
+Code from a script goes to `Sessions.forScript`: the session where the script ran first, else the active session. Each transcript file (`transcript.json` for session 0, `transcript-N.json` for the others) keeps the name, the options and the scripts of its session.
+
+All the sessions share one spare process (Fast Reset). Only a session without its own options makes it and takes it, because the spare has the default arguments.
+
+The input boxes share the history file. Each box reads the file again before it adds an entry.
+
+The completion and the checks of an input box use the session in the properties of its text buffer (`Connection.SessionKey`).

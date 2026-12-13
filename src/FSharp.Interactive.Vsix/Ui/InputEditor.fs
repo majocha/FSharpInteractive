@@ -66,7 +66,7 @@ type private Filter(handler: Guid -> uint32 -> bool) =
                 this.Next.Exec(&pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut)
 
 [<AllowNullLiteral>]
-type InputEditor(onSubmit: string -> unit) =
+type InputEditor(session: SessionManager, onSubmit: string -> unit) =
     let componentModel = Package.GetGlobalService(typeof<SComponentModel>) :?> IComponentModel
     let adapters = componentModel.GetService<IVsEditorAdaptersFactoryService>()
     let factory = componentModel.GetService<ITextEditorFactoryService>()
@@ -77,6 +77,21 @@ type InputEditor(onSubmit: string -> unit) =
 
     let history = History(500)
     do (try history.Load historyPath with e -> Log.exn "history" e)
+
+    // All the windows share the file: read it again first, so that the entries of the other
+    // windows stay.
+    let remember (code: string) =
+        try
+            history.Load historyPath
+        with e ->
+            Log.exn "history" e
+
+        history.Add code
+
+        try
+            history.Save historyPath
+        with e ->
+            Log.exn "history" e
 
     let bufferAdapter = adapters.CreateVsTextBufferAdapter(oleProvider, contentTypes.GetContentType ContentTypes.Input)
     do bufferAdapter.InitializeContent("", 0) |> ignore
@@ -105,6 +120,7 @@ type InputEditor(onSubmit: string -> unit) =
 
     let host = adapters.GetWpfTextViewHost viewAdapter
     let view = host.TextView
+    do view.TextBuffer.Properties[Connection.SessionKey] <- session
 
     do
         let options = view.Options
@@ -272,7 +288,7 @@ type InputEditor(onSubmit: string -> unit) =
         let snapshot = view.TextBuffer.CurrentSnapshot
         let code = snapshot.GetText()
 
-        match Connection.current () with
+        match Connection.current view.TextBuffer with
         | Some conn when Submission.isComplete code ->
             let cancel = new CancellationTokenSource()
             checking <- cancel
@@ -308,12 +324,7 @@ type InputEditor(onSubmit: string -> unit) =
         let code = Submission.stripDoubleSemicolon (text ())
 
         if not (String.IsNullOrWhiteSpace code) then
-            history.Add code
-
-            try
-                history.Save historyPath
-            with e ->
-                Log.exn "history" e
+            remember code
 
             setText "" true
             onSubmit code
@@ -482,12 +493,7 @@ type InputEditor(onSubmit: string -> unit) =
         let code = Submission.stripDoubleSemicolon code
 
         if not (String.IsNullOrWhiteSpace code) then
-            history.Add code
-
-            try
-                history.Save historyPath
-            with e ->
-                Log.exn "history" e
+            remember code
 
             onSubmit code
 

@@ -26,11 +26,20 @@ module ToolWindowIds =
         {
             AttachDebugger = ignore
             DetachDebugger = ignore
-            IsDebuggerAttached = fun () -> false
-            IsPausedInDebugger = fun () -> false
+            IsDebuggerAttached = fun _ -> false
+            IsPausedInDebugger = fun _ -> false
             OpenSettings = ignore
-            LoadProject = ignore
+            LoadProject = fun _ _ -> ()
+            NewSession = ignore
+            EditSession = ignore
+            CloseSession = ignore
         }
+
+    /// A window of a session closed for good (its X): the package ends the session.
+    let mutable closed: SessionManager -> unit = ignore
+
+    /// Visual Studio closes: its windows close, but their sessions come back the next time.
+    let mutable shuttingDown = false
 
 /// The frame tells the window when it shows and hides (`__FRAMESHOW`). When the user closes the
 /// window, the notices are BeforeWinHidden and Hidden; a change of the window layout sends neither.
@@ -52,14 +61,24 @@ type internal FrameNotify(next: IVsWindowFrameNotify3, shown: int -> unit) =
         member _.OnClose(pgrfSaveOptions: byref<uint32>) =
             if isNull next then VSConstants.S_OK else next.OnClose(&pgrfSaveOptions)
 
+/// The window of a session. Each session has its window: an instance of this tool window, with
+/// the session's id as its instance number. Visual Studio docks, tabs, floats and restores them.
 [<Guid(ToolWindowIds.WindowGuid)>]
 type InteractiveToolWindow() as this =
     inherit ToolWindowPane(null)
 
     let mutable control: InteractiveControl.InteractiveControl = null
+    let mutable session: SessionManager = null
+    let mutable nameChanged: IDisposable = null
+
+    // The frame needs content when it is made; the control comes when the instance number is known.
+    let content = System.Windows.Controls.Border()
 
     /// The user has the window open: shown, and not closed since.
     let mutable isOpen = false
+
+    // A close sends BeforeWinHidden, then Hidden. A tab behind another tab also gets Hidden.
+    let mutable closing = false
 
     /// Visual Studio has a window layout for debugging and one for design. A window that the user
     /// opened in one layout is not in the other, and so it went away when debugging started. The
@@ -76,27 +95,53 @@ type InteractiveToolWindow() as this =
                 |> ignore)
 
     do
+        this.Content <- content
         this.Caption <- "F# Interactive"
         this.BitmapImageMoniker <- KnownMonikers.FSInteractiveWindow
 
     member _.Control = control
 
-    override this.OnCreate() =
-        base.OnCreate()
+    member _.Session = session
 
+    /// The window knows its instance number only when its frame exists: the session comes then.
+    member private this.CreateControl(frame: IVsWindowFrame) =
         try
-            control <- InteractiveControl.InteractiveControl(SessionManager.Instance, ToolWindowIds.host)
-            this.Content <- control
-            SessionManager.Instance.Start()
+            let id =
+                match frame.GetProperty(int __VSFPROPID.VSFPROPID_MultiInstanceToolNum) with
+                | 0, (:? int as n) -> n
+                | 0, (:? uint32 as n) -> int n
+                | _ -> 0
+
+            session <- Sessions.get id
+            Log.write $"window {id}: {session.Name}"
+            this.Caption <- session.Name
+
+            nameChanged <-
+                session.NameChanged.Subscribe(fun () ->
+                    this.Caption <- session.Name
+                    frame.SetProperty(int __VSFPROPID.VSFPROPID_Caption, session.Name) |> ignore)
+
+            control <- InteractiveControl.InteractiveControl(session, ToolWindowIds.host)
+
+            // The session of the window with the focus is the active one: commands without a
+            // script go to it. Not a tab that comes to the front: code that runs shows its window.
+            control.IsKeyboardFocusWithinChanged.Add(fun e ->
+                if e.NewValue = box true then
+                    Sessions.activate session)
+
+            content.Child <- control
+            session.Start()
         with e ->
             Log.exn "tool window" e
-            this.Content <- System.Windows.Controls.TextBlock(Text = $"F# Interactive could not open: {e.Message}", Margin = System.Windows.Thickness 8.0)
+            content.Child <- System.Windows.Controls.TextBlock(Text = $"F# Interactive could not open: {e.Message}", Margin = System.Windows.Thickness 8.0)
 
     override this.OnToolWindowCreated() =
         base.OnToolWindowCreated()
 
         match this.Frame with
         | :? IVsWindowFrame as frame ->
+            this.CreateControl frame
+
             let mutable editor = ToolWindowIds.TextEditorCommandUI
             frame.SetGuidProperty(int __VSFPROPID.VSFPROPID_InheritKeyBindings, &editor) |> ignore
 
@@ -106,8 +151,19 @@ type InteractiveToolWindow() as this =
                 | _ -> null
 
             let shown (fShow: int) =
-                if fShow = int __FRAMESHOW.FRAMESHOW_Hidden || fShow = int __FRAMESHOW.FRAMESHOW_WinClosed then isOpen <- false
-                elif fShow = int __FRAMESHOW.FRAMESHOW_WinShown then isOpen <- true
+                Log.write $"window {(if isNull session then -1 else session.Id)}: show {fShow}"
+
+                if fShow = int __FRAMESHOW2.FRAMESHOW_BeforeWinHidden then closing <- true
+                elif fShow = int __FRAMESHOW.FRAMESHOW_Hidden && closing then isOpen <- false
+                elif fShow = int __FRAMESHOW.FRAMESHOW_WinClosed then isOpen <- false
+                elif fShow = int __FRAMESHOW.FRAMESHOW_WinShown then
+                    isOpen <- true
+                    closing <- false
+
+                // The user closed the window of a session other than the first: the session ends.
+                if fShow = int __FRAMESHOW.FRAMESHOW_DestroyMultInst && not ToolWindowIds.shuttingDown
+                   && not (isNull session) && session.Id <> 0 then
+                    ToolWindowIds.closed session
 
             frame.SetProperty(int __VSFPROPID.VSFPROPID_ViewHelper, FrameNotify(next, shown)) |> ignore
             isOpen <- frame.IsVisible() = VSConstants.S_OK
@@ -120,6 +176,9 @@ type InteractiveToolWindow() as this =
     override this.Dispose(disposing: bool) =
         if disposing then
             KnownUIContexts.DebuggingContext.remove_UIContextChanged layoutChanged
+
+            if not (isNull nameChanged) then
+                nameChanged.Dispose()
 
         if disposing && not (isNull control) then
             control.Close()

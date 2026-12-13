@@ -26,7 +26,7 @@ let private menuItem (header: string) (action: unit -> unit) =
     item
 
 let private contextMenu (services: Services) (info: ValueInfo) =
-    let menu = ContextMenu()
+    let menu = Controls.contextMenu ()
     menu.Items.Add(menuItem "Copy value" (fun () -> Controls.copyToClipboard info.text)) |> ignore
     menu.Items.Add(menuItem "Copy name" (fun () -> Controls.copyToClipboard info.name)) |> ignore
     menu.Items.Add(menuItem "Copy as F#" (fun () -> Controls.copyToClipboard $"{info.name}: {info.typeName} = {info.text}")) |> ignore

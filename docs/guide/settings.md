@@ -17,7 +17,7 @@ To open the settings, click Tools > Options > Languages > F# > F# Interactive (M
 | Ctrl+Enter and Shift+Enter run cells | On | In an `.fsx` file with cells, Ctrl+Enter runs the cell at the caret, and Shift+Enter runs it and goes to the next cell. |
 | Compile for debugging (--debug+ --optimize-) | On | Breakpoints in scripts work when the debugger is attached. Applies to the next session. |
 | Startup script | (empty) | An `.fsx` file that runs when a session starts (`--use`). Environment variables expand. |
-| More F# Interactive options | (empty) | Options as on the `dotnet fsi` command line, for example `--langversion:preview`. Applies to the next session. |
+| More F# Interactive options | (empty) | Options as on the `dotnet fsi` command line, for example `--langversion:preview`. They apply to all the sessions, and to the next start. A session can also have its own options: see [More than one session](multiple-sessions.md). |
 | Lines of console output shown per input | 5000 | A cell shows this number of lines of output. You can open longer output in an editor. |
 
 The settings that apply to the next session have an effect after you click Reset.

@@ -75,6 +75,12 @@ module Ids =
 
     [<Literal>]
     let DebugCell = 0x010F
+    let NewSession = 0x0110
+    let RunInNewSession = 0x0111
+    let SessionMenu = 0x1002
+    /// The first of the items for the sessions in the editor's menu: one for each session.
+    let SessionList = 0x0180
+    let SessionListSize = 64
 
     // The commands of the built-in F# Interactive.
     let VsStd11 = Guid("D63DB1F0-404E-4B21-9648-CA8D99245EC3")
@@ -106,11 +112,11 @@ let private dte () = Package.GetGlobalService(typeof<EnvDTE.DTE>) :?> EnvDTE80.D
 // The window
 //-------------------------------------------------------------------------------------------------
 
-/// Shows the window; `activate` moves the focus to it.
-let showWindow (activate: bool) =
+/// Shows the window of the session; `activate` moves the focus to it.
+let showSession (session: SessionManager) (activate: bool) =
     ThreadHelper.ThrowIfNotOnUIThread()
 
-    match package.FindToolWindow(typeof<InteractiveToolWindow>, 0, true) with
+    match package.FindToolWindow(typeof<InteractiveToolWindow>, (if isNull session then 0 else session.Id), true) with
     | :? InteractiveToolWindow as window when not (isNull window.Frame) ->
         let frame = window.Frame :?> IVsWindowFrame
 
@@ -124,6 +130,9 @@ let showWindow (activate: bool) =
 
         Some window
     | _ -> None
+
+/// Shows the window of the active session.
+let showWindow (activate: bool) = showSession (Sessions.active ()) activate
 
 //-------------------------------------------------------------------------------------------------
 // The active F# editor
@@ -158,30 +167,24 @@ let activeFSharpView () : (IWpfTextView * string) option =
 //-------------------------------------------------------------------------------------------------
 
 let mutable private attachedCheck = DateTime.MinValue
-let mutable private attachedCache = false
+let mutable private debuggedCache: Set<int> = Set.empty
 
 /// The VS debugger is attached to the session's process.
-let isDebuggerAttached () =
-    if (DateTime.Now - attachedCheck).TotalMilliseconds < 900.0 then
-        attachedCache
-    else
+let isDebuggerAttached (session: SessionManager) =
+    if (DateTime.Now - attachedCheck).TotalMilliseconds >= 900.0 then
         attachedCheck <- DateTime.Now
 
-        attachedCache <-
-            match SessionManager.Instance with
-            | null -> false
-            | session ->
-                match session.ProcessId with
-                | None -> false
-                | Some pid ->
-                    try
-                        match dte().Debugger.DebuggedProcesses with
-                        | null -> false
-                        | processes -> processes |> Seq.cast<EnvDTE.Process> |> Seq.exists (fun p -> p.ProcessID = pid)
-                    with _ ->
-                        false
+        debuggedCache <-
+            try
+                match dte().Debugger.DebuggedProcesses with
+                | null -> Set.empty
+                | processes -> processes |> Seq.cast<EnvDTE.Process> |> Seq.map _.ProcessID |> Set.ofSeq
+            with _ ->
+                Set.empty
 
-        attachedCache
+    match (if isNull session then None else session.ProcessId) with
+    | Some pid -> debuggedCache.Contains pid
+    | None -> false
 
 /// Completes when the session is ready (true) or did not start (false).
 let private whenReady (session: SessionManager) =
@@ -202,10 +205,8 @@ let private whenReady (session: SessionManager) =
 
 /// Attaches the debugger to the session, with debug information on: restarts the session when
 /// it runs optimized code (its values are lost; the transcript says so). Returns true when attached.
-let attachDebugger () : Task<bool> =
+let attachDebugger (session: SessionManager) : Task<bool> =
     task {
-        let session = SessionManager.Instance
-
         if session.State = Stopped then
             session.Start()
 
@@ -222,7 +223,7 @@ let attachDebugger () : Task<bool> =
         | Some pid when ready ->
             attachedCheck <- DateTime.MinValue
 
-            if isDebuggerAttached () then
+            if isDebuggerAttached session then
                 return true
             else
                 try
@@ -241,7 +242,7 @@ let attachDebugger () : Task<bool> =
 
                 while not attached && tries < 100 do
                     attachedCheck <- DateTime.MinValue
-                    attached <- isDebuggerAttached ()
+                    attached <- isDebuggerAttached session
 
                     if not attached then
                         do! Task.Delay 100
@@ -252,8 +253,8 @@ let attachDebugger () : Task<bool> =
         | _ -> return false
     }
 
-let detachDebugger () =
-    match SessionManager.Instance.ProcessId with
+let detachDebugger (session: SessionManager) =
+    match session.ProcessId with
     | Some pid ->
         try
             match dte().Debugger.DebuggedProcesses with
@@ -279,10 +280,9 @@ let private skipMovedBinding (reason: EnvDTE.dbgEventReason) (action: byref<EnvD
             let debugger = dte().Debugger
 
             let inSession =
-                match SessionManager.Instance, debugger.CurrentProcess with
-                | null, _
-                | _, null -> false
-                | session, current -> session.ProcessId = Some current.ProcessID
+                match debugger.CurrentProcess with
+                | null -> false
+                | current -> Sessions.list () |> List.exists (fun s -> s.ProcessId = Some current.ProcessID)
 
             match debugger.BreakpointLastHit with
             | null -> ()
@@ -395,7 +395,11 @@ let private run (view: IWpfTextView) (path: string) (span: SnapshotSpan) (debug:
     // A step of a pipeline (`|> List.map f`) continues the last result.
     let code = Submission.pipelineStep (span.GetText())
     let origin = Origin(path, first, last)
-    let cell = SessionManager.Instance.Execute(code, origin, debug)
+    // A script stays with the session where it ran first.
+    let session = Sessions.forScript path
+    Sessions.assign path session
+    showSession session false |> ignore
+    let cell = session.Execute(code, origin, debug)
 
     match InlineResults.TryGet view with
     | null -> ()
@@ -403,7 +407,7 @@ let private run (view: IWpfTextView) (path: string) (span: SnapshotSpan) (debug:
 
     match CellBar.TryGet view with
     | null -> ()
-    | bar -> bar.Sent(cell, span)
+    | bar -> bar.Sent(session, cell, span)
 
     cell
 
@@ -414,7 +418,6 @@ let send (mode: SendMode) =
     | Some(view, path) ->
         match sendSpan view mode with
         | Some(span, move) when not (String.IsNullOrWhiteSpace(span.GetText())) ->
-            showWindow false |> ignore
             run view path span false |> ignore
 
             if move && Settings.current.MoveCaretAfterSend then
@@ -428,11 +431,13 @@ let private debugSpan (view: IWpfTextView) (path: string) (span: SnapshotSpan) =
     match span with
     | span when not (String.IsNullOrWhiteSpace(span.GetText())) ->
         saveDocument path
-        showWindow false |> ignore
+        let session = Sessions.forScript path
+        Sessions.assign path session
+        showSession session false |> ignore
         let tracking = span.Snapshot.CreateTrackingSpan(span.Span, SpanTrackingMode.EdgeInclusive)
 
         task {
-            let! attached = attachDebugger ()
+            let! attached = attachDebugger session
 
             if not attached then
                 VsShellUtilities.ShowMessageBox(
@@ -495,8 +500,9 @@ let runCells (view: IWpfTextView) (path: string) (kind: CellRun) (index: int opt
                     |> List.filter (fun k -> ScriptCells.hasCode lines cells[k])
 
                 if not targets.IsEmpty then
-                    showWindow false |> ignore
-                    let session = SessionManager.Instance
+                    let session = Sessions.forScript path
+                    Sessions.assign path session
+                    showSession session false |> ignore
                     let batch = if targets.Length > 1 then session.NewBatch() else 0
 
                     for k in targets do
@@ -518,7 +524,7 @@ let runCells (view: IWpfTextView) (path: string) (kind: CellRun) (index: int opt
                         | null -> ()
                         | results -> results.Sent(cell, span)
 
-                        bar.Sent(cell, span)
+                        bar.Sent(session, cell, span)
 
                 if kind = OneAndNext then
                     let snapshot = view.TextSnapshot
@@ -591,7 +597,7 @@ let evaluate (code: string) =
     else
         match showWindow false with
         | Some window when not (isNull window.Control) -> window.Control.Run code
-        | _ -> SessionManager.Instance.Execute(code, null, false) |> ignore
+        | _ -> Sessions.active().Execute(code, null, false) |> ignore
 
 //-------------------------------------------------------------------------------------------------
 // Load a project
@@ -601,6 +607,9 @@ let evaluate (code: string) =
 /// The projects in the session, by full path: the project that the user loaded (this one, or one
 /// that references it) and the session generation that loaded it.
 let private loadedProjects = Collections.Generic.Dictionary<string, struct (string * int)>(StringComparer.OrdinalIgnoreCase)
+
+/// The key of a project in a session.
+let private projectKey (session: SessionManager) (path: string) = $"{session.Id}|{path}"
 
 /// The loads that were told that a project was built again: the loaded project and the generation.
 let private toldRebuilt = Collections.Generic.HashSet<struct (string * int)>()
@@ -649,22 +658,22 @@ let private checkFSharpCore (session: SessionManager) (projectName: string) (ass
 let private projectBuilt (uniqueName: string) (success: bool) =
     if success && not loadBuilding then
         try
-            let session = SessionManager.Instance
             let solution = dte().Solution.FullName
             let path = Path.GetFullPath(Path.Combine(Path.GetDirectoryName solution, uniqueName))
 
-            match loadedProjects.TryGetValue path with
-            | true, struct (loaded, generation) when not (isNull session) && generation = session.Generation && session.State <> Stopped ->
-                // One notice for a load, also when it rebuilds several of the projects.
-                if toldRebuilt.Add(struct (loaded, generation)) then
-                    let name = Path.GetFileNameWithoutExtension path
+            for session in Sessions.list () do
+                match loadedProjects.TryGetValue(projectKey session path) with
+                | true, struct (loaded, generation) when generation = session.Generation && session.State <> Stopped ->
+                    // One notice for a load, also when it rebuilds several of the projects.
+                    if toldRebuilt.Add(struct (projectKey session loaded, generation)) then
+                        let name = Path.GetFileNameWithoutExtension path
 
-                    session.Notify(
-                        NoticeKind.Info,
-                        $"{name} was built again, but the session has the build that was loaded before. To use the new build, load {loaded} again (this resets the session).",
-                        ""
-                    )
-            | _ -> ()
+                        session.Notify(
+                            NoticeKind.Info,
+                            $"{name} was built again, but the session has the build that was loaded before. To use the new build, load {loaded} again (this resets the session).",
+                            ""
+                        )
+                | _ -> ()
         with e ->
             Log.exn "build event" e
 
@@ -726,9 +735,8 @@ let private outputAssembly (p: EnvDTE.Project) =
 /// Load Project into F# Interactive: builds the project, then references its packages and a copy of
 /// its output in the session. `name` picks a project by name (for the Command Window); else the
 /// selected one.
-let loadProject (name: string) =
-    let session = SessionManager.Instance
-    let window = showWindow true
+let loadProject (session: SessionManager) (name: string) =
+    let window = showSession session true
 
     let fail text =
         Log.write ("load project: " + text)
@@ -764,7 +772,7 @@ let loadProject (name: string) =
                 let again =
                     projects
                     |> List.exists (fun (path, _) ->
-                        match loadedProjects.TryGetValue path with
+                        match loadedProjects.TryGetValue(projectKey session path) with
                         | true, struct (_, generation) -> generation = session.Generation && session.State <> Stopped
                         | _ -> false)
 
@@ -799,7 +807,7 @@ let loadProject (name: string) =
                 | _ -> session.Execute(code, null, false) |> ignore
 
                 for path, _ in projects do
-                    loadedProjects[path] <- struct (p.Name, session.Generation)
+                    loadedProjects[projectKey session path] <- struct (p.Name, session.Generation)
 
                 checkFSharpCore session p.Name assemblies
             | Some assembly -> fail $"The build of {p.Name} has no {assembly}."
@@ -851,8 +859,8 @@ type private PriorityTarget() =
                     if group = Ids.VsStd11 then
                         if nCmdID = Ids.ExecuteSelectionInInteractive then send Selection
                         elif nCmdID = Ids.ExecuteLineInInteractive then send Line
-                        elif nCmdID = Ids.InteractiveSessionInterrupt then SessionManager.Instance.Interrupt()
-                        else SessionManager.Instance.Reset()
+                        elif nCmdID = Ids.InteractiveSessionInterrupt then Sessions.active().Interrupt()
+                        else Sessions.active().Reset()
                     elif group = Ids.FsiPackageCmdSet then
                         showWindow true |> ignore
                     else
@@ -863,6 +871,165 @@ type private PriorityTarget() =
                 VSConstants.S_OK
             else
                 int Constants.OLECMDERR_E_NOTSUPPORTED
+
+//-------------------------------------------------------------------------------------------------
+// Sessions
+//-------------------------------------------------------------------------------------------------
+
+/// The file with the sessions whose windows were open when Visual Studio closed. Visual Studio
+/// does not restore a tool window with more than one instance, so the extension does.
+let private openWindowsFile =
+    Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData, "FSharpInteractive", "windows.txt")
+
+/// Visual Studio closes: keeps the ids of the sessions with a window.
+let saveOpenWindows () =
+    try
+        let ids =
+            [ for s in Sessions.list () do
+                  match package.FindToolWindow(typeof<InteractiveToolWindow>, s.Id, false) with
+                  | :? InteractiveToolWindow as w when not (isNull w.Frame) -> string s.Id
+                  | _ -> () ]
+
+        Directory.CreateDirectory(Path.GetDirectoryName openWindowsFile) |> ignore
+        File.WriteAllText(openWindowsFile, String.Join(",", ids))
+        Log.write ("open windows: " + String.Join(",", ids))
+    with e ->
+        Log.exn "save open windows" e
+
+/// Visual Studio started: opens the windows that were open when it closed, without the focus.
+let restoreOpenWindows () =
+    try
+        if File.Exists openWindowsFile then
+            let ids =
+                File.ReadAllText(openWindowsFile).Split([| ',' |], StringSplitOptions.RemoveEmptyEntries)
+                |> Array.choose (fun t -> match Int32.TryParse(t.Trim()) with | true, n when n >= 0 -> Some n | _ -> None)
+                |> Array.distinct
+                |> Array.sort
+
+            for id in ids do
+                showSession (Sessions.get id) false |> ignore
+
+            Log.write ("restored windows: " + String.Join(",", ids))
+    with e ->
+        Log.exn "restore open windows" e
+
+/// Opens a new session in its own window.
+let newSession () =
+    let session = Sessions.get (Sessions.nextId ())
+    showSession session true |> ignore
+
+/// The user closed the window of the session, or the session's menu closed it: the session ends,
+/// and its saved transcript goes.
+let endSession (session: SessionManager) =
+    if not (isNull session) && session.Id <> 0 then
+        Log.write $"session {session.Id} ends"
+
+        match TranscriptStore.For session with
+        | null -> ()
+        | store -> store.Forget()
+
+        Sessions.remove session
+
+/// Closes the window of the session; the session ends.
+let closeSession (session: SessionManager) =
+    if not (isNull session) && session.Id <> 0 then
+        match package.FindToolWindow(typeof<InteractiveToolWindow>, session.Id, false) with
+        | :? InteractiveToolWindow as window when not (isNull window.Frame) ->
+            (window.Frame :?> IVsWindowFrame).CloseFrame(uint32 __FRAMECLOSE.FRAMECLOSE_NoSave) |> ignore
+        | _ -> ()
+
+        endSession session
+
+/// Asks for the name and the options of the session.
+let editSession (session: SessionManager) =
+    let note = if session.State = Stopped then "" else "New options apply after a Reset."
+
+    match SessionDialog.show "F# Interactive Session" "OK" session.Name session.Options note with
+    | Some(name, options) ->
+        session.Name <- (if String.IsNullOrWhiteSpace name then session.DefaultName else name)
+
+        if options <> session.Options then
+            session.Options <- options
+
+            if session.State <> Stopped then
+                session.Notify(NoticeKind.Info, "The new options apply after a Reset.", "")
+
+        TranscriptStore.SessionsChanged()
+    | None -> ()
+
+/// The script of the active editor runs in a new session from now on.
+let private runScriptInNewSession () =
+    match activeFSharpView () with
+    | Some(_, path) ->
+        let session = Sessions.get (Sessions.nextId ())
+        Sessions.assign path session
+        showSession session false |> ignore
+    | None -> ()
+
+/// An item of the session list in the editor's menu: one command for many ids.
+type private SessionListCommand(handler: EventHandler, query: EventHandler) =
+    inherit OleMenuCommand(handler, null, query, CommandID(Ids.CmdSet, Ids.SessionList))
+
+    override this.DynamicItemMatch(commandId: int) =
+        if commandId >= Ids.SessionList && commandId < Ids.SessionList + Ids.SessionListSize
+           && commandId - Ids.SessionList < Sessions.count () then
+            this.MatchedCommandId <- commandId
+            true
+        else
+            this.MatchedCommandId <- 0
+            false
+
+/// The editor's menu "F# Interactive Session": a check on the session of the script.
+let private addSessionList (service: OleMenuCommandService) =
+    let index (command: OleMenuCommand) =
+        let id = if command.MatchedCommandId = 0 then Ids.SessionList else command.MatchedCommandId
+        command.MatchedCommandId <- 0
+        id - Ids.SessionList
+
+    let script () =
+        match activeFSharpView () with
+        | Some(_, path) when path.EndsWith(".fsx", StringComparison.OrdinalIgnoreCase) -> Some path
+        | _ -> None
+
+    let query =
+        EventHandler(fun sender _ ->
+            let command = sender :?> OleMenuCommand
+            let i = index command
+            let sessions = Sessions.list ()
+
+            match script () with
+            | Some path when i < sessions.Length ->
+                let session = sessions[i]
+                command.Text <- session.Name
+                command.Checked <- obj.ReferenceEquals(Sessions.forScript path, session)
+                command.Visible <- true
+                command.Enabled <- true
+            | _ -> command.Visible <- false)
+
+    let invoke =
+        EventHandler(fun sender _ ->
+            try
+                let command = sender :?> OleMenuCommand
+                let i = index command
+                let sessions = Sessions.list ()
+
+                match script () with
+                | Some path when i < sessions.Length ->
+                    Sessions.assign path sessions[i]
+                    showSession sessions[i] false |> ignore
+                | _ -> ()
+            with e ->
+                Log.exn "session list" e)
+
+    service.AddCommand(SessionListCommand(invoke, query))
+
+    let menu = OleMenuCommand((fun _ _ -> ()), CommandID(Ids.CmdSet, Ids.SessionMenu))
+
+    menu.BeforeQueryStatus.Add(fun _ ->
+        menu.Visible <- (script ()).IsSome
+        menu.Enabled <- menu.Visible)
+
+    service.AddCommand menu
 
 let private addCommand (service: OleMenuCommandService) (id: int) (handler: unit -> unit) (status: (OleMenuCommand -> unit) option) =
     let command = OleMenuCommand((fun _ _ -> (try handler () with e -> Log.exn $"command {id}" e)), CommandID(Ids.CmdSet, id))
@@ -920,9 +1087,12 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
     addCommand service Ids.RunAllCells (fun () -> runActiveCells All) (Some withCells)
     addCommand service Ids.DebugCell (fun () -> runActiveCells Debug) (Some withCells)
     addCommand service Ids.AddCellMarker addCellMarker (Some inScript)
-    addCommand service Ids.Reset (fun () -> SessionManager.Instance.Reset()) None
-    addCommand service Ids.Interrupt (fun () -> SessionManager.Instance.Interrupt()) None
-    addCommand service Ids.Clear (fun () -> SessionManager.Instance.Clear()) None
+    addCommand service Ids.Reset (fun () -> Sessions.active().Reset()) None
+    addCommand service Ids.Interrupt (fun () -> Sessions.active().Interrupt()) None
+    addCommand service Ids.Clear (fun () -> Sessions.active().Clear()) None
+    addCommand service Ids.NewSession newSession None
+    addCommand service Ids.RunInNewSession runScriptInNewSession (Some inScript)
+    addSessionList service
 
     let evaluateCommand =
         OleMenuCommand(
@@ -949,12 +1119,12 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
                     match args with
                     | :? OleMenuCmdEventArgs as a ->
                         match a.InValue with
-                        | :? string as name -> loadProject name
-                        | _ -> loadProject ""
-                    | _ -> loadProject ""
+                        | :? string as name -> loadProject (Sessions.active ()) name
+                        | _ -> loadProject (Sessions.active ()) ""
+                    | _ -> loadProject (Sessions.active ()) ""
                 with e ->
                     Log.exn "load project" e
-                    SessionManager.Instance.Notify(NoticeKind.Error, "Cannot load the project: " + e.Message, e.ToString())),
+                    Sessions.active().Notify(NoticeKind.Error, "Cannot load the project: " + e.Message, e.ToString())),
             CommandID(Ids.CmdSet, Ids.LoadProject),
             ParametersDescription = "$"
         )
@@ -964,23 +1134,26 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
 
     ToolWindowIds.host <-
         {
-            AttachDebugger = fun () -> attachDebugger () |> ignore
+            AttachDebugger = fun session -> attachDebugger session |> ignore
             DetachDebugger = detachDebugger
             IsDebuggerAttached = isDebuggerAttached
             IsPausedInDebugger =
-                fun () ->
+                fun session ->
                     try
-                        isDebuggerAttached () && dte().Debugger.CurrentMode = EnvDTE.dbgDebugMode.dbgBreakMode
+                        isDebuggerAttached session && dte().Debugger.CurrentMode = EnvDTE.dbgDebugMode.dbgBreakMode
                     with _ ->
                         false
             OpenSettings = openSettings
             LoadProject = loadProject
+            NewSession = newSession
+            EditSession = editSession
+            CloseSession = closeSession
         }
+
+    ToolWindowIds.closed <- endSession
 
     InlineResults.OnClick <- fun _ -> showWindow true |> ignore
 
-    SessionManager.Instance.CellReplaced.Add CellBar.NotifyReplaced
-    SessionManager.Instance.StateChanged.Add(fun _ -> CellBar.NotifySessionChanged())
 
     CellBar.OnRun <-
         fun view index kind ->

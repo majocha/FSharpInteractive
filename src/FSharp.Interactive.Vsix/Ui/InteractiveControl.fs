@@ -26,14 +26,20 @@ open FSharp.Interactive.Logic
 /// What the window needs from the rest of the extension.
 type Host =
     {
-        AttachDebugger: unit -> unit
-        DetachDebugger: unit -> unit
-        IsDebuggerAttached: unit -> bool
+        AttachDebugger: SessionManager -> unit
+        DetachDebugger: SessionManager -> unit
+        IsDebuggerAttached: SessionManager -> bool
         /// The debugger is attached to the session and stopped (a breakpoint, a step).
-        IsPausedInDebugger: unit -> bool
+        IsPausedInDebugger: SessionManager -> bool
         OpenSettings: unit -> unit
-        /// Load into F# Interactive the project at a path (a project dropped on the window).
-        LoadProject: string -> unit
+        /// Load into the session the project at a path (a project dropped on the window).
+        LoadProject: SessionManager -> string -> unit
+        /// Opens a new session in its own window.
+        NewSession: unit -> unit
+        /// Asks for the name and the options of the session.
+        EditSession: SessionManager -> unit
+        /// Ends the session and closes its window.
+        CloseSession: SessionManager -> unit
     }
 
 let private layout =
@@ -83,6 +89,10 @@ let private layout =
             <TextBlock Text="Notebook" Margin="4,0,2,0" VerticalAlignment="Center"/>
           </StackPanel>
         </ToggleButton>
+        <Button x:Name="NewSessionButton" AutomationProperties.Name="New session" Style="{{StaticResource ToolButton}}"
+                ToolTip="New session: another F# Interactive process, in its own window">
+          <imaging:CrispImage Moniker="{{x:Static catalog:KnownMonikers.NewWindow}}" Width="16" Height="16"/>
+        </Button>
         <Button x:Name="MoreButton" AutomationProperties.Name="More" Style="{{StaticResource ToolButton}}" ToolTip="More">
           <TextBlock Text="&#x22EF;" FontSize="14" Margin="2,-3,2,0"/>
         </Button>
@@ -268,6 +278,10 @@ let private welcome (owner: FrameworkElement) =
 type InteractiveControl(session: SessionManager, host: Host) as this =
     inherit UserControl()
 
+    // The window can close while the session goes on: its handlers go with it (Close).
+    let subscriptions = List<IDisposable>()
+    let on (e: IObservable<'T>) (f: 'T -> unit) = subscriptions.Add(e.Subscribe f)
+
     let root = XamlReader.Parse(layout.Replace("{StaticResource ", "{DynamicResource ")) :?> Grid
     let find (name: string) = root.FindName name
 
@@ -278,6 +292,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let valuesToggle = find "VariablesToggle" :?> ToggleButton
     let debugToggle = find "DebugToggle" :?> ToggleButton
     let moreButton = find "MoreButton" :?> Button
+    let newSessionButton = find "NewSessionButton" :?> Button
     let statusDot = find "StatusDot" :?> Shapes.Ellipse
     let statusText = find "StatusText" :?> TextBlock
     let statusPill = find "StatusPill" :?> Border
@@ -457,7 +472,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                         if t.Status = TaskStatus.RanToCompletion && not (isNull (box t.Result)) then
                             store[handle] <- t.Result
 
-                            match TranscriptStore.Instance with
+                            match TranscriptStore.For session with
                             | null -> ()
                             | store -> store.ScheduleSave()
 
@@ -474,7 +489,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     /// Below the cells of the saved transcript: when they ran, and what to do with them.
     let restoredDivider (count: int) =
         let panel = WrapPanel(Margin = Thickness(0.0, 0.0, 0.0, 4.0))
-        let saved = match TranscriptStore.Instance with null -> DateTime.Now | s -> s.RestoredFrom
+        let saved = match TranscriptStore.For session with null -> DateTime.Now | s -> s.RestoredFrom
         let cells = if count = 1 then "1 cell" else $"{count} cells"
         panel.Children.Add(Controls.crisp KnownMonikers.History 14.0) |> ignore
 
@@ -537,7 +552,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             | Stopped -> Palette.Dim :> Brush, "Not running"
             | Starting -> Palette.Warning :> Brush, "Starting…"
             | Ready -> Palette.Success :> Brush, "Ready" + details
-            | Busy when host.IsPausedInDebugger() -> Palette.Warning :> Brush, "Paused in the debugger" + details
+            | Busy when host.IsPausedInDebugger session -> Palette.Warning :> Brush, "Paused in the debugger" + details
             | Busy ->
                 let elapsed =
                     match session.Running with
@@ -764,7 +779,9 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             File.WriteAllText(dialog.FileName, Notebook.write $"F# Interactive session, {stamp}" cells)
 
     let moreMenu () =
-        let menu = ContextMenu(PlacementTarget = moreButton, Placement = PlacementMode.Bottom)
+        let menu = Controls.contextMenu ()
+        menu.PlacementTarget <- moreButton
+        menu.Placement <- PlacementMode.Bottom
 
         let item (header: string) (action: unit -> unit) =
             let i = MenuItem(Header = header)
@@ -776,12 +793,20 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         item "Copy the transcript" copyTranscript
         menu.Items.Add(Separator()) |> ignore
         item "Reset with debugging on" (fun () -> session.Reset(true))
+        menu.Items.Add(Separator()) |> ignore
+        item "New session" host.NewSession
+        item "Rename the session and its options…" (fun () -> host.EditSession session)
+
+        if session.Id <> 0 then
+            item "Close the session" (fun () -> host.CloseSession session)
+
+        menu.Items.Add(Separator()) |> ignore
         item "Settings…" host.OpenSettings
         item "Open the log" (fun () -> Controls.openDocumentAt Log.path 1 0)
         menu.IsOpen <- true
 
     let transcriptMenu () =
-        let menu = ContextMenu()
+        let menu = Controls.contextMenu ()
 
         let item (header: string) (command: ICommand) =
             menu.Items.Add(MenuItem(Header = header, Command = command, CommandTarget = viewer)) |> ignore
@@ -817,7 +842,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
         // A step of a pipeline (`|> List.sum`) continues the last result.
         input <-
-            InputEditor.InputEditor(fun code ->
+            InputEditor.InputEditor(session, fun code ->
                 match editing with
                 | null -> session.Execute(Submission.pipelineStep code, null, false) |> ignore
                 | cell ->
@@ -874,7 +899,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             input.RefreshKeyTexts()
 
         showKeys ()
-        Settings.Changed.Add(fun _ -> this.Dispatcher.BeginInvoke(Action(fun () -> try showKeys () with e -> Log.exn "key texts" e)) |> ignore)
+        on Settings.Changed (fun _ -> this.Dispatcher.BeginInvoke(Action(fun () -> try showKeys () with e -> Log.exn "key texts" e)) |> ignore)
 
         // Find in the transcript: the matches change as you type.
         let findTimer = DispatcherTimer(Interval = TimeSpan.FromMilliseconds 120.0)
@@ -968,11 +993,12 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                         input.Focus()
 
                     for p in projects do
-                        host.LoadProject p
+                        host.LoadProject session p
                 with ex ->
                     Log.exn "drop" ex)
 
         runButton.Click.Add(fun _ -> input.Submit())
+        newSessionButton.Click.Add(fun _ -> host.NewSession())
         sendButton.Click.Add(fun _ -> input.Submit())
         stopButton.Click.Add(fun _ -> session.Interrupt())
         resetButton.Click.Add(fun _ -> session.Reset())
@@ -983,8 +1009,8 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         valuesRefresh.Click.Add(fun _ -> refreshValues ())
 
         debugToggle.Click.Add(fun _ ->
-            if debugToggle.IsChecked = Nullable true then host.AttachDebugger() else host.DetachDebugger()
-            debugToggle.IsChecked <- Nullable(host.IsDebuggerAttached()))
+            if debugToggle.IsChecked = Nullable true then host.AttachDebugger session else host.DetachDebugger session
+            debugToggle.IsChecked <- Nullable(host.IsDebuggerAttached session))
 
         viewer.Loaded.Add(fun _ ->
             if isNull scroller then
@@ -1007,11 +1033,11 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                 e.Handled <- true
                 input.Insert e.Text)
 
-        session.CellAdded.Add addCell
-        session.Cleared.Add(fun () -> rebuild ())
+        on session.CellAdded addCell
+        on session.Cleared (fun () -> rebuild ())
 
         // Notebook mode: a cell that runs again takes the old one's place.
-        session.CellReplaced.Add(fun (old, fresh) ->
+        on session.CellReplaced (fun (old, fresh) ->
             if obj.ReferenceEquals(old, editing) then
                 endEdit ()
 
@@ -1030,7 +1056,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
             refreshStale ())
 
-        session.CellRemoved.Add(fun cell ->
+        on session.CellRemoved (fun cell ->
             if obj.ReferenceEquals(cell, editing) then
                 endEdit ()
 
@@ -1042,7 +1068,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
             if session.Cells.Count = 0 then rebuild () else refreshStale ())
 
-        session.CellMoved.Add(fun (cell, other, down) ->
+        on session.CellMoved (fun (cell, other, down) ->
             match views.TryGetValue cell, views.TryGetValue other with
             | (true, v), (true, o) ->
                 document.Blocks.Remove v.Block |> ignore
@@ -1058,22 +1084,22 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         notebookToggle.Checked.Add(fun _ -> session.Notebook <- true)
         notebookToggle.Unchecked.Add(fun _ -> session.Notebook <- false)
 
-        session.NotebookChanged.Add(fun () ->
+        on session.NotebookChanged (fun () ->
             notebookToggle.IsChecked <- Nullable session.Notebook
 
             if not session.Notebook then
                 endEdit ()
 
             refreshStale ())
-        session.NoticeAdded.Add addNotice
+        on session.NoticeAdded addNotice
 
-        session.StateChanged.Add(fun _ ->
+        on session.StateChanged (fun _ ->
             updateStatus ()
 
             if session.State = Ready then
                 refreshValues ())
 
-        session.CellCompleted.Add(fun _ ->
+        on session.CellCompleted (fun _ ->
             refreshStale ()
             refreshValues ()
             // New bindings: an error about a name that did not exist can be gone.
@@ -1092,14 +1118,14 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                     | true, view -> view.Tick()
                     | _ -> ()
 
-            let attached = host.IsDebuggerAttached()
+            let attached = host.IsDebuggerAttached session
 
             if debugToggle.IsChecked <> Nullable attached then
                 debugToggle.IsChecked <- Nullable attached)
 
         timer.Start()
 
-        Palette.Changed.Add(fun () ->
+        on Palette.Changed (fun () ->
             ImageThemingUtilities.SetImageBackgroundColor(root, Palette.Background.Color)
             document.Background <- Palette.Background)
 
@@ -1148,6 +1174,11 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
     member _.Close() =
         timer.Stop()
+
+        for s in subscriptions do
+            s.Dispose()
+
+        subscriptions.Clear()
 
         if not (isNull input) then
             input.Close()

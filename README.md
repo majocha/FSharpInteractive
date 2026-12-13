@@ -69,6 +69,11 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   See [Cells in scripts](https://majocha.github.io/FSharpInteractive/guide/script-cells/).
 
   ![Cells in a script, with run numbers and stale marks](docs/images/script-cells.png)
+- More than one session: **New session** on the toolbar opens another session, with its own process,
+  transcript and options, in its own window. Visual Studio docks the windows as tabs, side by side, or on
+  another monitor. A script stays with the session where it ran first; right-click > **F# Interactive
+  Session** moves it. The windows, names, options and transcripts come back when Visual Studio starts.
+  See [More than one session](https://majocha.github.io/FSharpInteractive/guide/multiple-sessions/).
 - Notebook mode (the **Notebook** button): a cell runs again in its place, not as a new cell at the end, and
   its number changes to the new run number. **Edit** puts a cell's code in the input box with a banner; run it,
   and the cell changes in its place (Esc cancels). The **⋯** menu of a cell has **Run to here** (the cells from

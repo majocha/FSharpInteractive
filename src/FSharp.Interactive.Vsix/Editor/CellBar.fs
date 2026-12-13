@@ -46,8 +46,9 @@ type CellRun =
 /// One run of a cell: the lines that ran (they move with edits), the cell in the session, the
 /// code as it was, and the session that ran it.
 [<AllowNullLiteral>]
-type CellRunRecord(span: ITrackingSpan, cell: Cell, code: string) =
+type CellRunRecord(span: ITrackingSpan, session: SessionManager, cell: Cell, code: string) =
     member _.Span = span
+    member _.Session = session
     member val Cell = cell with get, set
     member _.Code = code
     /// The session generation when the cell finished; -1 until then.
@@ -65,14 +66,19 @@ type CellBar(view: IWpfTextView) =
 
     let normalize (code: string) = code.Replace("\r\n", "\n").Trim()
 
-    /// The package sets the session; an editor can open before that.
-    let generation () =
-        match SessionManager.Instance with
-        | null -> -1
-        | session -> session.Generation
+    /// The file of the script; null for a buffer without a file.
+    let scriptPath () =
+        match view.TextBuffer.Properties.TryGetProperty<ITextDocument> typeof<ITextDocument> with
+        | true, document -> document.FilePath
+        | _ -> null
 
-    /// The run is from the session that has the values now.
-    let isLive (r: CellRunRecord) = r.Generation >= 0 && r.Generation = generation ()
+    /// The session that the script runs in now. The package makes the sessions; an editor can
+    /// open before that (null).
+    let scriptSession () = Sessions.forScript (scriptPath ())
+
+    /// The run is from the session that has the values now: the script's session, not reset since.
+    let isLive (r: CellRunRecord) =
+        r.Generation >= 0 && r.Generation = r.Session.Generation && obj.ReferenceEquals(r.Session, scriptSession ())
 
     let link (text: string) (tooltip: string) (moniker: Microsoft.VisualStudio.Imaging.Interop.ImageMoniker option) (action: unit -> unit) =
         let content = StackPanel(Orientation = Orientation.Horizontal)
@@ -178,6 +184,8 @@ type CellBar(view: IWpfTextView) =
                         if isNull r || not (isLive r) || (r.Cell.State <> Succeeded && r.Cell.State <> Failed) then -1 else r.Cell.Number)
 
                 let stale = Notebook.stale numbers
+                let current = scriptSession ()
+                let firstBar = cells |> List.tryFindIndex (fun c -> c.Marker >= 0)
 
                 cells
                 |> List.iteri (fun i cell ->
@@ -200,6 +208,12 @@ type CellBar(view: IWpfTextView) =
 
                                 bar.Children.Add(link "Debug" "Run the cell in the debugger" None (fun () -> onRun view i Debug)) |> ignore
 
+                            // With more than one session: the session of the script, on the first bar.
+                            if Some i = firstBar && Sessions.count () > 1 && not (isNull current) then
+                                let name = TextBlock(Text = $"in {current.Name}", Foreground = Palette.Dim, Margin = Thickness(8.0, 0.0, 0.0, 0.0), VerticalAlignment = VerticalAlignment.Center)
+                                name.ToolTip <- "The session that this script runs in. To change it, right-click > F# Interactive Session."
+                                bar.Children.Add name |> ignore
+
                             match last[i] with
                             | null -> ()
                             | r ->
@@ -215,7 +229,10 @@ type CellBar(view: IWpfTextView) =
                                 state.Children.Add(TextBlock(Text = text, Foreground = brush, VerticalAlignment = VerticalAlignment.Center)) |> ignore
                                 bar.Children.Add state |> ignore
 
-                                if r.Cell.State.IsFinished && r.Generation >= 0 && not (isLive r) then
+                                if r.Cell.State.IsFinished && r.Generation >= 0 && not (obj.ReferenceEquals(r.Session, current)) then
+                                    bar.Children.Add(badge "other session" Palette.Dim $"It ran in {r.Session.Name}. The script runs in another session now: run it again there.")
+                                    |> ignore
+                                elif r.Cell.State.IsFinished && r.Generation >= 0 && not (isLive r) then
                                     bar.Children.Add(badge "earlier session" Palette.Dim "It ran in an earlier session: its values are not in this session. Run it again.")
                                     |> ignore
                                 elif stale[i] then
@@ -235,7 +252,7 @@ type CellBar(view: IWpfTextView) =
                         | _ -> ())
 
     /// `span` ran as `cell`. It counts as a run of a script cell when it is all the code of one.
-    member this.Sent(cell: Cell, span: SnapshotSpan) =
+    member this.Sent(session: SessionManager, cell: Cell, span: SnapshotSpan) =
         let _, cells = this.Current
         let snapshot = span.Snapshot
         let first = snapshot.GetLineNumberFromPosition span.Start.Position
@@ -243,12 +260,12 @@ type CellBar(view: IWpfTextView) =
 
         match ScriptCells.at cells first with
         | Some i when cells[i].First = first && cells[i].Last = last ->
-            let record = CellRunRecord(snapshot.CreateTrackingSpan(span.Span, SpanTrackingMode.EdgeExclusive), cell, span.GetText())
+            let record = CellRunRecord(snapshot.CreateTrackingSpan(span.Span, SpanTrackingMode.EdgeExclusive), session, cell, span.GetText())
             runs.Add record
 
             let update () =
                 if record.Generation < 0 && record.Cell.State.IsFinished then
-                    record.Generation <- generation ()
+                    record.Generation <- session.Generation
 
                 view.VisualElement.Dispatcher.BeginInvoke(Action(fun () -> this.Render())) |> ignore
 
@@ -271,7 +288,7 @@ type CellBar(view: IWpfTextView) =
 
                     fresh.Changed.Add(fun () ->
                         if r.Generation < 0 && fresh.State.IsFinished then
-                            r.Generation <- generation ()
+                            r.Generation <- r.Session.Generation
 
                         view.VisualElement.Dispatcher.BeginInvoke(Action(fun () -> this.Render())) |> ignore)
 
@@ -312,8 +329,10 @@ type internal CellBarListener() =
             let render () = view.VisualElement.Dispatcher.BeginInvoke(Action(fun () -> bar.Render())) |> ignore
             let settings = Settings.Changed.Subscribe(fun _ -> render ())
             let session = CellBar.SessionChangedEvent.Subscribe(fun () -> render ())
+            let sessions = Sessions.Changed.Subscribe(fun () -> render ())
 
             view.Closed.Add(fun _ ->
                 replaced.Dispose()
                 settings.Dispose()
-                session.Dispose())
+                session.Dispose()
+                sessions.Dispose())

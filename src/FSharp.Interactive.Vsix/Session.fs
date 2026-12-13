@@ -104,8 +104,25 @@ type SessionState =
 /// The F# Interactive session of this VS instance: its process, the queue of submissions and the
 /// transcript. Members are called on the UI thread, and events are raised there.
 [<Sealed; AllowNullLiteral>]
-type SessionManager(ui: SynchronizationContext) =
+/// A session: an F# Interactive process with its transcript. Each F# Interactive window has one;
+/// `id` is the instance number of the window (0 for the first window).
+type SessionManager(ui: SynchronizationContext, id: int) =
     static let mutable instance: SessionManager = null
+
+    // A spare session process with its arguments and folder: it starts after a session is ready,
+    // and the next start takes it, so Reset does not wait for a new process. All the sessions
+    // share one spare with the default arguments. Its output goes to the session and the
+    // generation in the cell, which are set when it is taken.
+    static let mutable spare: (string[] * string * Task<Connection> * (SessionManager * int) ref) option = None
+
+    static let killSpare () =
+        match spare with
+        | Some(_, _, starting, _) ->
+            spare <- None
+
+            starting.ContinueWith(fun (t: Task<Connection>) -> if t.Status = TaskStatus.RanToCompletion then t.Result.Kill())
+            |> ignore
+        | None -> ()
 
     let cells = List<Cell>()
     let queue = Queue<Cell>()
@@ -121,22 +138,14 @@ type SessionManager(ui: SynchronizationContext) =
     let mutable forceDebug = false
     let mutable workingDirectory: string = null
 
-    // A spare session process with its arguments and folder: it starts after a session is ready,
-    // and the next start takes it, so Reset does not wait for a new process. Its output goes to the
-    // generation in the cell, which is set when it is taken.
-    let mutable spare: (string[] * string * Task<Connection> * int ref) option = None
-
     // The folder that the taken spare must go to with the next cell: it started in another one.
     let mutable pendingDirectory: string = null
 
-    let killSpare () =
-        match spare with
-        | Some(_, _, starting, _) ->
-            spare <- None
+    let mutable name = if id = 0 then "F# Interactive" else $"F# Interactive {id + 1}"
+    let nameChanged = Event<unit>()
 
-            starting.ContinueWith(fun (t: Task<Connection>) -> if t.Status = TaskStatus.RanToCompletion then t.Result.Kill())
-            |> ignore
-        | None -> ()
+    // More F# Interactive options for this session only.
+    let mutable options = ""
 
     let stateChanged = Event<SessionState>()
     let cellAdded = Event<Cell>()
@@ -228,6 +237,7 @@ type SessionManager(ui: SynchronizationContext) =
                 "--use:" + Environment.ExpandEnvironmentVariables(s.StartupScript.Trim().Trim('"'))
 
             yield! Settings.splitArguments s.SessionArguments
+            yield! Settings.splitArguments options
         |]
 
     /// Output for no running cell (a background thread, a timer) goes to the newest cell.
@@ -246,9 +256,36 @@ type SessionManager(ui: SynchronizationContext) =
 
     member val InitialDirectory: Func<string> = Func<string>(fun () -> Environment.GetFolderPath Environment.SpecialFolder.UserProfile) with get, set
 
+    /// The active session: the session of the F# Interactive window that had the focus last.
     static member Instance
         with get () = instance
         and set v = instance <- v
+
+    /// Ends the spare session process (Visual Studio closes).
+    static member KillSpare() = killSpare ()
+
+    /// The instance number of the session's window.
+    member _.Id = id
+
+    /// The name of the session: the title of its window.
+    member _.Name
+        with get () = name
+        and set (v: string) =
+            let v = if String.IsNullOrWhiteSpace v then name else v.Trim()
+
+            if v <> name then
+                name <- v
+                nameChanged.Trigger()
+
+    member _.NameChanged = nameChanged.Publish
+
+    /// The name of the session when the user did not give one.
+    member _.DefaultName = if id = 0 then "F# Interactive" else $"F# Interactive {id + 1}"
+
+    /// More F# Interactive options for this session only; they apply to the next start.
+    member _.Options
+        with get () = options
+        and set (v: string) = options <- (if isNull v then "" else v.Trim())
 
     member _.State = state
     member _.Info = info
@@ -383,9 +420,9 @@ type SessionManager(ui: SynchronizationContext) =
 
         let connect () : Task<Connection> =
             match spare with
-            | Some(spareArgs, spareDirectory, starting, assigned) when spareArgs = args && not starting.IsFaulted && not starting.IsCanceled ->
+            | Some(spareArgs, spareDirectory, starting, owner) when spareArgs = args && not starting.IsFaulted && not starting.IsCanceled ->
                 spare <- None
-                assigned.Value <- gen
+                owner.Value <- (this, gen)
                 Log.write "start: the spare session"
 
                 pendingDirectory <-
@@ -404,9 +441,11 @@ type SessionManager(ui: SynchronizationContext) =
                         pendingDirectory <- null
                         return! fresh ()
                 }
-            | _ ->
+            | Some _ when String.IsNullOrWhiteSpace options ->
+                // The default arguments changed (the settings): the spare is of no use.
                 killSpare ()
                 fresh ()
+            | _ -> fresh ()
 
         task {
             try
@@ -545,11 +584,23 @@ type SessionManager(ui: SynchronizationContext) =
         | _ -> ()
 
     /// Starts a spare process for the next start, with the same arguments, if the options want one.
+    /// Only a session with the default arguments makes one: the spare is for all the sessions.
     member private this.PrepareSpare(args: string[], directory: string) =
-        if Settings.current.FastReset && spare.IsNone then
-            let assigned = ref -1
-            let starting = HostConnection.start args directory (fun n -> this.OnOutput assigned.Value n) (fun () -> this.OnReadLine assigned.Value ())
-            spare <- Some(args, directory, starting, assigned)
+        if Settings.current.FastReset && spare.IsNone && String.IsNullOrWhiteSpace options then
+            let owner = ref (Unchecked.defaultof<SessionManager>, -1)
+
+            let output n =
+                match owner.Value with
+                | (m, g) when not (isNull (box m)) -> m.OnOutput g n
+                | _ -> ()
+
+            let readLine () =
+                match owner.Value with
+                | (m, g) when not (isNull (box m)) -> m.OnReadLine g ()
+                | _ -> Task.FromResult<string> null
+
+            let starting = HostConnection.start args directory output readLine
+            spare <- Some(args, directory, starting, owner)
 
     /// Starts the session if it is not running.
     member this.Start() =
@@ -732,10 +783,105 @@ type SessionManager(ui: SynchronizationContext) =
 
     member _.Shutdown() =
         generation <- generation + 1
-        killSpare ()
 
         match connection with
         | Some conn -> conn.Kill()
         | None -> ()
 
         connection <- None
+
+/// The sessions: one for each F# Interactive window, with the instance number of the window as
+/// its id. Session 0 always exists. A script runs in the session where it ran first.
+module Sessions =
+    let private all = List<SessionManager>()
+    let private scripts = Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+    let private changed = Event<unit>()
+    let mutable private factory: int -> SessionManager = fun _ -> null
+
+    /// A session was added, removed or renamed, or a script went to another session.
+    let Changed = changed.Publish
+
+    /// Called by the package: makes a new session with an id.
+    let initialize (create: int -> SessionManager) = factory <- create
+
+    let list () = all |> Seq.sortBy _.Id |> List.ofSeq
+
+    let count () = all.Count
+
+    let tryGet (id: int) = all |> Seq.tryFind (fun s -> s.Id = id)
+
+    /// The session with the id; makes it when it does not exist. Null before the package starts.
+    let get (id: int) =
+        match tryGet id with
+        | Some s -> s
+        | None ->
+            match factory id with
+            | null -> null
+            | s ->
+                all.Add s
+                s.NameChanged.Add(fun () -> changed.Trigger())
+                changed.Trigger()
+                s
+
+    /// The session of the window that had the focus last; else session 0. Null before the package starts.
+    let active () =
+        match SessionManager.Instance with
+        | null -> (match tryGet 0 with Some s -> s | None -> null)
+        | s when all.Contains s -> s
+        | _ -> (match tryGet 0 with Some s -> s | None -> null)
+
+    let activate (session: SessionManager) =
+        if not (isNull session) && not (obj.ReferenceEquals(SessionManager.Instance, session)) then
+            SessionManager.Instance <- session
+
+    /// The lowest id that no session has.
+    let nextId () = Seq.initInfinite id |> Seq.find (fun i -> (tryGet i).IsNone)
+
+    /// The session of the script, if the script ran in a session that still exists.
+    let ofScript (path: string) =
+        if String.IsNullOrEmpty path then
+            None
+        else
+            match scripts.TryGetValue path with
+            | true, id -> tryGet id
+            | _ -> None
+
+    /// The session for code from a file: the session of the script, else the active session.
+    let forScript (path: string) =
+        match ofScript path with
+        | Some s -> s
+        | None -> active ()
+
+    /// The script runs in the session from now on.
+    let assign (path: string) (session: SessionManager) =
+        if not (String.IsNullOrEmpty path) && not (isNull session) then
+            match scripts.TryGetValue path with
+            | true, id when id = session.Id -> ()
+            | _ ->
+                scripts[path] <- session.Id
+                changed.Trigger()
+
+    /// The scripts and the ids of their sessions (to save them).
+    let scriptSessions () = [ for KeyValue(path, id) in scripts -> path, id ]
+
+    /// Replaces the scripts and their sessions (a solution opens).
+    let setScriptSessions (pairs: (string * int) list) =
+        scripts.Clear()
+
+        for path, id in pairs do
+            scripts[path] <- id
+
+        changed.Trigger()
+
+    /// Ends the session and forgets it. Session 0 stays.
+    let remove (session: SessionManager) =
+        if not (isNull session) && session.Id <> 0 && all.Remove session then
+            session.Shutdown()
+
+            for path in [ for KeyValue(p, id) in scripts do if id = session.Id then p ] do
+                scripts.Remove path |> ignore
+
+            if obj.ReferenceEquals(SessionManager.Instance, session) then
+                SessionManager.Instance <- (match tryGet 0 with Some s -> s | None -> null)
+
+            changed.Trigger()

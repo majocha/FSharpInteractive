@@ -30,7 +30,8 @@ module internal PackageIds =
 [<Guid(PackageIds.Guid)>]
 [<PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)>]
 [<ProvideMenuResource("Menus.ctmenu", 1)>]
-[<ProvideToolWindow(typeof<InteractiveToolWindow>, Style = VsDockStyle.Tabbed, Window = PackageIds.OutputWindow, Orientation = ToolWindowOrientation.Bottom)>]
+// One window for each session (MultiInstances): Visual Studio docks, tabs, floats and restores them.
+[<ProvideToolWindow(typeof<InteractiveToolWindow>, MultiInstances = true, Style = VsDockStyle.Tabbed, Window = PackageIds.OutputWindow, Orientation = ToolWindowOrientation.Bottom)>]
 [<ProvideSettingsManifest>]
 [<ProvideAutoLoad(VSConstants.UICONTEXT.ShellInitialized_string, PackageAutoLoadFlags.BackgroundLoad)>]
 type InteractivePackage() =
@@ -83,9 +84,24 @@ type InteractivePackage() =
             let! commandService = services.GetServiceAsync(typeof<IMenuCommandService>)
             do! joinableTaskFactory.SwitchToMainThreadAsync(cancellationToken)
 
-            let session = SessionManager(SynchronizationContext.Current)
-            session.InitialDirectory <- Func<string>(solutionDirectory)
-            SessionManager.Instance <- session
+            let ui = SynchronizationContext.Current
+
+            // Each session keeps its transcript, and tells the cell bars of the scripts about its runs.
+            let create (id: int) =
+                let session = SessionManager(ui, id)
+                session.InitialDirectory <- Func<string>(solutionDirectory)
+                session.CellReplaced.Add FSharp.Interactive.Editor.CellBar.NotifyReplaced
+                session.StateChanged.Add(fun _ -> FSharp.Interactive.Editor.CellBar.NotifySessionChanged())
+
+                try
+                    TranscriptStore.Start(session, solutionFile) |> ignore
+                with e ->
+                    Log.exn "transcript store" e
+
+                session
+
+            Sessions.initialize create
+            Sessions.Changed.Add(fun () -> TranscriptStore.SessionsChanged())
 
             try
                 let componentModel = Package.GetGlobalService(typeof<SComponentModel>) :?> IComponentModel
@@ -99,32 +115,43 @@ type InteractivePackage() =
             with e ->
                 Log.exn "palette" e
 
+            Sessions.activate (Sessions.get 0)
+
             try
-                let store = TranscriptStore.Start(session, solutionFile)
-                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeCloseSolution.Add(fun _ -> store.SaveNow())
-                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseSolution.Add(fun _ -> store.SolutionChanged())
-                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenSolution.Add(fun _ -> store.SolutionChanged())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeCloseSolution.Add(fun _ -> TranscriptStore.SaveAll())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseSolution.Add(fun _ -> TranscriptStore.SolutionChanged())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenSolution.Add(fun _ -> TranscriptStore.SolutionChanged())
             with e ->
-                Log.exn "transcript store" e
+                Log.exn "solution events" e
 
             match commandService with
             | :? OleMenuCommandService as service -> Commands.initialize this service
             | _ -> Log.write "no menu command service"
 
+            // After the shell restored its own windows: the session windows come back.
+            joinableTaskFactory.StartOnIdle(fun () -> Commands.restoreOpenWindows ()) |> ignore
+
             Log.write "package initialized"
         }
+
+    /// Visual Studio asks before it closes: from now on a window that closes keeps its session.
+    override _.QueryClose(canClose: byref<bool>) =
+        ToolWindowIds.shuttingDown <- true
+        Commands.saveOpenWindows ()
+        TranscriptStore.SaveAll()
+        canClose <- true
+        VSConstants.S_OK
 
     override _.Dispose(disposing: bool) =
         if disposing then
             if not (isNull settings) then
                 settings.Dispose()
 
-            match TranscriptStore.Instance with
-            | null -> ()
-            | store -> store.SaveNow()
+            TranscriptStore.SaveAll()
 
-            match SessionManager.Instance with
-            | null -> ()
-            | session -> session.Shutdown()
+            for session in Sessions.list () do
+                session.Shutdown()
+
+            SessionManager.KillSpare()
 
         base.Dispose disposing

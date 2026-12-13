@@ -94,27 +94,42 @@ module TranscriptCells =
             with _ ->
                 null
 
-/// Saves and loads the transcript of the session. Members are called on the UI thread.
+/// Saves and loads the transcript of a session, with its name, options and scripts. Each session
+/// has its file (Transcript.fileForSession). Members are called on the UI thread.
 [<Sealed; AllowNullLiteral>]
 type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
-    static let mutable instance: TranscriptStore = null
+    static let stores = List<TranscriptStore>()
     let writeLock = obj ()
     let localAppData = Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData
     let mutable path: string = null
     let mutable scheduled = false
     let mutable restoredFrom = DateTime.MinValue
+    let mutable forgotten = false
 
     let enabled () = Settings.current.KeepTranscript
 
+    let fileNow () = Transcript.fileForSession (solutionFile ()) localAppData session.Id
+
     let snapshot () =
         let cells = session.Cells |> Seq.choose TranscriptCells.toSaved |> Array.ofSeq
-        { version = Transcript.currentVersion; saved = DateTime.Now; cells = cells; notebook = session.Notebook }
+        let scripts = [| for p, id in Sessions.scriptSessions () do if id = session.Id then p |]
+
+        {
+            version = Transcript.currentVersion
+            saved = DateTime.Now
+            cells = cells
+            notebook = session.Notebook
+            name = (if session.Name = session.DefaultName then null else session.Name)
+            options = (if String.IsNullOrEmpty session.Options then null else session.Options)
+            scripts = (if scripts.Length = 0 then null else scripts)
+        }
 
     let write (file: string) (transcript: SavedTranscript) =
         lock writeLock (fun () ->
             try
-                // An empty notebook is kept: its mode is.
-                if transcript.cells.Length = 0 && not transcript.notebook then
+                // An empty notebook is kept: its mode is. So are a name, options and scripts.
+                if transcript.cells.Length = 0 && not transcript.notebook && isNull transcript.name
+                   && isNull transcript.options && isNull transcript.scripts then
                     if File.Exists file then File.Delete file
                 else
                     Directory.CreateDirectory(Path.GetDirectoryName file) |> ignore
@@ -126,19 +141,23 @@ type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
             with e ->
                 Log.exn "save transcript" e)
 
-    static member Instance = instance
+    /// The store of the session; null when it has none.
+    static member For(session: SessionManager) =
+        stores |> Seq.tryFind (fun s -> obj.ReferenceEquals(s.Session, session)) |> Option.toObj
+
+    member _.Session = session
 
     /// When the restored cells were saved.
     member _.RestoredFrom = restoredFrom
 
     /// Writes the transcript now, on this thread (Visual Studio closes, the solution changes).
     member _.SaveNow() =
-        if enabled () && not (isNull path) then
+        if enabled () && not (isNull path) && not forgotten then
             write path (snapshot ())
 
     /// Writes the transcript a moment from now, on another thread.
     member this.ScheduleSave() =
-        if enabled () && not scheduled then
+        if enabled () && not scheduled && not forgotten then
             scheduled <- true
 
             Task
@@ -147,7 +166,7 @@ type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
                     (fun (_: Task) ->
                         scheduled <- false
 
-                        if not (isNull path) then
+                        if not (isNull path) && not forgotten then
                             let file = path
                             let transcript = snapshot ()
                             Task.Run(fun () -> write file transcript) |> ignore),
@@ -155,28 +174,37 @@ type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
                 )
             |> ignore
 
-    /// Saves the transcript of the solution that closes, and shows the one of the solution that is
-    /// open now (none: the transcript of no solution).
-    member this.SolutionChanged() =
-        this.SaveNow()
-        path <- Transcript.fileFor (solutionFile ()) localAppData
-        session.Clear()
-        this.Load()
+    /// The session ended: deletes its file, so that a new session with its id starts empty.
+    member this.Forget() =
+        forgotten <- true
+        stores.Remove this |> ignore
+
+        if not (isNull path) then
+            lock writeLock (fun () -> try File.Delete path with e -> Log.exn "delete transcript" e)
 
     member _.Load() =
         if enabled () then
             if isNull path then
-                path <- Transcript.fileFor (solutionFile ()) localAppData
+                path <- fileNow ()
 
             try
                 // The mode belongs to the transcript of the solution.
                 let mutable notebook = false
+                session.Name <- session.DefaultName
+                session.Options <- ""
 
                 if File.Exists path then
                     match Transcript.deserialize (File.ReadAllText path) with
                     | Some t ->
                         restoredFrom <- t.saved
                         notebook <- t.notebook
+                        session.Name <- (if isNull t.name then session.DefaultName else t.name)
+                        session.Options <- t.options
+
+                        if not (isNull t.scripts) then
+                            for script in t.scripts do
+                                Sessions.assign script session
+
                         session.AddRestored [ for c in t.cells -> TranscriptCells.ofSaved c ]
                     | None -> Log.write ("not a transcript: " + path)
 
@@ -184,10 +212,34 @@ type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
             with e ->
                 Log.exn "load transcript" e
 
-    /// Starts to keep the transcript: loads the saved one and saves on each change.
+    /// Saves all the transcripts (Visual Studio closes, the solution closes).
+    static member SaveAll() =
+        for store in List.ofSeq stores do
+            store.SaveNow()
+
+    /// Saves the transcripts of the solution that closes, and shows the ones of the solution that
+    /// is open now (none: the transcripts of no solution).
+    static member SolutionChanged() =
+        TranscriptStore.SaveAll()
+        Sessions.setScriptSessions []
+
+        for store in List.ofSeq stores do
+            store.Reload()
+
+    member private this.Reload() =
+        path <- fileNow ()
+        session.Clear()
+        this.Load()
+
+    /// Starts to keep the transcript of the session: loads the saved one and saves on each change.
     static member Start(session: SessionManager, solutionFile: unit -> string) =
         let store = TranscriptStore(session, solutionFile)
-        instance <- store
+        stores.Add store
         session.TranscriptChanged.Add(fun () -> store.ScheduleSave())
         store.Load()
         store
+
+    /// A session was renamed or a script went to another session: the files say so.
+    static member SessionsChanged() =
+        for store in List.ofSeq stores do
+            store.ScheduleSave()

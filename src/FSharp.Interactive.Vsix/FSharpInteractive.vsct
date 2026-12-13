@@ -10,7 +10,26 @@
   <Include href="KnownImageIds.vsct"/>
 
   <Commands package="guidFSharpInteractivePackage">
+    <Menus>
+      <!-- The session of the script: one item for each session (SessionList), and New Session. -->
+      <Menu guid="guidFSharpInteractiveCmdSet" id="SessionMenu" priority="0x0115" type="Menu">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="EditorGroup"/>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>F# Interactive Session</ButtonText>
+          <CommandName>F# Interactive Session</CommandName>
+        </Strings>
+      </Menu>
+    </Menus>
+
     <Groups>
+      <Group guid="guidFSharpInteractiveCmdSet" id="SessionListGroup" priority="0x0100">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="SessionMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="SessionNewGroup" priority="0x0200">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="SessionMenu"/>
+      </Group>
       <Group guid="guidFSharpInteractiveCmdSet" id="EditorGroup" priority="0x0101">
         <Parent guid="guidSHLMainMenu" id="IDM_VS_CTXT_CODEWIN"/>
       </Group>
@@ -134,6 +153,35 @@
           <LocCanonicalName>.FSharpInteractive.AddCellMarker</LocCanonicalName>
         </Strings>
       </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="SessionList" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="SessionListGroup"/>
+        <CommandFlag>DynamicItemStart</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>TextChanges</CommandFlag>
+        <Strings>
+          <ButtonText>F# Interactive</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="RunInNewSession" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="SessionNewGroup"/>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings>
+          <ButtonText>New Session</ButtonText>
+          <CanonicalName>.FSharpInteractive.RunScriptInNewSession</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.RunScriptInNewSession</LocCanonicalName>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="NewSession" priority="0x0101" type="Button">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1"/>
+        <Icon guid="ImageCatalogGuid" id="FSInteractiveWindow"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>New F# Interactive Session</ButtonText>
+          <CanonicalName>.FSharpInteractive.NewSession</CanonicalName>
+          <LocCanonicalName>.FSharpInteractive.NewSession</LocCanonicalName>
+        </Strings>
+      </Button>
       <!-- No menu: Shift+Enter in a script with cells. -->
       <Button guid="guidFSharpInteractiveCmdSet" id="RunCellAndNext" priority="0x0204" type="Button">
         <CommandFlag>CommandWellOnly</CommandFlag>
@@ -214,6 +262,13 @@
       <IDSymbol name="RunAllCells" value="0x010D"/>
       <IDSymbol name="AddCellMarker" value="0x010E"/>
       <IDSymbol name="DebugCell" value="0x010F"/>
+      <IDSymbol name="NewSession" value="0x0110"/>
+      <IDSymbol name="RunInNewSession" value="0x0111"/>
+      <IDSymbol name="SessionMenu" value="0x1002"/>
+      <IDSymbol name="SessionListGroup" value="0x1003"/>
+      <IDSymbol name="SessionNewGroup" value="0x1004"/>
+      <!-- 0x0180 to 0x01BF: one item for each session. -->
+      <IDSymbol name="SessionList" value="0x0180"/>
     </GuidSymbol>
   </Symbols>
 </CommandTable>

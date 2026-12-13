@@ -16,6 +16,7 @@ and scripts on .NET in a separate process, and it shows the results in a transcr
 | [Debugging](debugging.md) | Breakpoints in scripts, Debug in F# Interactive, and Debug Cell. |
 | [Projects and packages](projects-and-packages.md) | Load a project, NuGet packages, and package feeds. |
 | [Sessions](sessions.md) | Stop, Reset, the startup script, session options, console input, and WinForms. |
+| [More than one session](multiple-sessions.md) | New sessions in their own windows, which session runs a script, names, options, and close. |
 | [Settings](settings.md) | All the settings in Tools > Options. |
 | [Keys](keyboard.md) | All the keys in one table. |
 | [Problems and logs](troubleshooting.md) | Known problems and where the logs are. |

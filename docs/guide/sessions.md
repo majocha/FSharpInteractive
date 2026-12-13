@@ -34,6 +34,9 @@ The startup script runs when a session starts. Set its path in "Startup script" 
 
 The options apply to the next session. To use them now, click Reset.
 
+To give one session its own options, or to have more than one session, see
+[More than one session](multiple-sessions.md).
+
 ## The working folder
 
 The working folder of the session is the folder of the script that the code came from. For code from the

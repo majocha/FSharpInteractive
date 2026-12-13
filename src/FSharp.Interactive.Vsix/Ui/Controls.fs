@@ -30,6 +30,12 @@ let xmlns =
 let private stylesXaml =
     $"""
 <ResourceDictionary {xmlns}>
+  <!-- Tooltips in the colors of the Visual Studio theme. -->
+  <Style TargetType="ToolTip">
+    <Setter Property="Background" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolTipBrushKey}}}}"/>
+    <Setter Property="Foreground" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolTipTextBrushKey}}}}"/>
+    <Setter Property="BorderBrush" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.ToolTipBorderBrushKey}}}}"/>
+  </Style>
   <ControlTemplate x:Key="FlatButtonTemplate" TargetType="ButtonBase">
     <Border x:Name="Bd" Background="{{TemplateBinding Background}}" BorderBrush="{{TemplateBinding BorderBrush}}"
             BorderThickness="{{TemplateBinding BorderThickness}}" Padding="{{TemplateBinding Padding}}"
@@ -205,6 +211,86 @@ let createResources () =
         resources[key] <- brush
 
     resources
+
+/// Menus in the colors of the Visual Studio theme: WPF's own menus are light in a dark theme.
+let private menuXaml =
+    let color (key: string) = $"{{DynamicResource {{x:Static vsshell:EnvironmentColors.{key}}}}}"
+
+    $"""
+<ResourceDictionary {xmlns}>
+  <Style TargetType="ContextMenu">
+    <Setter Property="Background" Value="{color "CommandBarMenuBackgroundGradientBrushKey"}"/>
+    <Setter Property="Foreground" Value="{color "CommandBarTextActiveBrushKey"}"/>
+    <Setter Property="BorderBrush" Value="{color "CommandBarMenuBorderBrushKey"}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Padding" Value="2"/>
+    <Setter Property="HasDropShadow" Value="True"/>
+    <Setter Property="SnapsToDevicePixels" Value="True"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ContextMenu">
+          <Border Background="{{TemplateBinding Background}}" BorderBrush="{{TemplateBinding BorderBrush}}"
+                  BorderThickness="{{TemplateBinding BorderThickness}}" Padding="{{TemplateBinding Padding}}">
+            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style TargetType="MenuItem">
+    <Setter Property="Foreground" Value="{color "CommandBarTextActiveBrushKey"}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="MenuItem">
+          <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Padding="0,3" SnapsToDevicePixels="True">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="28"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock x:Name="Check" Text="&#x2713;" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <ContentPresenter x:Name="Icon" ContentSource="Icon" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" Margin="2,0,24,0"/>
+              <TextBlock Grid.Column="2" Text="{{TemplateBinding InputGestureText}}" Margin="0,0,12,0" VerticalAlignment="Center" Opacity="0.8"/>
+            </Grid>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsHighlighted" Value="True">
+              <Setter TargetName="Bd" Property="Background" Value="{color "CommandBarMenuItemMouseOverBrushKey"}"/>
+              <Setter TargetName="Bd" Property="BorderBrush" Value="{color "CommandBarMenuItemMouseOverBorderBrushKey"}"/>
+              <Setter Property="Foreground" Value="{color "CommandBarMenuItemMouseOverTextBrushKey"}"/>
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Foreground" Value="{color "CommandBarTextInactiveBrushKey"}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style TargetType="Separator">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Separator">
+          <Border Height="1" Margin="30,3,2,3" Background="{color "CommandBarMenuSeparatorBrushKey"}"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+</ResourceDictionary>"""
+
+let private menuResources = lazy (XamlReader.Parse menuXaml :?> ResourceDictionary)
+
+/// A context menu in the colors of the Visual Studio theme, with its items and separators.
+let contextMenu () =
+    let menu = ContextMenu()
+    menu.Resources.MergedDictionaries.Add menuResources.Value
+    menu.Style <- menuResources.Value[typeof<ContextMenu>] :?> Style
+    menu
 
 let style (owner: FrameworkElement) (key: string) = owner.FindResource key :?> Style
 

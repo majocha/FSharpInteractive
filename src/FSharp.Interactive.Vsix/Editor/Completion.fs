@@ -66,10 +66,15 @@ module internal Rich =
         ContainerElement(ContainerElementStyle.Stacked, parts) :> obj
 
 module internal Connection =
-    let current () =
-        match SessionManager.Instance with
-        | null -> None
-        | session -> session.Connection
+    /// The key of the session in the properties of an input box's buffer.
+    [<Literal>]
+    let SessionKey = "FSharpInteractive.Session"
+
+    /// The connection of the session of the input box with the buffer.
+    let current (buffer: ITextBuffer) =
+        match buffer.Properties.TryGetProperty<SessionManager> SessionKey with
+        | true, session when not (isNull session) -> session.Connection
+        | _ -> None
 
     let position (point: SnapshotPoint) =
         let snapshot = point.Snapshot
@@ -144,7 +149,7 @@ type internal CompletionSource() as this =
                 | CompletionTriggerReason.Deletion -> false
                 | _ -> false
 
-            if not participates || not (inCode triggerLocation) || (Connection.current ()).IsNone then
+            if not participates || not (inCode triggerLocation) || (Connection.current triggerLocation.Snapshot.TextBuffer).IsNone then
                 CompletionStartData.DoesNotParticipateInCompletion
             else
                 let start = wordStart triggerLocation.Snapshot triggerLocation.Position
@@ -152,7 +157,7 @@ type internal CompletionSource() as this =
 
         member _.GetCompletionContextAsync(_session, _trigger, triggerLocation, _applicableToSpan, token) =
             task {
-                match Connection.current () with
+                match Connection.current triggerLocation.Snapshot.TextBuffer with
                 | None -> return CompletionContext.Empty
                 | Some connection ->
                     try
@@ -190,9 +195,9 @@ type internal CompletionSource() as this =
                         return CompletionContext.Empty
             }
 
-        member _.GetDescriptionAsync(_session, item, token) =
+        member _.GetDescriptionAsync(session, item, token) =
             task {
-                match Connection.current (), item.Properties.TryGetProperty<struct (int * int)> "fsi" with
+                match Connection.current session.TextView.TextBuffer, item.Properties.TryGetProperty<struct (int * int)> "fsi" with
                 | Some connection, (true, struct (listId, index)) ->
                     try
                         let! info = connection.CompletionDetail({ listId = listId; index = index }, token)
@@ -239,7 +244,7 @@ type internal QuickInfoSource(buffer: ITextBuffer) =
             task {
                 let point = session.GetTriggerPoint(buffer.CurrentSnapshot)
 
-                match Connection.current () with
+                match Connection.current buffer with
                 | Some connection when point.HasValue ->
                     try
                         let point = point.Value
