@@ -27,7 +27,7 @@ F# Interactive window that uses the JSON-RPC server mode of `dotnet fsi`
 | Breakpoints with Just My Code on | [#17306](https://github.com/dotnet/fsharp/issues/17306), [#17148](https://github.com/dotnet/fsharp/issues/17148) | Breakpoints bind and stop with Just My Code on (checked in VS). Locals stay empty: see below |
 | Reset is slow | [#12636](https://github.com/dotnet/fsharp/issues/12636), [#17152](https://github.com/dotnet/fsharp/issues/17152) | A spare session process waits, so Reset takes less than 0.1 s (option "Fast Reset") |
 | Relative `#i` package sources | [#12969](https://github.com/dotnet/fsharp/issues/12969) | A relative folder becomes a full path from the script's folder |
-| WinForms scripts | [#13473](https://github.com/dotnet/fsharp/issues/13473), [#5885](https://github.com/dotnet/fsharp/issues/5885) | WinForms is referenced; windows stay open and answer between cells (the session thread dispatches messages) |
+| WinForms scripts | [#13473](https://github.com/dotnet/fsharp/issues/13473), [#9417](https://github.com/dotnet/fsharp/issues/9417) | WinForms is referenced; windows stay open and answer between cells (the session thread dispatches messages) |
 | Project references and their order (FS0074) | [#3600](https://github.com/dotnet/fsharp/issues/3600), [#9414](https://github.com/dotnet/fsharp/issues/9414), [#15641](https://github.com/dotnet/fsharp/issues/15641) | Loads the referenced projects first, with their packages; says when a loaded project builds again |
 | A library built with a newer FSharp.Core fails | [#17307](https://github.com/dotnet/fsharp/issues/17307), [#15492](https://github.com/dotnet/fsharp/issues/15492), [#20038](https://github.com/dotnet/fsharp/issues/20038) | Load into F# Interactive warns, with the two versions |
 
@@ -44,8 +44,10 @@ F# Interactive window that uses the JSON-RPC server mode of `dotnet fsi`
 - A `#load` diamond makes two copies of a type: [#15701](https://github.com/dotnet/fsharp/issues/15701).
 - `namespace` in interactive input: [#3409](https://github.com/dotnet/fsharp/issues/3409).
 - Type providers get the wrong ResolutionFolder with `#r "nuget:"`: [#10865](https://github.com/dotnet/fsharp/issues/10865).
-- WPF: [#5885](https://github.com/dotnet/fsharp/issues/5885). F# Interactive always references `WindowsBase` from the
-  .NET reference pack, which has one type; WPF's `WindowsBase` has the rest. `--noframework` does nothing in
-  F# Interactive (`noFrameworkFlag` in `CompilerOptions.fs`), and a `#r` of WPF's `WindowsBase` does not replace
+- WPF: no issue is about this conflict. The nearest is [#9417](https://github.com/dotnet/fsharp/issues/9417), a
+  request for framework references (such as Windows Desktop) in scripts. F# Interactive always references
+  `WindowsBase` from the .NET reference pack, which has one type. WPF's `WindowsBase` has the rest.
+  `--noframework` does nothing in F# Interactive (`noFrameworkFlag` in `CompilerOptions.fs`, since
+  [#15362](https://github.com/dotnet/fsharp/pull/15362)), and a `#r` of WPF's `WindowsBase` does not replace
   the default one (FS0193, FS1109). The host process already runs with the Windows Desktop framework, so a
   compiler fix is enough. The window shows a hint for this error.
