@@ -269,6 +269,7 @@ foreach ($step in $Steps) {
         '^line:(\d+)$' { Select-Lines ([int]$Matches[1]) 0; Invoke-Command $stdCmds11 0x19 }
         '^debug:(\d+)-(\d+)$' { Select-Lines ([int]$Matches[1]) ([int]$Matches[2]); Invoke-Command $interactiveCmdSet 0x01 }
         '^script$' { $script:document.Activate(); Invoke-Command $ourCmdSet 0x0103 }
+        '^detach$' { $dte.Debugger.DetachAll() }
         '^reset$' { Invoke-Command $stdCmds11 0x1B }
         '^stop$' { Invoke-Command $stdCmds11 0x1A }
         '^clear$' { Invoke-Command $ourCmdSet 0x0107 }

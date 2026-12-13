@@ -32,11 +32,48 @@ module ToolWindowIds =
             LoadProject = ignore
         }
 
+/// The frame tells the window when it shows and hides (`__FRAMESHOW`). When the user closes the
+/// window, the notices are BeforeWinHidden and Hidden; a change of the window layout sends neither.
+type internal FrameNotify(next: IVsWindowFrameNotify3, shown: int -> unit) =
+    interface IVsWindowFrameNotify3 with
+        member _.OnShow(fShow) =
+            shown fShow
+            if isNull next then VSConstants.S_OK else next.OnShow fShow
+
+        member _.OnMove(x, y, w, h) =
+            if isNull next then VSConstants.S_OK else next.OnMove(x, y, w, h)
+
+        member _.OnSize(x, y, w, h) =
+            if isNull next then VSConstants.S_OK else next.OnSize(x, y, w, h)
+
+        member _.OnDockableChange(fDockable, x, y, w, h) =
+            if isNull next then VSConstants.S_OK else next.OnDockableChange(fDockable, x, y, w, h)
+
+        member _.OnClose(pgrfSaveOptions: byref<uint32>) =
+            if isNull next then VSConstants.S_OK else next.OnClose(&pgrfSaveOptions)
+
 [<Guid(ToolWindowIds.WindowGuid)>]
 type InteractiveToolWindow() as this =
     inherit ToolWindowPane(null)
 
     let mutable control: InteractiveControl.InteractiveControl = null
+
+    /// The user has the window open: shown, and not closed since.
+    let mutable isOpen = false
+
+    /// Visual Studio has a window layout for debugging and one for design. A window that the user
+    /// opened in one layout is not in the other, and so it went away when debugging started. The
+    /// window that is open stays open when the layout changes.
+    let layoutChanged =
+        EventHandler<UIContextChangedEventArgs>(fun _ e ->
+            Log.write $"window: debugging {e.Activated}, open {isOpen}"
+
+            if isOpen then
+                ThreadHelper.JoinableTaskFactory.StartOnIdle(fun () ->
+                    match this.Frame with
+                    | :? IVsWindowFrame as frame when frame.IsVisible() <> VSConstants.S_OK -> frame.ShowNoActivate() |> ignore
+                    | _ -> ())
+                |> ignore)
 
     do
         this.Caption <- "F# Interactive"
@@ -62,12 +99,28 @@ type InteractiveToolWindow() as this =
         | :? IVsWindowFrame as frame ->
             let mutable editor = ToolWindowIds.TextEditorCommandUI
             frame.SetGuidProperty(int __VSFPROPID.VSFPROPID_InheritKeyBindings, &editor) |> ignore
+
+            let next =
+                match frame.GetProperty(int __VSFPROPID.VSFPROPID_ViewHelper) with
+                | 0, (:? IVsWindowFrameNotify3 as n) -> n
+                | _ -> null
+
+            let shown (fShow: int) =
+                if fShow = int __FRAMESHOW.FRAMESHOW_Hidden || fShow = int __FRAMESHOW.FRAMESHOW_WinClosed then isOpen <- false
+                elif fShow = int __FRAMESHOW.FRAMESHOW_WinShown then isOpen <- true
+
+            frame.SetProperty(int __VSFPROPID.VSFPROPID_ViewHelper, FrameNotify(next, shown)) |> ignore
+            isOpen <- frame.IsVisible() = VSConstants.S_OK
+            KnownUIContexts.DebuggingContext.add_UIContextChanged layoutChanged
         | _ -> ()
 
     /// Keys go through VS command routing; this window does not pre-translate them.
     override _.PreProcessMessage(_msg) = false
 
     override this.Dispose(disposing: bool) =
+        if disposing then
+            KnownUIContexts.DebuggingContext.remove_UIContextChanged layoutChanged
+
         if disposing && not (isNull control) then
             control.Close()
 

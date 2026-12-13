@@ -210,3 +210,7 @@ powershell -File eng\Probe-Interactive.ps1 -Steps window,idle,send:2,send:6,idle
 - Edit in the window keeps the cell in `editing`; the next submit of the input box runs in place of that cell. When the code changed, the cell loses its link to the source lines.
 
 The input box closes the completion list when a character that cannot be in a name is typed. Before, the list stayed open over the rest of the line, and Enter put its item in place of all of it.
+
+## The window and the debug layout
+
+Visual Studio has one window layout for design and one for debugging. A tool window that is open in one layout is not always in the other, so the window went away when debugging started. `InteractiveToolWindow` gets the frame notices (`IVsWindowFrameNotify3`, through `VSFPROPID_ViewHelper`). A close by the user sends `FRAMESHOW_BeforeWinHidden` and `FRAMESHOW_Hidden`; a change of the layout sends neither. When the debugging UI context changes and the user has the window open, the window shows again (`ShowNoActivate`). In each layout, the window is where the user put it last in that layout.
