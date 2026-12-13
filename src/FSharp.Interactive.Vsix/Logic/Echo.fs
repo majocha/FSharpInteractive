@@ -15,8 +15,9 @@ type EchoItem =
 
 let private valPattern = Regex(@"^val\s+(?:(?:mutable|inline|private|internal)\s+)*(``[^`]+``|[^\s:<(]+)", RegexOptions.Compiled)
 
-/// `val it: unit = ()` says nothing: it follows every printfn.
-let private isUnitIt (text: string) =
+/// `val it: unit = ()`: the code returned nothing. The window shows it dimmed, as the sign that the
+/// code finished.
+let isUnitIt (text: string) =
     text.Trim() = "val it: unit = ()"
 
 /// `#r "nuget: ..."` makes FSI load a generated script: "[Loading ...\nuget\Cache\<hash>.fsx]" and
@@ -42,7 +43,7 @@ let split (echo: string) : EchoItem list =
                 // Empty lines join the item before them: they are not part of it.
                 let text = String.Join(Environment.NewLine, List.rev item |> List.map _.TrimEnd()).TrimEnd()
 
-                if not (String.IsNullOrWhiteSpace text) && not (isUnitIt text) && not (nugetNoise.IsMatch(text.Trim())) then
+                if not (String.IsNullOrWhiteSpace text) && not (nugetNoise.IsMatch(text.Trim())) then
                     let m = valPattern.Match text
                     { Text = text; ValueName = (if m.Success then m.Groups[1].Value.Trim('`') else null) }
         ]
@@ -51,7 +52,7 @@ let split (echo: string) : EchoItem list =
 type EchoKind =
     /// A declaration (`val x: int = 1`, `type T = ...`): colored as F#.
     | Code
-    /// `#time` lines ("Real: ...") and FSI notes ("--> ..."): dimmed.
+    /// `#time` lines ("Real: ..."), FSI notes ("--> ...") and `val it: unit = ()`: dimmed.
     | Note
     /// Other text, as `#help` prints: plain, because colors would mark its words as keywords.
     | Prose
@@ -60,7 +61,7 @@ let private codePattern =
     Regex(@"^(\[<|(val|type|module|namespace|exception|and|member|static|abstract|override|new|inherit|interface)\b)", RegexOptions.Compiled)
 
 let kind (text: string) =
-    if text.StartsWith("-->", StringComparison.Ordinal) || text.StartsWith("Real: ", StringComparison.Ordinal) || text.StartsWith("[Loading ", StringComparison.Ordinal) then Note
+    if isUnitIt text || text.StartsWith("-->", StringComparison.Ordinal) || text.StartsWith("Real: ", StringComparison.Ordinal) || text.StartsWith("[Loading ", StringComparison.Ordinal) then Note
     elif codePattern.IsMatch text then Code
     else Prose
 

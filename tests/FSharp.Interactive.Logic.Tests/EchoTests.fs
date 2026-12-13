@@ -7,11 +7,12 @@ open FSharp.Interactive.Logic.Echo
 let private nl = Environment.NewLine
 
 [<Fact>]
-let ``split cuts one item per declaration and hides val it unit`` () =
+let ``split cuts one item per declaration`` () =
     let items = split "val x: int = 1\nval it: unit = ()\ntype T =\n  | A\n  | B\n"
 
     Assert.Equal<EchoItem list>(
         [ { Text = "val x: int = 1"; ValueName = "x" }
+          { Text = "val it: unit = ()"; ValueName = "it" }
           { Text = "type T =" + nl + "  | A" + nl + "  | B"; ValueName = null } ],
         items
     )
@@ -20,7 +21,11 @@ let ``split cuts one item per declaration and hides val it unit`` () =
 let ``split of blank echo is empty`` () =
     Assert.Empty(split "")
     Assert.Empty(split "  \r\n")
-    Assert.Empty(split "val it: unit = ()\r\n")
+
+[<Fact>]
+let ``val it unit stays, dimmed, as the sign that the code finished`` () =
+    Assert.Equal<string list>([ "val it: unit = ()" ], split "val it: unit = ()\r\n" |> List.map _.Text)
+    Assert.Equal(Note, kind "val it: unit = ()")
 
 [<Fact>]
 let ``split keeps a non-unit it`` () =
