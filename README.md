@@ -65,6 +65,9 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   Ctrl+Alt+F, Stop and Reset go here from anywhere. A setting turns this off.
 - Reset is fast: a spare session process starts in the background and waits, so Reset takes less than
   0.1 s. The option "Fast Reset" turns this off (the spare uses memory).
+- WinForms works: the session references it, and a window that a cell shows stays open and answers
+  between cells. WPF does not work yet (a compiler limit); the window says so.
+- When `#r "nuget:"` fails because a feed needs a sign-in, the cell says how to sign in.
 - `#i "nuget: ./packages"` with a relative folder works: the folder is found from the script's folder.
 - `#clear` clears the transcript, and `#quit` ends the session (the next code starts a new one).
 - Save the session (the **⋯** menu) as an `.fsx` script (the code that ran without errors) or as an `.ipynb`

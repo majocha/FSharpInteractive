@@ -127,6 +127,19 @@ type SessionTests(fixture: SessionFixture) =
         Assert.Equal("#i \"nuget: C:/work/scripts/feed\"\n#i \"nuget: https://example.org/v3/index.json\"\n#i \"nuget: C:\\\\feed\"\nlet x = 1", result)
 
     [<Fact>]
+    member _.``a WinForms window stays alive between cells``() =
+        let shown =
+            s.Run
+                "let form = new System.Windows.Forms.Form(Text = \"Test\", ShowInTaskbar = false)\nform.Show()\nlet mutable ticks = 0\nlet timer = new System.Windows.Forms.Timer(Interval = 10)\ntimer.Tick.Add(fun _ -> ticks <- ticks + 1)\ntimer.Start()"
+
+        Assert.True(shown.success, sprintf "%A" shown)
+        // Between cells the session dispatches window messages: the timer ticks.
+        System.Threading.Thread.Sleep 400
+        let r = s.Run "let ticked = ticks > 3\ntimer.Stop()\nform.Close()"
+        Assert.True(r.success, sprintf "%A" r)
+        Assert.Equal("true", (s.Value(r, "ticked")).text)
+
+    [<Fact>]
     member _.``a byte array shows as a hex table``() =
         let r = s.Run "let bytes = System.Text.Encoding.ASCII.GetBytes \"Hello, F# Interactive!\""
         let v = s.Value(r, "bytes")

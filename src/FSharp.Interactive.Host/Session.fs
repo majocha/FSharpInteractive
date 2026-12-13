@@ -311,19 +311,28 @@ let private helpText (text: string) =
 
 type private Job = unit -> unit
 
-/// A thread with a queue: jobs run one at a time, in order.
+/// A thread with a queue: jobs run one at a time, in order. An STA worker dispatches window
+/// messages while it waits for the next job, so windows that a job shows stay alive.
 [<Sealed>]
 type private Worker(name: string, apartment: ApartmentState, stackSize: int) =
-    let jobs = new BlockingCollection<Job>()
+    let jobs = ConcurrentQueue<Job>()
+    let added = new AutoResetEvent(false)
 
     let thread =
         Thread(
             (fun () ->
-                for job in jobs.GetConsumingEnumerable() do
-                    try
-                        job ()
-                    with e ->
-                        Log.exn name e),
+                while true do
+                    match jobs.TryDequeue() with
+                    | true, job ->
+                        try
+                            job ()
+                        with e ->
+                            Log.exn name e
+                    | _ ->
+                        if apartment = ApartmentState.STA then
+                            Desktop.waitDispatching added
+                        else
+                            added.WaitOne() |> ignore),
             stackSize,
             Name = name,
             IsBackground = true
@@ -338,11 +347,13 @@ type private Worker(name: string, apartment: ApartmentState, stackSize: int) =
     member _.Run(f: unit -> 'T) : Task<'T> =
         let completion = TaskCompletionSource<'T>(TaskCreationOptions.RunContinuationsAsynchronously)
 
-        jobs.Add(fun () ->
+        jobs.Enqueue(fun () ->
             try
                 completion.TrySetResult(f ()) |> ignore
             with e ->
                 completion.TrySetException(stripReflection e) |> ignore)
+
+        added.Set() |> ignore
 
         completion.Task
 
@@ -402,7 +413,10 @@ type HostSession(arguments: string[], output: OutputChannel) =
         // --noninteractive: the session does not wrap evaluation in ControlledExecution itself,
         // which this host does, and which cannot be nested.
         let argv =
-            [| "fsi.exe"; "--noninteractive"; "--nologo"; "--gui-"; yield! sessionArguments |]
+            [| "fsi.exe"; "--noninteractive"; "--nologo"; "--gui-"
+               // WinForms and WPF: the .NET and Windows Desktop references.
+               yield! Desktop.sessionOptions ()
+               yield! sessionArguments |]
 
         Log.write $"""creating session: {String.Join(" ", argv)}"""
         session <- FsiEvaluationSession.Create(config, argv, new StringReader(""), echo, echoErrors, collectible = false)

@@ -548,6 +548,15 @@ type CellView(cell: Cell, services: Services) =
             for d in diagnostics |> Array.sortBy (fun d -> if d.severity = Severity.Error then 0 else 1) do
                 renderDiagnostic d
 
+            // One line of help for an error with a known cause.
+            match diagnostics |> Array.tryPick (fun d -> Hints.forMessage d.message) with
+            | Some hint ->
+                let p = Paragraph(Margin = Thickness(0.0, 3.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0), Foreground = Palette.Dim)
+                p.Inlines.Add(icon KnownMonikers.StatusInformation)
+                p.Inlines.Add(Run(" " + hint))
+                resultSection.Blocks.Add p
+            | None -> ()
+
             if not (isMissing (box r.error)) then
                 renderError r.error
 

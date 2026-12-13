@@ -43,6 +43,7 @@
     <Compile Include="Logic\Transcript.fs" />
     <Compile Include="Logic\Checking.fs" />
     <Compile Include="Logic\Notebook.fs" />
+    <Compile Include="Logic\Hints.fs" />
     <Compile Include="Log.fs" />
     <Compile Include="Settings.fs" />
     <Compile Include="HostConnection.fs" />
