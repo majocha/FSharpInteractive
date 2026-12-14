@@ -472,7 +472,6 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
 
     /// The box's height now.
     member _.CurrentLines = int (Math.Round((host.HostControl.ActualHeight - 6.0) / (if view.LineHeight > 0.0 then view.LineHeight else 16.0)))
-    member _.View = view
     member _.VsTextView = viewAdapter
     member _.History = history
     member _.Text = text ()

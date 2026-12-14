@@ -233,6 +233,15 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
         finish cell Failed
 
+    /// Ends the session process, if there is one, and forgets it and its information.
+    let dropConnection () =
+        match connection with
+        | Some conn -> conn.Kill()
+        | None -> ()
+
+        connection <- None
+        info <- None
+
     let cancelQueued (reason: string) =
         while queue.Count > 0 do
             let cell = queue.Dequeue()
@@ -414,12 +423,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     member private this.OnExited (gen: int) (code: int) (stderr: string) =
         if gen = generation then
             // The process is gone, but the connection still has its JSON-RPC object.
-            match connection with
-            | Some conn -> conn.Kill()
-            | None -> ()
-
-            connection <- None
-            info <- None
+            dropConnection ()
             let details = stderr.Trim()
 
             if not (isNull running) then
@@ -512,8 +516,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             with e ->
                 if gen = generation then
                     Log.exn "start" e
-                    connection |> Option.iter _.Kill()
-                    connection <- None
+                    dropConnection ()
                     let message = (match e with :? AggregateException as a -> a.InnerException | e -> e).Message
                     notice Error "F# Interactive did not start." message
                     cancelQueued "The session did not start."
@@ -546,9 +549,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                 cell.Output.Write("The session ended.", false)
                 finish cell Succeeded
                 generation <- generation + 1
-                conn.Kill()
-                connection <- None
-                info <- None
+                dropConnection ()
                 setState Stopped
                 notice Info "Session ended. It starts again with the next code you run." ""
 
@@ -772,12 +773,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         forceDebug <- defaultArg debug forceDebug
         generation <- generation + 1
 
-        match connection with
-        | Some conn -> conn.Kill()
-        | None -> ()
-
-        connection <- None
-        info <- None
+        dropConnection ()
 
         if not (isNull running) then
             let cell = running
@@ -870,12 +866,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     member _.Shutdown() =
         generation <- generation + 1
 
-        match connection with
-        | Some conn -> conn.Kill()
-        | None -> ()
-
-        connection <- None
-        info <- None
+        dropConnection ()
 
         // The code that waits for the session (a debugger attach, a temporary breakpoint) must
         // see that it ended.

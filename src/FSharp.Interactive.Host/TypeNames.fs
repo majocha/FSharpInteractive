@@ -50,16 +50,16 @@ let rec format (t: Type) : string =
     | t when t.IsArray ->
         let rank = t.GetArrayRank()
         let commas = String(',', rank - 1)
-        $"{suffixOperand (t.GetElementType())}[{commas}]"
+        $"{operand (t.GetElementType())}[{commas}]"
     | t when t.IsByRef -> $"byref<{format (t.GetElementType())}>"
     | t when t.IsPointer -> $"nativeptr<{format (t.GetElementType())}>"
     | t when t.IsGenericParameter -> $"'{t.Name}"
     | t when FSharpType.IsTuple t ->
-        let items = FSharpType.GetTupleElements t |> Array.map tupleOperand |> String.concat " * "
+        let items = FSharpType.GetTupleElements t |> Array.map operand |> String.concat " * "
         if t.IsValueType then $"struct ({items})" else items
     | t when FSharpType.IsFunction t ->
         let domain, range = FSharpType.GetFunctionElements t
-        let left = if FSharpType.IsFunction domain then $"({format domain})" else tupleOperand domain
+        let left = operand domain
         $"{left} -> {format range}"
     | t when isAnonymousRecord t && FSharpType.IsRecord(t, true) ->
         let fields =
@@ -73,10 +73,10 @@ let rec format (t: Type) : string =
         let args = t.GetGenericArguments()
 
         match definition with
-        | d when d = typedefof<list<_>> -> $"{suffixOperand args[0]} list"
-        | d when d = typedefof<option<_>> -> $"{suffixOperand args[0]} option"
-        | d when d = typedefof<voption<_>> -> $"{suffixOperand args[0]} voption"
-        | d when d = typedefof<ref<_>> -> $"{suffixOperand args[0]} ref"
+        | d when d = typedefof<list<_>> -> $"{operand args[0]} list"
+        | d when d = typedefof<option<_>> -> $"{operand args[0]} option"
+        | d when d = typedefof<voption<_>> -> $"{operand args[0]} voption"
+        | d when d = typedefof<ref<_>> -> $"{operand args[0]} ref"
         | d when d = typedefof<seq<_>> -> $"seq<{format args[0]}>"
         | d when d = typedefof<Set<_>> -> $"Set<{format args[0]}>"
         | d when d = typedefof<Map<_, _>> -> $"Map<{format args[0]}, {format args[1]}>"
@@ -102,14 +102,9 @@ and private baseName (t: Type) =
 
     submissionPrefix.Replace(name, "")
 
-/// An operand of a postfix type application (`int list`): functions and tuples need parentheses.
-and private suffixOperand (t: Type) =
-    if FSharpType.IsFunction t || (FSharpType.IsTuple t && not t.IsValueType) then
-        $"({format t})"
-    else
-        format t
-
-and private tupleOperand (t: Type) =
+/// A type inside another type: the operand of a postfix type application (`int list`), a tuple
+/// element or a function's domain. Functions and reference tuples need parentheses.
+and private operand (t: Type) =
     if FSharpType.IsFunction t || (FSharpType.IsTuple t && not t.IsValueType) then
         $"({format t})"
     else

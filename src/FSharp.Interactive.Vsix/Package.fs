@@ -39,8 +39,9 @@ type InteractivePackage() =
 
     let mutable settings: IDisposable = null
 
-    /// The solution file, and in Open Folder mode the folder: the place of the transcripts.
-    let solutionPlace () =
+    /// The directory and the file that the solution service gives (or nulls), and whether Visual
+    /// Studio is in Open Folder mode. In that mode, the "solution file" is the folder itself.
+    let solutionInfo () =
         try
             match Package.GetGlobalService(typeof<SVsSolution>) with
             | :? IVsSolution as solution ->
@@ -55,32 +56,25 @@ type InteractivePackage() =
                         ErrorHandler.Succeeded(solution.GetProperty(int __VSPROPID7.VSPROPID_IsInOpenFolderMode, &openFolder))
                         && (match openFolder with :? bool as b -> b | _ -> false)
 
-                    // In Open Folder mode, the "solution file" is the folder itself.
-                    if isOpenFolder then
-                        null, (if String.IsNullOrEmpty directory then file else directory)
-                    else
-                        file, null
+                    directory, file, isOpenFolder
                 else
-                    null, null
-            | _ -> null, null
+                    null, null, false
+            | _ -> null, null, false
         with _ ->
-            null, null
+            null, null, false
 
+    /// The solution file, and in Open Folder mode the folder: the place of the transcripts.
+    let solutionPlace () =
+        match solutionInfo () with
+        | directory, file, true -> null, (if String.IsNullOrEmpty directory then file else directory)
+        | _, file, false -> file, null
+
+    /// The folder where a session starts: the solution's folder (or the open folder), else the
+    /// user's profile.
     let solutionDirectory () =
-        try
-            match Package.GetGlobalService(typeof<SVsSolution>) with
-            | :? IVsSolution as solution ->
-                let mutable directory = null
-                let mutable file = null
-                let mutable options = null
-
-                if ErrorHandler.Succeeded(solution.GetSolutionInfo(&directory, &file, &options)) && not (String.IsNullOrEmpty directory) then
-                    directory
-                else
-                    Environment.GetFolderPath Environment.SpecialFolder.UserProfile
-            | _ -> Environment.GetFolderPath Environment.SpecialFolder.UserProfile
-        with _ ->
-            Environment.GetFolderPath Environment.SpecialFolder.UserProfile
+        match solutionInfo () with
+        | directory, _, _ when not (String.IsNullOrEmpty directory) -> directory
+        | _ -> Environment.GetFolderPath Environment.SpecialFolder.UserProfile
 
     override this.InitializeAsync(cancellationToken: CancellationToken, _progress: IProgress<ServiceProgressData>) : Task =
         // Protected members cannot be used in the task's closure.

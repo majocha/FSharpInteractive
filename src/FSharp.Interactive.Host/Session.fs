@@ -837,6 +837,3 @@ type HostSession(arguments: string[], output: OutputChannel) =
 
                         finish described)
         }
-
-    /// What F# Interactive printed to its error stream during startup, for a session that failed to start.
-    member _.StartupErrors = echoErrors.Take()

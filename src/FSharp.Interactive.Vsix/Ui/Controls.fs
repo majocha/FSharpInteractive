@@ -281,11 +281,6 @@ let codeInlines (code: string) : Inline list =
 
     List.ofSeq result
 
-let codeTextBlock (code: string) =
-    let block = TextBlock(FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize, Foreground = Palette.Foreground)
-    block.Inlines.AddRange(codeInlines code)
-    block
-
 let copyToClipboard (value: string) =
     try
         Clipboard.SetText(if isNull value then "" else value)

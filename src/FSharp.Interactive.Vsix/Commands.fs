@@ -749,6 +749,72 @@ let private outputAssembly (p: EnvDTE.Project) =
 
     if String.IsNullOrEmpty outputPath then None else Some(Path.GetFullPath(Path.Combine(directory, outputPath, fileName)))
 
+/// The file work of Load Project, off the UI thread. Gives the project and the projects that it
+/// references (each after the ones it needs), a copy of the build, the packages of all the
+/// projects, and the assemblies to reference.
+let private prepareProject (projectFile: string) (projectName: string) (assembly: string) =
+    let projects = Projects.dependencyOrder projectFile (fun path -> try File.ReadAllText path with _ -> null)
+
+    let root = Path.Combine(Log.dataFolder, "projects")
+    let copy = Projects.shadowCopy root projectName (Path.GetDirectoryName assembly)
+
+    // The libraries need their packages too. The loaded project's versions win.
+    let packages =
+        projects
+        |> List.rev
+        |> List.collect (fun (path, xml) -> Projects.packageReferences xml (Projects.centralVersions path))
+        |> List.distinctBy (fun r -> r.Name.ToLowerInvariant())
+
+    // The build copies the referenced projects' assemblies next to the project's own.
+    let assemblies =
+        [ for path, xml in projects do
+              if String.Equals(path, projectFile, StringComparison.OrdinalIgnoreCase) then
+                  Path.Combine(copy, Path.GetFileName assembly)
+              else
+                  let file = Path.Combine(copy, Projects.assemblyName path xml + ".dll")
+                  if File.Exists file then file ]
+
+    projects, copy, packages, assemblies
+
+/// Load Project after a build that succeeded: references the build of `p` (`assembly`) in the
+/// session. Starts on the UI thread.
+let private loadBuilt (session: SessionManager) (window: InteractiveToolWindow option) (p: EnvDTE.Project) (assembly: string) =
+    task {
+        let framework = property p.Properties "TargetFrameworkMoniker"
+
+        if not (isNull framework) && framework.StartsWith(".NETFramework", StringComparison.OrdinalIgnoreCase) then
+            session.Notify(NoticeKind.Warning, $"{p.Name} is built for .NET Framework. F# Interactive runs on .NET, so some of its code can fail.", "")
+
+        let projectName = p.Name
+        let projectFile = Path.GetFullPath p.FullName
+        let! projects, copy, packages, assemblies = Task.Run(fun () -> prepareProject projectFile projectName assembly)
+        do! package.JoinableTaskFactory.SwitchToMainThreadAsync()
+
+        // The session cannot load a second build of an assembly with the same name.
+        let again =
+            projects
+            |> List.exists (fun (path, _) ->
+                match loadedProjects.TryGetValue(projectKey session path) with
+                | true, struct (_, generation) -> generation = session.Generation && session.State <> Stopped
+                | _ -> false)
+
+        if again then
+            session.Reset()
+            session.Notify(NoticeKind.Info, $"The session was reset to load the new build of {projectName}.", "")
+
+        let code = Projects.loadCode projectName packages assemblies
+
+        match window with
+        | Some w when not (isNull w.Control) -> w.Control.Run code
+        | _ -> session.Execute(code, null, false) |> ignore
+
+        for path, _ in projects do
+            loadedProjects[projectKey session path] <- struct (projectName, session.Generation)
+
+        checkFSharpCore session projectName assemblies
+        Log.write $"load project: {projectName} from {copy}"
+    }
+
 /// Load Project into F# Interactive: builds the project, then references its packages and a copy of
 /// its output in the session. `name` picks a project by name (for the Command Window); else the
 /// selected one.
@@ -805,68 +871,7 @@ let loadProject (session: SessionManager) (name: string) =
                                 fail $"The build of {p.Name} failed or stopped. See the Error List."
                             else
                                 match outputAssembly p with
-                                | Some assembly when File.Exists assembly ->
-                                    let framework = property p.Properties "TargetFrameworkMoniker"
-
-                                    if not (isNull framework) && framework.StartsWith(".NETFramework", StringComparison.OrdinalIgnoreCase) then
-                                        session.Notify(NoticeKind.Warning, $"{p.Name} is built for .NET Framework. F# Interactive runs on .NET, so some of its code can fail.", "")
-
-                                    let projectName = p.Name
-                                    let projectFile = Path.GetFullPath p.FullName
-
-                                    // The project files and the copy of the build: file work, off the UI thread.
-                                    let! projects, copy, packages, assemblies =
-                                        Task.Run(fun () ->
-                                            // The project and the projects that it references, each after the ones it needs.
-                                            let projects = Projects.dependencyOrder projectFile (fun path -> try File.ReadAllText path with _ -> null)
-
-                                            let root = Path.Combine(Log.dataFolder, "projects")
-                                            let copy = Projects.shadowCopy root projectName (Path.GetDirectoryName assembly)
-
-                                            // The packages of all the projects: the libraries need theirs too. The loaded
-                                            // project's versions win.
-                                            let packages =
-                                                projects
-                                                |> List.rev
-                                                |> List.collect (fun (path, xml) -> Projects.packageReferences xml (Projects.centralVersions path))
-                                                |> List.distinctBy (fun r -> r.Name.ToLowerInvariant())
-
-                                            // The build copies the referenced projects' assemblies next to the project's own.
-                                            let assemblies =
-                                                [ for path, xml in projects do
-                                                      if String.Equals(path, projectFile, StringComparison.OrdinalIgnoreCase) then
-                                                          Path.Combine(copy, Path.GetFileName assembly)
-                                                      else
-                                                          let file = Path.Combine(copy, Projects.assemblyName path xml + ".dll")
-                                                          if File.Exists file then file ]
-
-                                            projects, copy, packages, assemblies)
-
-                                    do! jtf.SwitchToMainThreadAsync()
-
-                                    // The session cannot load a second build of an assembly with the same name.
-                                    let again =
-                                        projects
-                                        |> List.exists (fun (path, _) ->
-                                            match loadedProjects.TryGetValue(projectKey session path) with
-                                            | true, struct (_, generation) -> generation = session.Generation && session.State <> Stopped
-                                            | _ -> false)
-
-                                    if again then
-                                        session.Reset()
-                                        session.Notify(NoticeKind.Info, $"The session was reset to load the new build of {projectName}.", "")
-
-                                    let code = Projects.loadCode projectName packages assemblies
-
-                                    match window with
-                                    | Some w when not (isNull w.Control) -> w.Control.Run code
-                                    | _ -> session.Execute(code, null, false) |> ignore
-
-                                    for path, _ in projects do
-                                        loadedProjects[projectKey session path] <- struct (projectName, session.Generation)
-
-                                    checkFSharpCore session projectName assemblies
-                                    Log.write $"load project: {projectName} from {copy}"
+                                | Some assembly when File.Exists assembly -> do! loadBuilt session window p assembly
                                 | Some assembly -> fail $"The build of {p.Name} has no {assembly}."
                                 | None -> fail $"Cannot find the output of {p.Name}."
                         with e ->
