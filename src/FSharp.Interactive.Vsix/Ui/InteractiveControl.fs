@@ -616,22 +616,40 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         if not (isNull scroller) then
             scroller.ScrollToEnd()
 
-    let refreshValues () =
+    // The number of the newest request for the values. The host reads the values of each request
+    // on a thread of its own, so the replies can come in any order: only the newest one shows.
+    let mutable valuesRequest = 0
+    let mutable valuesRefreshPending = false
+
+    let refreshValuesNow () =
+        valuesRefreshPending <- false
+
         if valuesPanel.Visibility = Visibility.Visible then
+            valuesRequest <- valuesRequest + 1
+            let request = valuesRequest
+
             match connection () with
             | Some c ->
                 c.Variables().ContinueWith(
                     (fun (t: Task<ValueInfo[]>) ->
-                        if t.IsFaulted then
-                            valuesList.Content <- Controls.text "Cannot read the values now." Palette.Error
-                        elif t.Result.Length = 0 then
-                            valuesList.Content <- Controls.text "No values yet." Palette.Dim
-                        else
-                            valuesList.Content <- ValueTree.create valueServices t.Result),
+                        if request = valuesRequest then
+                            if t.IsFaulted || t.IsCanceled then
+                                valuesList.Content <- Controls.text "Cannot read the values now." Palette.Error
+                            elif t.Result.Length = 0 then
+                                valuesList.Content <- Controls.text "No values yet." Palette.Dim
+                            else
+                                valuesList.Content <- ValueTree.create valueServices t.Result),
                     TaskScheduler.FromCurrentSynchronizationContext()
                 )
                 |> ignore
             | None -> valuesList.Content <- Controls.text "The session is not running." Palette.Dim
+
+    /// Refreshes the values after the current work of the UI thread. A cell that ends raises more
+    /// than one event (the cell completed, the session is ready): they give one request.
+    let refreshValues () =
+        if not valuesRefreshPending then
+            valuesRefreshPending <- true
+            root.Dispatcher.BeginInvoke(DispatcherPriority.Background, Action refreshValuesNow) |> ignore
 
     let updateStatus () =
         let info = session.Info

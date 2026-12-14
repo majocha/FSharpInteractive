@@ -226,7 +226,32 @@ type InterruptTests() =
         Assert.Equal("42", (s.Value(after, "it")).text)
 
     [<Fact>]
+    member _.``an interrupt before the code starts stops the submission``() =
+        // The session is still being created: the submission waits for it.
+        let s = TestSession()
+        let waiting = s.Execute { code = "let notRun = 1"; sourcePath = null; startLine = 0; directory = null; debugBreak = false }
+        Assert.True((s.Interrupt()).interrupted)
+        let r = wait waiting
+        Assert.True(r.cancelled, sprintf "%A" r)
+        // The interrupt was for that submission only.
+        let after = s.Run "40 + 2"
+        Assert.True(after.success, sprintf "%A" after)
+        Assert.False((s.Run "notRun").success)
+
+    [<Fact>]
     member _.``nothing to interrupt``() =
         let s = TestSession()
         s.Run "do ()" |> ignore
         Assert.False((s.Interrupt()).interrupted)
+
+type WindowReaderTests() =
+
+    [<Fact>]
+    member _.``a read without an answer does not end the input``() =
+        let answers = Collections.Generic.Queue<string>([ null; "first"; null; "second" ])
+        let reader = new FSharp.Interactive.Host.ConsoleCapture.WindowReader(fun () -> answers.Dequeue())
+        Assert.Null(reader.ReadLine())
+        Assert.Equal("first", reader.ReadLine())
+        Assert.Equal(-1, reader.Read())
+        Assert.Equal(int 's', reader.Read())
+        Assert.Equal("econd", reader.ReadLine())

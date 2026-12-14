@@ -426,6 +426,10 @@ type HostSession(arguments: string[], output: OutputChannel) =
     let collected = ResizeArray<ValueInfo>()
     let interruptGate = obj ()
     let mutable current: CancellationTokenSource = null
+    // Submissions that Execute accepted and that did not finish yet, and an interrupt that came
+    // before the code of the submission started. Both are under interruptGate.
+    let mutable submissions = 0
+    let mutable interruptPending = false
     let mutable session: FsiEvaluationSession = Unchecked.defaultof<_>
     let mutable lastCompletions: struct (int * DeclarationListItem[]) = struct (0, [||])
     let mutable nextListId = 0
@@ -543,13 +547,23 @@ type HostSession(arguments: string[], output: OutputChannel) =
 
         let scriptName = if hasSource then request.sourcePath else InputFileName
         let cancellation = new CancellationTokenSource()
-        lock interruptGate (fun () -> current <- cancellation)
+
+        lock interruptGate (fun () ->
+            current <- cancellation
+
+            // The interrupt came while the submission waited or changed the folder: the code
+            // does not start.
+            if interruptPending then
+                interruptPending <- false
+                cancellation.Cancel())
 
         let mutable outcome: Choice<FsiValue option, exn> * FSharpDiagnostic[] = Choice1Of2 None, [||]
         let mutable cancelled = false
 
         try
             try
+                cancellation.Token.ThrowIfCancellationRequested()
+
                 System.Runtime.ControlledExecution.Run(
                     (fun () -> outcome <- session.EvalInteractionNonThrowing(text, scriptName, cancellation.Token)),
                     cancellation.Token
@@ -640,16 +654,28 @@ type HostSession(arguments: string[], output: OutputChannel) =
         if isNull request.code then
             invalidArg "code" "'code' is required."
 
+        lock interruptGate (fun () -> submissions <- submissions + 1)
+
         // Jobs run in order and the session's creation was the first, so this runs after it; if
         // creation failed, the submission fails with the same error.
         evaluation.Run(fun () ->
-            if ready.IsFaulted then raise (stripReflection ready.Exception)
-            execute request)
+            try
+                if ready.IsFaulted then raise (stripReflection ready.Exception)
+                execute request
+            finally
+                lock interruptGate (fun () ->
+                    submissions <- submissions - 1
+                    // An interrupt after the code ended is not for the next submission.
+                    interruptPending <- false))
 
-    /// Stops the submission that is running; false when none is.
+    /// Stops the submission that is running, or keeps the interrupt for a submission that did not
+    /// start its code yet; false when there is none.
     member _.Interrupt() : InterruptResult =
         lock interruptGate (fun () ->
             match current with
+            | null when submissions > 0 ->
+                interruptPending <- true
+                { interrupted = true }
             | null -> { interrupted = false }
             | cancellation ->
                 try

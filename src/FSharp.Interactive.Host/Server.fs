@@ -69,8 +69,15 @@ let run (pipeName: string) (arguments: string[]) =
         match rpc with
         | null -> null
         | connection ->
-            output.Flush()
-            connection.InvokeAsync<string>(Methods.ReadLine).GetAwaiter().GetResult()
+            // The evaluation thread reads, and an interrupt aborts it. An abort during a write
+            // would stop a message on the pipe in the middle, so another thread writes. An abort
+            // while this thread waits does no harm.
+            Task
+                .Run<string>(fun () ->
+                    output.Flush()
+                    connection.InvokeAsync<string>(Methods.ReadLine))
+                .GetAwaiter()
+                .GetResult()
 
     Console.SetOut(new CapturingWriter(output, "out"))
     Console.SetError(new CapturingWriter(output, "err"))

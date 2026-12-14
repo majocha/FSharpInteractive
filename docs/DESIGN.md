@@ -19,7 +19,7 @@ The two projects compile the same `Protocol.fs` file. Thus the messages on the t
 - **.NET, not .NET Framework.** devenv runs on .NET Framework. Scripts must run on .NET, as `dotnet fsi` does. Only a separate process can do this.
 - **Isolation.** A script that crashes, uses too much memory or loads conflicting assemblies stops only the host. VS continues to operate.
 - **Restart.** Reset kills the process and starts a new one. This is the only full reset of the loaded assemblies and static state.
-- **Interrupt.** Each submission runs under `System.Runtime.ControlledExecution.Run`. Stop cancels its token, and the runtime stops code that never returns. `ControlledExecution` is available only on .NET.
+- **Interrupt.** Each submission runs under `System.Runtime.ControlledExecution.Run`. Stop cancels its token, and the runtime stops code that never returns. `ControlledExecution` is available only on .NET. A Stop that comes after `fsi/execute` but before the code starts (the submission waits, or changes the folder) is kept, and the code does not start.
 - **Environment.** The window removes the MSBuild variables of VS (`MSBuild*`, `MSBUILD_EXE_PATH`, `VSINSTALLDIR`, `VisualStudioVersion`) from the host environment. Thus `#r "nuget: ..."` uses the MSBuild of the .NET SDK.
 
 ### Inside the host
@@ -37,7 +37,7 @@ The two projects compile the same `Protocol.fs` file. Thus the messages on the t
 
 - `OutputChannel` collects console text and sends it in batches, at most every 40 ms. Each batch is one `window/output` notification with a `sequence` number.
 - `EchoWriter` collects the text that F# Interactive prints for declarations (`val x: int = 1`). This text goes into the result as `echo`, not into the console output.
-- `WindowReader` asks the window for a line (`window/readLine`) when the program reads `Console.In`.
+- `WindowReader` asks the window for a line (`window/readLine`) when the program reads `Console.In`. When no cell runs (a background thread reads), the window gives no line. That ends only this read: the next read asks the window again. The evaluation thread waits while another thread sends the request, because an interrupt can stop the evaluation thread.
 
 `Values.fs` keeps the values that the window shows in a registry, under integer handles. The window uses a handle to expand a value or to show it as a table. The registry has a size limit.
 
@@ -114,6 +114,8 @@ By default (as in notebooks), Enter adds a line and Shift+Enter runs. Enter also
 ### Values panel
 
 The Values panel (toolbar button **Values**) shows `fsi/variables` as a tree (`Ui/ValueTree.fs`). A row gets its children from `fsi/expand` when it opens. A collection of records can show as a table (`fsi/table`). Each value comes with its F# code (`ValueInfo.code`, `Values.code` in the host) for **Copy as F#**. The preview text is short and stops after some items, so the host writes the code separately. The code has a limit of 20,000 characters, because the host makes it for each row that it sends.
+
+A cell that ends raises more than one event, but the panel asks for the values one time, after the UI thread finishes its current work. The host reads the values of each request on a thread of its own, so replies can come in a different order. Only the reply to the newest request shows.
 
 ### Inline results
 
@@ -263,6 +265,8 @@ The active session is the session of the window that had the keyboard focus last
 
 Code from a script goes to `Sessions.forScript`: the session where the script ran first, else the active session. Each transcript file (`transcript.json` for session 0, `transcript-N.json` for the others) keeps the name, the options and the scripts of its session.
 
+`TranscriptStore` saves 1.5 seconds after a change, on another thread. Each snapshot has a number, and a file gets only a snapshot that is newer than the one it has. After `Forget`, no save writes the file again. Without a solution, the files are in LocalApplicationData, and all Visual Studio processes use them. So each process writes its own temporary file (`transcript.json.<process id>.tmp`) before it replaces the file. The last process that saves wins.
+
 All the sessions share one spare process (Fast Reset). Only a session without its own options makes it and takes it, because the spare has the default arguments.
 
 The input boxes share the history file. Each box reads the file again before it adds an entry.
@@ -282,4 +286,4 @@ A cell bar keeps only the last run of each cell, from a session that still exist
 
 The host process: the `Process` object goes when the process ends. A host that does not connect in 60 seconds is killed. `Shutdown` ends the running and the queued cells, so that the code that waits for the session (a debugger attach, a temporary breakpoint) sees the end.
 
-In the host, user code that the window starts (Expand, Table, Chart, Variables) runs on its own thread with a time limit of 5 seconds. A lazy sequence that does not end cannot keep a thread busy for good. Console output goes out on one sender thread, so an interrupt never stops a message in the middle.
+In the host, user code that the window starts (Expand, Table, Chart, Variables) runs on its own thread with a time limit of 5 seconds. A lazy sequence that does not end cannot keep a thread busy for good. Console output goes out on one sender thread, so an interrupt never stops a message in the middle. For the same reason, the evaluation thread does not write to the pipe when the program reads `Console.In`.

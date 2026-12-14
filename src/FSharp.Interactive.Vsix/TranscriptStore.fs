@@ -99,47 +99,68 @@ module TranscriptCells =
 [<Sealed; AllowNullLiteral>]
 type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
     static let stores = List<TranscriptStore>()
+    static let processId = Diagnostics.Process.GetCurrentProcess().Id
     let writeLock = obj ()
     let localAppData = Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData
     let mutable path: string = null
     let mutable scheduled = false
     let mutable restoredFrom = DateTime.MinValue
     let mutable forgotten = false
+    // Each snapshot has a number, and a file gets only a newer snapshot than the one it has. A
+    // write on another thread can wait for the lock after a later SaveNow.
+    let mutable snapshots = 0
+    let written = Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
 
     let enabled () = Settings.current.KeepTranscript
 
     let fileNow () = Transcript.fileForSession (solutionFile ()) localAppData session.Id
 
+    /// The transcript now, with the next snapshot number.
     let snapshot () =
         let cells = session.Cells |> Seq.choose TranscriptCells.toSaved |> Array.ofSeq
         let scripts = [| for p, id in Sessions.scriptSessions () do if id = session.Id then p |]
+        snapshots <- snapshots + 1
 
-        {
-            version = Transcript.currentVersion
-            saved = DateTime.Now
-            cells = cells
-            notebook = session.Notebook
-            name = (if session.Name = session.DefaultName then null else session.Name)
-            options = (if String.IsNullOrEmpty session.Options then null else session.Options)
-            scripts = (if scripts.Length = 0 then null else scripts)
-        }
+        struct (snapshots,
+                {
+                    version = Transcript.currentVersion
+                    saved = DateTime.Now
+                    cells = cells
+                    notebook = session.Notebook
+                    name = (if session.Name = session.DefaultName then null else session.Name)
+                    options = (if String.IsNullOrEmpty session.Options then null else session.Options)
+                    scripts = (if scripts.Length = 0 then null else scripts)
+                })
 
-    let write (file: string) (transcript: SavedTranscript) =
+    let writeFile (file: string) (transcript: SavedTranscript) =
+        try
+            // An empty notebook is kept: its mode is. So are a name, options and scripts.
+            if transcript.cells.Length = 0 && not transcript.notebook && isNull transcript.name
+               && isNull transcript.options && isNull transcript.scripts then
+                if File.Exists file then File.Delete file
+            else
+                Directory.CreateDirectory(Path.GetDirectoryName file) |> ignore
+                // Two Visual Studio processes can save the same file (without a solution, the file
+                // is in LocalApplicationData): each one writes its own temporary file.
+                let temporary = $"{file}.{processId}.tmp"
+                File.WriteAllText(temporary, Transcript.serialize transcript)
+
+                if File.Exists file then File.Replace(temporary, file, null)
+                else File.Move(temporary, file)
+        with e ->
+            Log.exn "save transcript" e
+
+    /// Writes a snapshot, unless the file has a newer one. After Forget, the file stays deleted.
+    let write (file: string) (struct (number: int, transcript: SavedTranscript)) =
         lock writeLock (fun () ->
-            try
-                // An empty notebook is kept: its mode is. So are a name, options and scripts.
-                if transcript.cells.Length = 0 && not transcript.notebook && isNull transcript.name
-                   && isNull transcript.options && isNull transcript.scripts then
-                    if File.Exists file then File.Delete file
-                else
-                    Directory.CreateDirectory(Path.GetDirectoryName file) |> ignore
-                    let temporary = file + ".tmp"
-                    File.WriteAllText(temporary, Transcript.serialize transcript)
+            let newer =
+                match written.TryGetValue file with
+                | true, n -> number > n
+                | _ -> true
 
-                    if File.Exists file then File.Replace(temporary, file, null)
-                    else File.Move(temporary, file)
-            with e ->
-                Log.exn "save transcript" e)
+            if newer && not forgotten then
+                written[file] <- number
+                writeFile file transcript)
 
     /// The store of the session; null when it has none.
     static member For(session: SessionManager) =

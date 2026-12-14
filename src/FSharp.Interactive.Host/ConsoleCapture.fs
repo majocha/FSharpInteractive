@@ -143,62 +143,60 @@ type EchoWriter() =
             text.Clear() |> ignore
             result)
 
-/// Console.In: a line at a time from the window (`readLine` returns null at end of input).
+/// Console.In: a line at a time from the window. `readLine` returns null when the window has no
+/// input to give: no cell runs (a background thread reads), or the input ended. That ends only
+/// this read. The next read asks the window again: a later cell must get its input.
 [<Sealed>]
 type WindowReader(readLine: unit -> string) =
     inherit TextReader()
     let gate = obj ()
     let mutable line: string = null
     let mutable position = 0
-    let mutable ended = false
 
-    /// Makes sure there is unread text, asking the window for the next line when needed.
+    /// Makes sure there is unread text, asking the window for the next line when needed. False
+    /// when the window gave no line.
     let fill () =
-        if not ended && (isNull line || position >= line.Length) then
+        if isNull line || position >= line.Length then
             match readLine () with
             | null ->
-                ended <- true
                 line <- null
+                position <- 0
+                false
             | text ->
                 line <- text + "\n"
                 position <- 0
+                true
+        else
+            true
 
     override _.Peek() =
-        lock gate (fun () ->
-            fill ()
-            if ended then -1 else int line[position])
+        lock gate (fun () -> if fill () then int line[position] else -1)
 
     override _.Read() =
         lock gate (fun () ->
-            fill ()
-
-            if ended then
-                -1
-            else
+            if fill () then
                 let c = line[position]
                 position <- position + 1
-                int c)
+                int c
+            else
+                -1)
 
     override _.ReadLine() =
         lock gate (fun () ->
-            fill ()
-
-            if ended then
-                null
-            else
+            if fill () then
                 let rest = line.Substring(position).TrimEnd('\n', '\r')
                 line <- null
                 position <- 0
-                rest)
+                rest
+            else
+                null)
 
     override this.Read(buffer: char[], index: int, count: int) =
         lock gate (fun () ->
-            fill ()
-
-            if ended then
-                0
-            else
+            if fill () then
                 let n = min count (line.Length - position)
                 line.CopyTo(position, buffer, index, n)
                 position <- position + n
-                n)
+                n
+            else
+                0)
