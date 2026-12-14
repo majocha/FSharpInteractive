@@ -214,29 +214,18 @@ type CellView(cell: Cell, services: Services) =
         System.Windows.Automation.AutomationProperties.SetName(more, "More cell commands")
 
         more.Click.Add(fun _ ->
-            let menu = Controls.contextMenu ()
-            menu.PlacementTarget <- more
-            menu.Placement <- Primitives.PlacementMode.Bottom
-
-            let item (header: string) (moniker: ImageMoniker) (enabled: bool) (action: unit -> unit) =
-                let i = Controls.menuItem header moniker
-                i.IsEnabled <- enabled
-                i.Click.Add(fun _ -> action ())
-                menu.Items.Add i |> ignore
-
             let finished = cell.State.IsFinished
-            let hasCode = not (String.IsNullOrEmpty cell.Code)
+            let canRun = finished && not (String.IsNullOrEmpty cell.Code)
+            // Run to here and Move: in notebook mode only.
+            let notebook = services.Notebook()
 
-            if services.Notebook() then
-                item "Run to here" KnownMonikers.RunAboveCells (finished && hasCode) (fun () -> services.RunToHere cell false)
-                item "Restart and run to here" KnownMonikers.Restart (finished && hasCode) (fun () -> services.RunToHere cell true)
-                menu.Items.Add(Separator()) |> ignore
-                item "Move up" KnownMonikers.MoveUp true (fun () -> services.Move cell -1)
-                item "Move down" KnownMonikers.MoveDown true (fun () -> services.Move cell 1)
-                menu.Items.Add(Separator()) |> ignore
-
-            item "Delete the cell" KnownMonikers.Delete finished (fun () -> services.Delete cell)
-            menu.IsOpen <- true)
+            VsMenu.showBelow VsMenu.Ids.CellMenu more [
+                VsMenu.item VsMenu.Ids.RunToHere (fun () -> services.RunToHere cell false) |> VsMenu.enabled canRun |> VsMenu.visible notebook
+                VsMenu.item VsMenu.Ids.RestartAndRunToHere (fun () -> services.RunToHere cell true) |> VsMenu.enabled canRun |> VsMenu.visible notebook
+                VsMenu.item VsMenu.Ids.MoveCellUp (fun () -> services.Move cell -1) |> VsMenu.visible notebook
+                VsMenu.item VsMenu.Ids.MoveCellDown (fun () -> services.Move cell 1) |> VsMenu.visible notebook
+                VsMenu.item VsMenu.Ids.DeleteCell (fun () -> services.Delete cell) |> VsMenu.enabled finished
+            ])
 
         actions.Children.Add more |> ignore
 
@@ -562,13 +551,7 @@ type CellView(cell: Cell, services: Services) =
                             )
 
                         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality)
-                        let menu = Controls.contextMenu ()
-                        let copy = Controls.menuItem "Copy the picture" KnownMonikers.Copy
-                        copy.Click.Add(fun _ -> try Clipboard.SetImage bitmap with e -> Log.exn "copy picture" e)
-                        menu.Items.Add copy |> ignore
-                        let save = Controls.menuItem "Save the picture as…" KnownMonikers.SaveAs
-
-                        save.Click.Add(fun _ ->
+                        let savePicture () =
                             let extension =
                                 if data.Length > 2 && data[0] = 0xFFuy && data[1] = 0xD8uy then ".jpg"
                                 elif data.Length > 3 && data[0] = byte 'G' && data[1] = byte 'I' && data[2] = byte 'F' then ".gif"
@@ -578,10 +561,11 @@ type CellView(cell: Cell, services: Services) =
                             let dialog = Microsoft.Win32.SaveFileDialog(FileName = "Picture" + extension, DefaultExt = extension, Filter = $"Picture (*{extension})|*{extension}")
 
                             if dialog.ShowDialog() = Nullable true then
-                                try File.WriteAllBytes(dialog.FileName, data) with e -> Log.exn "save picture" e)
+                                try File.WriteAllBytes(dialog.FileName, data) with e -> Log.exn "save picture" e
 
-                        menu.Items.Add save |> ignore
-                        image.ContextMenu <- menu
+                        VsMenu.attach VsMenu.Ids.PictureMenu image (fun () ->
+                            [ VsMenu.item VsMenu.Ids.CopyPicture (fun () -> try Clipboard.SetImage bitmap with e -> Log.exn "copy picture" e)
+                              VsMenu.item VsMenu.Ids.SavePictureAs savePicture ])
                         host.Children.Add image |> ignore
                     with e ->
                         Log.exn "picture" e

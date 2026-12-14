@@ -67,6 +67,8 @@ let ``reset asks only when the session has much to lose`` () =
     Assert.Equal(None, resetQuestion 9 29999.0)
     Assert.True((resetQuestion 10 100.0).Value.Contains "the values of 10 cells that ran for 100 ms")
     Assert.True((resetQuestion 1 45000.0).Value.Contains "the values of 1 cell that ran for 45.0 s")
+    Assert.Equal(None, debugResetQuestion 9 100.0)
+    Assert.True((debugResetQuestion 12 100.0).Value.EndsWith "Reset the session and attach the debugger?")
 
 [<Fact>]
 let ``origin uses an en dash for a range`` () =

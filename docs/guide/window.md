@@ -52,11 +52,22 @@ Lists, records and objects expand in place. Click the arrow before a value to op
 The **Values** panel shows all the values of the session. Click **Refresh** to read them again. The panel
 also refreshes after each run.
 
+Right-click a value to copy its value, its name, or its name, type and value. **Insert the name into the
+input** puts the name of the value into the input box.
+
 ## Pictures
 
 A value that is a `System.Drawing.Image` (from WinForms, ScottPlot and others) shows as a picture under
 its cell. The bytes of a PNG, JPEG, GIF or BMP file also show as a picture. Right-click the picture to
 copy it or to save it.
+
+## The menu of the transcript
+
+Right-click the transcript, or press Shift+F10, to open its menu. The menu has **Copy**, **Select All**,
+**Quick Find**, **Copy the transcript** and **Clear**. **Copy** copies the selected text.
+
+The menus of the window are Visual Studio menus. They show the keys of the commands, and each item has an
+access key. For example, press C in the menu of the transcript to copy the transcript.
 
 ## Find in the transcript
 

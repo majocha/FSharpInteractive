@@ -627,6 +627,19 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
         p.Inlines.Add(InlineUIContainer(Controls.crisp moniker 12.0, BaselineAlignment = BaselineAlignment.Center))
         p.Inlines.Add(Run(" " + n.Text))
+
+        match n.Link with
+        | Some link ->
+            let b = Button(Content = link.Text, ToolTip = link.Tip, Style = Controls.style root "Link", FontSize = 11.0, Margin = Thickness(10.0, 0.0, 0.0, 0.0))
+
+            b.Click.Add(fun _ ->
+                link.Run()
+                // The link works one time: after the click it goes away.
+                b.Visibility <- Visibility.Collapsed)
+
+            p.Inlines.Add(InlineUIContainer(b, BaselineAlignment = BaselineAlignment.Center))
+        | None -> ()
+
         document.Blocks.Add p
 
         if not (String.IsNullOrWhiteSpace n.Detail) then
@@ -803,56 +816,32 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             let stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
             File.WriteAllText(dialog.FileName, Notebook.write $"F# Interactive session, {stamp}" cells)
 
+    /// The toolbar's ⋯ menu (VsMenu.Ids.ToolbarMenu in FSharpInteractive.vsct).
     let moreMenu () =
-        let menu = Controls.contextMenu ()
-        menu.PlacementTarget <- moreButton
-        menu.Placement <- PlacementMode.Bottom
+        VsMenu.showBelow VsMenu.Ids.ToolbarMenu moreButton [
+            VsMenu.item VsMenu.Ids.SaveAsScript saveAsScript
+            VsMenu.item VsMenu.Ids.SaveAsNotebook saveAsNotebook
+            VsMenu.item VsMenu.Ids.CopyTranscript copyTranscript
+            VsMenu.item VsMenu.Ids.ResetWithDebugging (fun () -> if Controls.confirmReset session then session.Reset(true))
+            VsMenu.item VsMenu.Ids.NewSessionHere host.NewSession
+            VsMenu.item VsMenu.Ids.RenameSession (fun () -> host.EditSession session)
+            // The first session stays.
+            VsMenu.item VsMenu.Ids.CloseSession (fun () -> host.CloseSession session) |> VsMenu.visible (session.Id <> 0)
+            VsMenu.item VsMenu.Ids.OpenSettings host.OpenSettings
+            VsMenu.item VsMenu.Ids.OpenLog (fun () -> Controls.openDocumentAt Log.path 1 0)
+        ]
 
-        let item (header: string) (moniker: ImageMoniker) (action: unit -> unit) =
-            let i = Controls.menuItem header moniker
-            i.Click.Add(fun _ -> action ())
-            menu.Items.Add i |> ignore
+    /// The transcript's menu: Copy, Select All and Find are the standard commands, with their keys.
+    let transcriptItems () =
+        let selected = not (isNull viewer.Selection) && not viewer.Selection.IsEmpty
 
-        item "Save the session as a script…" KnownMonikers.FSScript saveAsScript
-        item "Save the session as a notebook…" KnownMonikers.EditNotebook saveAsNotebook
-        item "Copy the transcript" KnownMonikers.Copy copyTranscript
-        menu.Items.Add(Separator()) |> ignore
-        item "Reset with debugging on" KnownMonikers.Restart (fun () -> if Controls.confirmReset session then session.Reset(true))
-        menu.Items.Add(Separator()) |> ignore
-        item "New session" KnownMonikers.NewWindow host.NewSession
-        item "Rename the session and its options…" KnownMonikers.Rename (fun () -> host.EditSession session)
-
-        if session.Id <> 0 then
-            item "Close the session" KnownMonikers.Close (fun () -> host.CloseSession session)
-
-        menu.Items.Add(Separator()) |> ignore
-        item "Settings…" KnownMonikers.Settings host.OpenSettings
-        item "Open the log" KnownMonikers.Log (fun () -> Controls.openDocumentAt Log.path 1 0)
-        menu.IsOpen <- true
-
-    let transcriptMenu () =
-        let menu = Controls.contextMenu ()
-
-        let item (header: string) (moniker: ImageMoniker) (command: ICommand) =
-            let i = Controls.menuItem header moniker
-            i.Command <- command
-            i.CommandTarget <- viewer
-            menu.Items.Add i |> ignore
-
-        item "Copy" KnownMonikers.Copy ApplicationCommands.Copy
-        item "Select all" KnownMonikers.SelectAll ApplicationCommands.SelectAll
-        menu.Items.Add(Separator()) |> ignore
-        let findItem = Controls.menuItem "Find…" KnownMonikers.QuickFind
-        findItem.InputGestureText <- "Ctrl+F"
-        findItem.Click.Add(fun _ -> this.ShowFind())
-        menu.Items.Add findItem |> ignore
-        let copyAll = Controls.menuItem "Copy the transcript" KnownMonikers.Copy
-        copyAll.Click.Add(fun _ -> copyTranscript ())
-        menu.Items.Add copyAll |> ignore
-        let clear = Controls.menuItem "Clear" KnownMonikers.ClearWindowContent
-        clear.Click.Add(fun _ -> session.Clear())
-        menu.Items.Add clear |> ignore
-        menu
+        [
+            VsMenu.standard Microsoft.VisualStudio.VSConstants.VSStd97CmdID.Copy (fun () -> ApplicationCommands.Copy.Execute(null, viewer)) |> VsMenu.enabled selected
+            VsMenu.standard Microsoft.VisualStudio.VSConstants.VSStd97CmdID.SelectAll (fun () -> ApplicationCommands.SelectAll.Execute(null, viewer))
+            VsMenu.standard Microsoft.VisualStudio.VSConstants.VSStd97CmdID.Find (fun () -> this.ShowFind())
+            VsMenu.item VsMenu.Ids.CopyTranscript copyTranscript
+            VsMenu.item VsMenu.Ids.ClearTranscript (fun () -> session.Clear())
+        ]
 
     let showValues (show: bool) =
         valuesPanel.Visibility <- (if show then Visibility.Visible else Visibility.Collapsed)
@@ -867,7 +856,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         this.Content <- root
         this.Focusable <- false
         transcriptHost.Child <- viewer
-        viewer.ContextMenu <- transcriptMenu ()
+        VsMenu.attach VsMenu.Ids.TranscriptMenu viewer transcriptItems
 
         // A step of a pipeline (`|> List.sum`) continues the last result.
         input <-
@@ -1121,6 +1110,8 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
             refreshStale ())
         on session.NoticeAdded addNotice
+        // A cell from the saved transcript runs with the current lines of its source.
+        session.OriginForRun <- Func<Cell, Origin>(originOf)
 
         on session.StateChanged (fun _ ->
             updateStatus ()

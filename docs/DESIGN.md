@@ -134,6 +134,10 @@ The Values panel (toolbar button **Values**) shows `fsi/variables` as a tree (`U
 
 The target handles these commands only when the setting `replaceBuiltIn` is on. In other cases, it returns `OLECMDERR_E_NOTSUPPORTED`, and the built-in F# Interactive gets the command. When `replaceBuiltIn` is off, the extension's own menu items (`FSharpInteractive.vsct`, command set `3f0c9a6e-...`) show in F# editors.
 
+### Menus of the window
+
+The menus of the window (the toolbar ⋯ menu, the cell ⋯ menu, and the menus of the transcript, a picture and a value) are context menus in `FSharpInteractive.vsct`. `VsMenu.show` opens one with `IVsUIShell.ShowContextMenu` and passes an `IOleCommandTarget` that knows the items of this one menu. So the menus have the Visual Studio look, icons from the image catalog, access keys, and the keys of the standard commands (Copy, Select All, Find), which the menu of the transcript places with `CommandPlacements`. `VsMenu.attach` opens a menu for a right-click, Shift+F10 and the Menu key. WPF raises `ContextMenuOpening` only for an element with a `ContextMenu`, so `attach` sets an empty one, and the handler stops it.
+
 ## Debugging
 
 ### Problems of the built-in F# Interactive
@@ -148,7 +152,7 @@ The target handles these commands only when the setting `replaceBuiltIn` is on. 
 `Commands.debug` does these steps:
 
 1. It saves the file, so that the file on disk agrees with the debug information.
-2. It makes sure that the session runs with `--debug+ --optimize-` (`attachDebugger`). If the session runs optimized code, it does a Reset with debugging (`SessionManager.Reset(true)`). The values of the session are lost.
+2. It makes sure that the session runs with `--debug+ --optimize-` (`attachDebugger`). If the session runs optimized code, it does a Reset with debugging (`SessionManager.Reset(true)`). The values of the session are lost. When `Echo.debugResetQuestion` has a question (much work to lose), `Controls.confirmDebugReset` asks first. If the user says No, `attachDebugger` returns `ResetDeclined`, and the command stops.
 3. It attaches the CoreCLR engine `{2E36F1D4-B23C-435D-AB41-18E608940038}` with `Process2.Attach2`.
 4. It waits until `Debugger.DebuggedProcesses` contains the host process, for a maximum of 10 s.
 5. It adds a temporary breakpoint on the first code line of the sent code. It does this only when no enabled breakpoint is already in the sent lines. The breakpoint must exist before the code is sent, because the debugger binds breakpoints when the module of the submission loads.

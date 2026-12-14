@@ -16,6 +16,10 @@ If the session has the values of 10 or more cells, or values that took 30 second
 asks you to confirm first. To stop this question, turn off "Ask before a reset removes much work" in the
 [settings](settings.md).
 
+After a Reset, the notice in the transcript has a link, for example **Run the 3 cells again**. The link
+runs the cells that made values in the session before the Reset. The cells run in their order, and the
+values come back. The link works one time.
+
 Reset is fast: a spare session process starts in the background and waits. So Reset takes less than a
 second. The spare process uses memory. To stop the spare process, turn off "Fast Reset" in the
 [settings](settings.md).

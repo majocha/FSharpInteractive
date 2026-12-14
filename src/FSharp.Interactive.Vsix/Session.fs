@@ -95,8 +95,13 @@ type NoticeKind =
     | Warning
     | Error
 
+/// A link at the end of a notice, for example "Run the 12 cells again" after a reset.
+[<NoEquality; NoComparison>]
+type NoticeLink = { Text: string; Tip: string; Run: unit -> unit }
+
 /// A line in the transcript about the session itself: started, reset, ended.
-type Notice = { Kind: NoticeKind; Text: string; Detail: string }
+[<NoEquality; NoComparison>]
+type Notice = { Kind: NoticeKind; Text: string; Detail: string; Link: NoticeLink option }
 
 type SessionState =
     | Stopped
@@ -171,7 +176,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         Log.write ("state " + string s)
         stateChanged.Trigger s
 
-    let notice kind text detail = noticeAdded.Trigger { Kind = kind; Text = text; Detail = detail }
+    let notice kind text detail = noticeAdded.Trigger { Kind = kind; Text = text; Detail = detail; Link = None }
 
     let rec finish (cell: Cell) (cellState: CellState) =
         cell.Output.Flush()
@@ -657,7 +662,8 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
         if i >= 0 then
             if restart then
-                this.Reset()
+                // The cells run again here: no link to run them again.
+                this.Reset(runAgain = false)
 
             batch <- batch + 1
 
@@ -712,17 +718,41 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
     /// What a reset removes: the number of cells that ran without errors in this session
     /// process, and their run time in milliseconds.
-    member _.ResetLoss =
-        let lost =
-            cells
-            |> Seq.filter (fun c -> connection.IsSome && c.State = Succeeded && c.Generation = generation && not c.Restored)
-            |> Array.ofSeq
-
+    member this.ResetLoss: int * float =
+        let lost: Cell[] = this.CellsWithValues()
         lost.Length, lost |> Array.sumBy _.ElapsedMilliseconds
 
+    /// The cells whose values are in this session process: they ran without errors in it.
+    member private _.CellsWithValues() : Cell[] =
+        cells
+        |> Seq.filter (fun c ->
+            connection.IsSome && c.State = Succeeded && c.Generation = generation && not c.Restored
+            && not (String.IsNullOrWhiteSpace c.Code) && (Submission.localDirective c.Code).IsNone)
+        |> Array.ofSeq
+
+    /// Runs again, in order, the cells that a reset removed the values of. In notebook mode they
+    /// run in their places. They stop at the first cell that fails.
+    member private this.RunAgain(lost: Cell[], origin: Cell -> Origin) =
+        batch <- batch + 1
+
+        for c in lost do
+            let fresh =
+                if notebook then
+                    if cells.Contains c then this.RunInPlace(c, c.Code, origin c) else null
+                else
+                    this.Execute(c.Code, origin c, false)
+
+            if not (isNull fresh) then
+                fresh.Batch <- batch
+
+    /// Gives a cell's link to its source for a new run (see RunAgain). Set by the window.
+    member val OriginForRun: Func<Cell, Origin> = Func<Cell, Origin>(fun c -> c.Origin) with get, set
+
     /// Ends the process and starts a new one. With `debug`, the new one is debuggable whatever
-    /// the options say.
-    member this.Reset(?debug: bool) =
+    /// the options say. With `runAgain` (the default), the notice has a link that runs again
+    /// the cells whose values the reset removed.
+    member this.Reset(?debug: bool, ?runAgain: bool) =
+        let lost = if defaultArg runAgain true then this.CellsWithValues() else [||]
         forceDebug <- defaultArg debug forceDebug
         generation <- generation + 1
 
@@ -740,7 +770,25 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             finish cell Cancelled
 
         cancelQueued "The session was reset before this code ran."
-        notice Info "Session reset." ""
+
+        if lost.Length = 0 then
+            notice Info "Session reset." ""
+        else
+            let mutable used = false
+            let what = if lost.Length = 1 then "the cell" else $"the {lost.Length} cells"
+
+            let link =
+                { Text = $"Run {what} again"
+                  Tip = "Run again, in order, the cells whose values the reset removed. They stop at the first cell that fails."
+                  Run =
+                    fun () ->
+                        // One time only: a second click would run the cells a second time.
+                        if not used then
+                            used <- true
+                            this.RunAgain(lost, this.OriginForRun.Invoke) }
+
+            noticeAdded.Trigger { Kind = Info; Text = "Session reset."; Detail = ""; Link = Some link }
+
         this.StartCore()
 
     /// Answers the running program's request for a line of input.

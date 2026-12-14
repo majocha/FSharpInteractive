@@ -40,6 +40,7 @@ These are the default keys. "Enter runs complete input" changes Enter and Shift+
 | Ctrl+F | Opens the find bar. |
 | Ctrl+C | Copies the selected text. |
 | Ctrl+A | Selects all the transcript. |
+| Shift+F10 or the Menu key | Opens the menu of the transcript. |
 
 ## In the find bar
 

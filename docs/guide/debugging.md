@@ -16,6 +16,9 @@ The command does these steps:
 3. It runs the code. The debugger stops on the first line of the code. If the code has breakpoints, the
    debugger stops on your breakpoints instead.
 
+If the session runs optimized code, the command must reset the session before it attaches the debugger.
+If the session has much work, the command asks you to confirm the Reset first.
+
 For a `// %%` cell, click **Debug** on the bar of the cell. See [Cells in scripts](script-cells.md).
 
 ## Breakpoints in scripts

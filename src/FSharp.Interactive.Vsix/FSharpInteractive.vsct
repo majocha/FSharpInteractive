@@ -21,6 +21,37 @@
           <CommandName>F# Interactive Session</CommandName>
         </Strings>
       </Menu>
+      <!-- The context menus of the F# Interactive window (VsMenu.fs shows them). -->
+      <Menu guid="guidFSharpInteractiveCmdSet" id="ToolbarMenu" type="Context">
+        <Strings>
+          <ButtonText>F# Interactive More</ButtonText>
+          <CommandName>F# Interactive More</CommandName>
+        </Strings>
+      </Menu>
+      <Menu guid="guidFSharpInteractiveCmdSet" id="CellMenu" type="Context">
+        <Strings>
+          <ButtonText>F# Interactive Cell</ButtonText>
+          <CommandName>F# Interactive Cell</CommandName>
+        </Strings>
+      </Menu>
+      <Menu guid="guidFSharpInteractiveCmdSet" id="TranscriptMenu" type="Context">
+        <Strings>
+          <ButtonText>F# Interactive Transcript</ButtonText>
+          <CommandName>F# Interactive Transcript</CommandName>
+        </Strings>
+      </Menu>
+      <Menu guid="guidFSharpInteractiveCmdSet" id="PictureMenu" type="Context">
+        <Strings>
+          <ButtonText>F# Interactive Picture</ButtonText>
+          <CommandName>F# Interactive Picture</CommandName>
+        </Strings>
+      </Menu>
+      <Menu guid="guidFSharpInteractiveCmdSet" id="ValueMenu" type="Context">
+        <Strings>
+          <ButtonText>F# Interactive Value</ButtonText>
+          <CommandName>F# Interactive Value</CommandName>
+        </Strings>
+      </Menu>
     </Menus>
 
     <Groups>
@@ -35,6 +66,42 @@
       </Group>
       <Group guid="guidFSharpInteractiveCmdSet" id="ProjectGroup" priority="0x0600">
         <Parent guid="guidSHLMainMenu" id="IDM_VS_CTXT_PROJNODE"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="ToolbarSaveGroup" priority="0x0100">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="ToolbarResetGroup" priority="0x0200">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="ToolbarSessionGroup" priority="0x0300">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="ToolbarToolsGroup" priority="0x0400">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="CellRunGroup" priority="0x0100">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="CellMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="CellMoveGroup" priority="0x0200">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="CellMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="CellDeleteGroup" priority="0x0300">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="CellMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="TranscriptEditGroup" priority="0x0100">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="TranscriptMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="TranscriptMoreGroup" priority="0x0200">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="TranscriptMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="PictureGroup" priority="0x0100">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="PictureMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="ValueCopyGroup" priority="0x0100">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ValueMenu"/>
+      </Group>
+      <Group guid="guidFSharpInteractiveCmdSet" id="ValueInsertGroup" priority="0x0200">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ValueMenu"/>
       </Group>
     </Groups>
 
@@ -238,8 +305,237 @@
           <LocCanonicalName>.FSharpInteractive.Evaluate</LocCanonicalName>
         </Strings>
       </Button>
+      <!-- The items of the window's context menus. They work only in these menus, so they are not in the
+           keyboard options. -->
+      <Button guid="guidFSharpInteractiveCmdSet" id="SaveAsScript" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarSaveGroup"/>
+        <Icon guid="ImageCatalogGuid" id="FSScript"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Save the session as a &amp;script…</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="SaveAsNotebook" priority="0x0101" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarSaveGroup"/>
+        <Icon guid="ImageCatalogGuid" id="EditNotebook"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Save the session as a note&amp;book…</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="CopyTranscript" priority="0x0102" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarSaveGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Copy"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>&amp;Copy the transcript</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="ResetWithDebugging" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarResetGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Restart"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>&amp;Reset with debugging on</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="NewSessionHere" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarSessionGroup"/>
+        <Icon guid="ImageCatalogGuid" id="NewWindow"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>&amp;New session</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="RenameSession" priority="0x0101" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarSessionGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Rename"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Rena&amp;me the session and its options…</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="CloseSession" priority="0x0102" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarSessionGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Close"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>C&amp;lose the session</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="OpenSettings" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarToolsGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Settings"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Se&amp;ttings…</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="OpenLog" priority="0x0101" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ToolbarToolsGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Log"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Open the lo&amp;g</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="RunToHere" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="CellRunGroup"/>
+        <Icon guid="ImageCatalogGuid" id="RunAboveCells"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>&amp;Run to here</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="RestartAndRunToHere" priority="0x0101" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="CellRunGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Restart"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Restart and run &amp;to here</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="MoveCellUp" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="CellMoveGroup"/>
+        <Icon guid="ImageCatalogGuid" id="MoveUp"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Move &amp;up</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="MoveCellDown" priority="0x0101" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="CellMoveGroup"/>
+        <Icon guid="ImageCatalogGuid" id="MoveDown"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Move do&amp;wn</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="DeleteCell" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="CellDeleteGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Delete"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>&amp;Delete the cell</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="ClearTranscript" priority="0x0101" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="TranscriptMoreGroup"/>
+        <Icon guid="ImageCatalogGuid" id="ClearWindowContent"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>C&amp;lear</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="CopyPicture" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="PictureGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Copy"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>&amp;Copy the picture</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="SavePictureAs" priority="0x0101" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="PictureGroup"/>
+        <Icon guid="ImageCatalogGuid" id="SaveAs"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>&amp;Save the picture as…</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="CopyValue" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ValueCopyGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Copy"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Copy &amp;value</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="CopyName" priority="0x0101" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ValueCopyGroup"/>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Copy &amp;name</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="CopyAsFSharp" priority="0x0102" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ValueCopyGroup"/>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>Copy as &amp;F#</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidFSharpInteractiveCmdSet" id="InsertName" priority="0x0100" type="Button">
+        <Parent guid="guidFSharpInteractiveCmdSet" id="ValueInsertGroup"/>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>NoCustomize</CommandFlag>
+        <CommandFlag>NoKeyCustomize</CommandFlag>
+        <Strings>
+          <ButtonText>&amp;Insert the name into the input</ButtonText>
+        </Strings>
+      </Button>
     </Buttons>
   </Commands>
+
+  <!-- Standard commands in the transcript menu: Visual Studio shows their keys (Ctrl+C, Ctrl+A,
+       Ctrl+F) and icons. The window runs them (InteractiveToolWindow). -->
+  <CommandPlacements>
+    <CommandPlacement guid="guidVSStd97" id="cmdidCopy" priority="0x0100">
+      <Parent guid="guidFSharpInteractiveCmdSet" id="TranscriptEditGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="guidVSStd97" id="cmdidSelectAll" priority="0x0101">
+      <Parent guid="guidFSharpInteractiveCmdSet" id="TranscriptEditGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="guidVSStd97" id="cmdidFind" priority="0x0100">
+      <Parent guid="guidFSharpInteractiveCmdSet" id="TranscriptMoreGroup"/>
+    </CommandPlacement>
+    <CommandPlacement guid="guidFSharpInteractiveCmdSet" id="CopyTranscript" priority="0x0101">
+      <Parent guid="guidFSharpInteractiveCmdSet" id="TranscriptMoreGroup"/>
+    </CommandPlacement>
+  </CommandPlacements>
 
   <Symbols>
     <GuidSymbol name="guidFSharpInteractivePackage" value="{5d2f8c1a-3b7e-4f60-a9d4-8e1c7b3a2f55}"/>
@@ -267,6 +563,45 @@
       <IDSymbol name="SessionMenu" value="0x1002"/>
       <IDSymbol name="SessionListGroup" value="0x1003"/>
       <IDSymbol name="SessionNewGroup" value="0x1004"/>
+      <!-- The window's context menus and their items (VsMenu.fs). -->
+      <IDSymbol name="ToolbarMenu" value="0x1010"/>
+      <IDSymbol name="ToolbarSaveGroup" value="0x1011"/>
+      <IDSymbol name="ToolbarResetGroup" value="0x1012"/>
+      <IDSymbol name="ToolbarSessionGroup" value="0x1013"/>
+      <IDSymbol name="ToolbarToolsGroup" value="0x1014"/>
+      <IDSymbol name="CellMenu" value="0x1020"/>
+      <IDSymbol name="CellRunGroup" value="0x1021"/>
+      <IDSymbol name="CellMoveGroup" value="0x1022"/>
+      <IDSymbol name="CellDeleteGroup" value="0x1023"/>
+      <IDSymbol name="TranscriptMenu" value="0x1030"/>
+      <IDSymbol name="TranscriptEditGroup" value="0x1031"/>
+      <IDSymbol name="TranscriptMoreGroup" value="0x1032"/>
+      <IDSymbol name="PictureMenu" value="0x1040"/>
+      <IDSymbol name="PictureGroup" value="0x1041"/>
+      <IDSymbol name="ValueMenu" value="0x1050"/>
+      <IDSymbol name="ValueCopyGroup" value="0x1051"/>
+      <IDSymbol name="ValueInsertGroup" value="0x1052"/>
+      <IDSymbol name="SaveAsScript" value="0x0120"/>
+      <IDSymbol name="SaveAsNotebook" value="0x0121"/>
+      <IDSymbol name="CopyTranscript" value="0x0122"/>
+      <IDSymbol name="ResetWithDebugging" value="0x0123"/>
+      <IDSymbol name="NewSessionHere" value="0x0124"/>
+      <IDSymbol name="RenameSession" value="0x0125"/>
+      <IDSymbol name="CloseSession" value="0x0126"/>
+      <IDSymbol name="OpenSettings" value="0x0127"/>
+      <IDSymbol name="OpenLog" value="0x0128"/>
+      <IDSymbol name="RunToHere" value="0x0129"/>
+      <IDSymbol name="RestartAndRunToHere" value="0x012A"/>
+      <IDSymbol name="MoveCellUp" value="0x012B"/>
+      <IDSymbol name="MoveCellDown" value="0x012C"/>
+      <IDSymbol name="DeleteCell" value="0x012D"/>
+      <IDSymbol name="ClearTranscript" value="0x012E"/>
+      <IDSymbol name="CopyPicture" value="0x012F"/>
+      <IDSymbol name="SavePictureAs" value="0x0130"/>
+      <IDSymbol name="CopyValue" value="0x0131"/>
+      <IDSymbol name="CopyName" value="0x0132"/>
+      <IDSymbol name="CopyAsFSharp" value="0x0133"/>
+      <IDSymbol name="InsertName" value="0x0134"/>
       <!-- 0x0180 to 0x01BF: one item for each session. -->
       <IDSymbol name="SessionList" value="0x0180"/>
     </GuidSymbol>

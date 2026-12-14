@@ -20,22 +20,15 @@ type Services =
         Insert: string -> unit
     }
 
-let private menuItem (header: string) (action: unit -> unit) =
-    let item = MenuItem(Header = header)
-    item.Click.Add(fun _ -> action ())
-    item
+/// The menu of a value (VsMenu.Ids.ValueMenu in FSharpInteractive.vsct).
+let private menuItems (services: Services) (info: ValueInfo) () =
+    // An element of a collection ("[0]") has no name to insert.
+    let named = not (String.IsNullOrEmpty info.name) && not (info.name.StartsWith "[")
 
-let private contextMenu (services: Services) (info: ValueInfo) =
-    let menu = Controls.contextMenu ()
-    menu.Items.Add(menuItem "Copy value" (fun () -> Controls.copyToClipboard info.text)) |> ignore
-    menu.Items.Add(menuItem "Copy name" (fun () -> Controls.copyToClipboard info.name)) |> ignore
-    menu.Items.Add(menuItem "Copy as F#" (fun () -> Controls.copyToClipboard $"{info.name}: {info.typeName} = {info.text}")) |> ignore
-
-    if not (String.IsNullOrEmpty info.name) && not (info.name.StartsWith "[") then
-        menu.Items.Add(Separator()) |> ignore
-        menu.Items.Add(menuItem "Insert name into input" (fun () -> services.Insert info.name)) |> ignore
-
-    menu
+    [ VsMenu.item VsMenu.Ids.CopyValue (fun () -> Controls.copyToClipboard info.text)
+      VsMenu.item VsMenu.Ids.CopyName (fun () -> Controls.copyToClipboard info.name)
+      VsMenu.item VsMenu.Ids.CopyAsFSharp (fun () -> Controls.copyToClipboard $"{info.name}: {info.typeName} = {info.text}")
+      VsMenu.item VsMenu.Ids.InsertName (fun () -> services.Insert info.name) |> VsMenu.visible named ]
 
 let rec private row (services: Services) (parent: Panel) (info: ValueInfo) : FrameworkElement =
     let container = StackPanel()
@@ -57,7 +50,7 @@ let rec private row (services: Services) (parent: Panel) (info: ValueInfo) : Fra
     header.Children.Add arrow |> ignore
     header.Children.Add label |> ignore
     header.ToolTip <- $"{info.name}: {info.typeName}{Environment.NewLine}{info.text}"
-    header.ContextMenu <- contextMenu services info
+    VsMenu.attach VsMenu.Ids.ValueMenu header (menuItems services info)
 
     if info.kind = "more" then
         label.Inlines.Add(Run("… " + info.text, Foreground = Palette.Accent))

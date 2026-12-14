@@ -57,6 +57,7 @@
     <Compile Include="Editor\InputErrors.fs" />
     <Compile Include="Ui\Palette.fs" />
     <Compile Include="Ui\Controls.fs" />
+    <Compile Include="Ui\VsMenu.fs" />
     <Compile Include="Ui\SessionDialog.fs" />
     <Compile Include="Ui\Chart.fs" />
     <Compile Include="Ui\ValueTree.fs" />

@@ -203,17 +203,29 @@ let private whenReady (session: SessionManager) =
         subscription.Dispose()
         t.Result)
 
+type AttachResult =
+    | Attached
+    | NotAttached
+    /// The session runs optimized code, and the user did not want the reset that the attach needs.
+    | ResetDeclined
+
 /// Attaches the debugger to the session, with debug information on: restarts the session when
-/// it runs optimized code (its values are lost; the transcript says so). Returns true when attached.
-let attachDebugger (session: SessionManager) : Task<bool> =
+/// it runs optimized code (its values are lost; the transcript says so). When the reset removes
+/// much work, it asks first.
+let attachDebugger (session: SessionManager) : Task<AttachResult> =
     task {
         if session.State = Stopped then
             session.Start()
 
         let! ready = whenReady session
+        let needsReset = ready && not session.IsDebuggable
+
+        if needsReset && not (Controls.confirmDebugReset session) then
+            return ResetDeclined
+        else
 
         let! ready =
-            if ready && not session.IsDebuggable then
+            if needsReset then
                 session.Reset(true)
                 whenReady session
             else
@@ -224,7 +236,7 @@ let attachDebugger (session: SessionManager) : Task<bool> =
             attachedCheck <- DateTime.MinValue
 
             if isDebuggerAttached session then
-                return true
+                return Attached
             else
                 try
                     let debugger = dte().Debugger :?> EnvDTE80.Debugger2
@@ -249,8 +261,8 @@ let attachDebugger (session: SessionManager) : Task<bool> =
 
                     tries <- tries + 1
 
-                return attached
-        | _ -> return false
+                return (if attached then Attached else NotAttached)
+        | _ -> return NotAttached
     }
 
 let detachDebugger (session: SessionManager) =
@@ -439,7 +451,9 @@ let private debugSpan (view: IWpfTextView) (path: string) (span: SnapshotSpan) =
         task {
             let! attached = attachDebugger session
 
-            if not attached then
+            if attached = ResetDeclined then
+                ()
+            elif attached = NotAttached then
                 VsShellUtilities.ShowMessageBox(
                     ServiceProvider.GlobalProvider,
                     "The debugger could not attach to the F# Interactive session. The F# Interactive log has details.",

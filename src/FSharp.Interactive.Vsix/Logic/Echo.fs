@@ -74,21 +74,34 @@ let elapsed (milliseconds: float) =
         let total = int (milliseconds / 1000.0)
         $"{total / 60} min {total % 60} s"
 
-/// The question before a reset when the session has much to lose: `cells` cells ran without
-/// errors in this session, for `milliseconds` in all. None when there is little to lose.
-let resetQuestion (cells: int) (milliseconds: float) =
+/// What a reset removes, when it is much: `cells` cells ran without errors in this session, for
+/// `milliseconds` in all. None when there is little to lose.
+let private loss (cells: int) (milliseconds: float) =
     if cells >= 10 || milliseconds >= 30000.0 then
         let what = if cells = 1 then "1 cell" else $"{cells} cells"
 
         Some(
             $"The session has the values of {what} that ran for {elapsed milliseconds} in all. "
             + "A reset removes these values. The transcript stays, and you can run its cells again."
-            + Environment.NewLine
-            + Environment.NewLine
-            + "Reset the session?"
         )
     else
         None
+
+let private paragraphs (texts: string list) = String.Join(Environment.NewLine + Environment.NewLine, texts)
+
+/// The question before a reset when the session has much to lose. None when there is little to lose.
+let resetQuestion (cells: int) (milliseconds: float) =
+    loss cells milliseconds |> Option.map (fun l -> paragraphs [ l; "Reset the session?" ])
+
+/// The question before the reset that attaching the debugger needs (the session runs optimized
+/// code). None when there is little to lose.
+let debugResetQuestion (cells: int) (milliseconds: float) =
+    loss cells milliseconds
+    |> Option.map (fun l ->
+        paragraphs
+            [ "The session runs optimized code. To attach the debugger, the session must start again with debug information on."
+              l
+              "Reset the session and attach the debugger?" ])
 
 /// One frame of a .NET stack trace that names a source file.
 type StackFrame = { Method: string; Path: string; Line: int }
