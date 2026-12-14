@@ -142,7 +142,7 @@ type CellBar(view: IWpfTextView) =
         match c.State with
         | Queued -> None, $"[{c.Number}] queued", Palette.Dim :> Brush
         | Running -> None, $"[{c.Number}] running…", Palette.Dim :> Brush
-        | Cancelled -> Some KnownMonikers.StatusWarning, $"[{c.Number}] not run", Palette.Warning :> Brush
+        | Cancelled -> Some KnownMonikers.StatusWarning, $"[{c.Number}] " + (if c.WasStarted then "stopped" else "not run"), Palette.Warning :> Brush
         | Failed -> Some KnownMonikers.StatusError, $"[{c.Number}] failed{elapsed}", Palette.Error :> Brush
         | Succeeded -> Some KnownMonikers.StatusOK, $"[{c.Number}]{elapsed}", Palette.Dim :> Brush
 

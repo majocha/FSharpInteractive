@@ -120,6 +120,22 @@ let ``PlainText joins lines without styles`` () =
     Assert.Equal(12L, t.TotalChars)
 
 [<Fact>]
+let ``PlainLines gives a range of lines, with the line being written as the last`` () =
+    let t = write "\x1b[31ma\x1b[0m\nb\nc\nd"
+    let nl = Environment.NewLine
+    Assert.Equal(4, t.LineCount)
+    Assert.Equal("a" + nl + "b", t.PlainLines(0, 2))
+    Assert.Equal("c" + nl + "d", t.PlainLines(2, 10))
+    Assert.Equal("a", t.PlainLines(-3, 1))
+    Assert.Equal("", t.PlainLines(4, 2))
+
+[<Fact>]
+let ``LineCount does not count an empty line being written`` () =
+    let t = write "a\nb\n"
+    Assert.Equal(2, t.LineCount)
+    Assert.Equal("a" + Environment.NewLine + "b", t.PlainLines(0, 5))
+
+[<Fact>]
 let ``empty write changes nothing`` () =
     let t = TerminalText(10)
     t.Write("", false)

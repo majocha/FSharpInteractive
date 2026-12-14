@@ -72,7 +72,8 @@ Each `// %%` line has a bar at its end. The bar has the commands of the cell and
 | ✓ `· 15 ms` | The last run succeeded, and it took 15 ms. |
 | ✗ `failed` | The last run failed. The end of the cell shows the error. |
 | `queued`, `running…` | The cell waits for its turn, or it runs now. |
-| `not run` | The cell did not run, because a cell above it failed. |
+| `stopped` | The run started, and then you stopped it or reset the session. |
+| `not run` | The cell did not run, because a cell above it failed or the session was reset first. |
 | **stale** | A cell above this cell ran after it. The values of this cell can be out of date. |
 | **edited** | The code of the cell changed after its last run. |
 | **earlier session** | The session was reset after the run. The values of the cell are not in the session. |

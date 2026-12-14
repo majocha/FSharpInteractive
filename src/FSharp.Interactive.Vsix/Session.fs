@@ -52,6 +52,10 @@ type Cell(number: int, code: string, origin: Origin, debug: bool, maxLines: int)
     member val Result: ExecuteResult option = None with get, set
     member val Started = DateTime.MinValue with get, set
 
+    /// The cell started to run. A cancelled cell that did not start was not run: a cell above it
+    /// failed, or a reset came first.
+    member this.WasStarted = this.Started <> DateTime.MinValue
+
     /// A pending request of the program for a line of input.
     member val Input: TaskCompletionSource<string> = null with get, set
 

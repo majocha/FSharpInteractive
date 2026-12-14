@@ -415,7 +415,7 @@ let private run (view: IWpfTextView) (path: string) (span: SnapshotSpan) (debug:
 
     match InlineResults.TryGet view with
     | null -> ()
-    | results -> results.Sent(cell, span)
+    | results -> results.Sent(session, cell, span)
 
     match CellBar.TryGet view with
     | null -> ()
@@ -536,7 +536,7 @@ let runCells (view: IWpfTextView) (path: string) (kind: CellRun) (index: int opt
 
                         match InlineResults.TryGet view with
                         | null -> ()
-                        | results -> results.Sent(cell, span)
+                        | results -> results.Sent(session, cell, span)
 
                         bar.Sent(session, cell, span)
 

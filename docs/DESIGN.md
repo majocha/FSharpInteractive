@@ -121,6 +121,12 @@ A cell that ends raises more than one event, but the panel asks for the values o
 
 `Editor/InlineResults.fs` adds two adornment layers to F# editors. After code is sent from an editor, the sent block flashes once. When the cell finishes, a chip at the end of the block shows the result, the error or the exception. The setting `inlineResults` turns this off.
 
+- The chip is made again only when its cell or its session changes. A layout (each key press, each scroll) only moves it. For output, the chip reads only the first lines and the tooltip only the last 40 lines (`TerminalText.PlainLines`), so a long output does not slow down typing.
+- The chip follows a new run of the same block from the window: a run in place (`CellReplaced`), or a new cell with the same code and the same origin (Run again, or the link after a reset).
+- When the values are not in the session (`Cell.Generation` is not the session generation, or the session closed), the chip is dim and shows "earlier session".
+- A cancelled cell shows "stopped" when it started to run (`Cell.WasStarted`), else "not run". The cell bar uses the same words.
+- The chip is a link only while a transcript has its cell (`Sessions.ofCell`, at each hover and click).
+
 ## Takeover of the built-in commands
 
 `Commands.fs` registers a priority command target (`IVsRegisterPriorityCommandTarget`). This target gets commands before the built-in F# Interactive. It handles these commands (IDs in `Commands.Ids`):

@@ -287,6 +287,28 @@ type TerminalText(maxLines: int) =
         add (segmentsOf current) ""
         result.ToArray()
 
+    /// The kept lines, and the line being written when it has text.
+    member _.LineCount = lines.Count + (if current.Count > 0 then 1 else 0)
+
+    /// The text without styles of at most `count` kept lines from line `first` (0 is the oldest
+    /// kept line), joined with new lines. A short summary does not build all of a long output.
+    member this.PlainLines(first: int, count: int) =
+        let sb = StringBuilder()
+        let first = max 0 first
+
+        for i in first .. min this.LineCount (first + count) - 1 do
+            if i > first then
+                sb.Append(Environment.NewLine) |> ignore
+
+            if i < lines.Count then
+                for s in lines[i] do
+                    sb.Append s.Text |> ignore
+            else
+                for struct (c, _) in current do
+                    sb.Append c |> ignore
+
+        sb.ToString()
+
     /// All text without styles, for copying.
     member _.PlainText =
         let sb = StringBuilder()

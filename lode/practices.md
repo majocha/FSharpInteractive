@@ -22,6 +22,9 @@
   for it.
 - Prefer a match, an active pattern, recursion or a `Seq` function to a mutable loop with flags.
 - Code that runs for each key press or each cell (the lexer, the transcript) allocates only its result.
+- An editor adornment draws again at each `LayoutChanged`, that is, at each key press and scroll.
+  Keep its elements, and make an element again only when its data changes. Do not read all of a
+  cell's output for a summary: `TerminalText.PlainLines` reads only some lines.
 - A subscription from a short-lived object to a long-lived source returns an `IDisposable`. Its
   owner disposes it ([DESIGN.md](../docs/DESIGN.md), "Subscriptions and lifetimes").
 - The handlers of a finished cell run in `try`/`with`. A handler that throws must not keep the session busy.

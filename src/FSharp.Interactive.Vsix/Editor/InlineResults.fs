@@ -39,7 +39,28 @@ module internal InlineLayers =
     [<Order(Before = PredefinedAdornmentLayers.Text)>]
     let FlashLayer: AdornmentLayerDefinition = null
 
-type private Entry = { Span: ITrackingSpan; Cell: Cell; Subscription: IDisposable }
+/// A sent block and the cell that ran it.
+[<AllowNullLiteral>]
+type private Entry(span: ITrackingSpan, session: SessionManager, cell: Cell) =
+    member _.Span = span
+    member _.Session = session
+
+    /// A run in place (notebook mode) puts the new cell here.
+    member val Cell = cell with get, set
+
+    /// The chip, made again only when the cell or its session changes. A layout (each key press,
+    /// each scroll) only moves it.
+    member val Element: FrameworkElement = null with get, set
+
+    /// The cell and the session live longer than the view: the entry stops these when it goes,
+    /// or they keep the view.
+    member val Subscriptions: IDisposable list = [] with get, set
+
+    member this.Stop() =
+        for s in this.Subscriptions do
+            s.Dispose()
+
+        this.Subscriptions <- []
 
 /// The inline results of one F# editor view.
 [<AllowNullLiteral>]
@@ -48,25 +69,48 @@ type InlineResults(view: IWpfTextView) =
     let flashLayer = view.GetAdornmentLayer InlineLayers.Flash
     let entries = List<Entry>()
 
-    // The cells belong to the sessions and live longer than the view: an entry stops its
-    // subscription when it goes, or the cell keeps the view.
     let removeWhere (test: Entry -> bool) =
         let gone = entries |> Seq.filter test |> Seq.toArray
 
         for entry in gone do
-            entry.Subscription.Dispose()
+            entry.Stop()
 
         entries.RemoveAll(fun entry -> test entry) |> ignore
         gone.Length
 
     static let mutable onClick: Cell -> unit = ignore
 
+    /// The tooltip shows at most this many of the last lines of the output.
+    let tooltipLines = 40
+
+    /// The last lines of the output. All of a long output would make a very large tooltip.
+    let outputTail (cell: Cell) =
+        let output = cell.Output
+        let before = output.Dropped + max 0 (output.LineCount - tooltipLines)
+        let text = output.PlainLines(output.LineCount - tooltipLines, tooltipLines).Trim()
+
+        if before > 0 && text.Length > 0 then
+            $"… {before} lines before{Environment.NewLine}{text}"
+        else
+            text
+
+    /// The values of the run are not in the session now: a reset or a new process came after it,
+    /// or its session closed.
+    let fromEarlierSession (entry: Entry) =
+        let c = entry.Cell
+
+        c.State = Succeeded
+        && c.Generation > 0
+        && (c.Generation <> entry.Session.Generation
+            || not (Sessions.list () |> List.exists (fun s -> obj.ReferenceEquals(s, entry.Session))))
+
     /// The chip's icon (if any), text, color and tooltip.
     let summary (cell: Cell) : ImageMoniker option * string * Brush * string =
         match cell.State, cell.Result with
         | Queued, _ -> None, "queued", Palette.Dim :> Brush, null
         | Running, _ -> None, "running…", Palette.Dim :> Brush, null
-        | Cancelled, _ -> Some KnownMonikers.StatusWarning, "stopped", Palette.Warning :> Brush, null
+        // The output tells why: stopped, a cell above failed, or the session was reset.
+        | Cancelled, _ -> Some KnownMonikers.StatusWarning, (if cell.WasStarted then "stopped" else "not run"), Palette.Warning :> Brush, outputTail cell
         | _, Some r when not (isNull (box r.error)) ->
             let name = r.error.typeName.Substring(r.error.typeName.LastIndexOf('.') + 1)
             Some KnownMonikers.StatusError, $"{name}: {Echo.summary 90 r.error.message}", Palette.Error :> Brush, r.error.text
@@ -77,28 +121,31 @@ type InlineResults(view: IWpfTextView) =
         | _, Some r ->
             // `unit` says nothing: printfn and friends show their output instead.
             let values = if isNull r.values then [||] else r.values |> Array.filter (fun v -> v.typeName <> "unit")
-            let output = cell.Output.PlainText.Trim()
+            // The first lines only: the summary is the first line of the output.
+            let firstOutput = Echo.summary 100 (cell.Output.PlainLines(0, 20))
 
             let text =
                 if values.Length > 0 then
                     let v = values[values.Length - 1]
                     let name = if v.name = "it" then "" else v.name + ": "
                     $"{name}{v.typeName} = {v.text}"
-                elif output.Length > 0 then
-                    output
+                elif firstOutput.Length > 0 then
+                    firstOutput
                 else
                     match Echo.split r.echo with
                     | first :: _ -> first.Text
                     | [] -> Echo.elapsed r.elapsedMilliseconds
 
             let tooltip =
-                [ r.echo; output ] |> List.filter (String.IsNullOrWhiteSpace >> not) |> String.concat (Environment.NewLine + Environment.NewLine)
+                [ r.echo; outputTail cell ] |> List.filter (String.IsNullOrWhiteSpace >> not) |> String.concat (Environment.NewLine + Environment.NewLine)
 
             Some KnownMonikers.StatusOK, Echo.summary 100 text, Palette.Success :> Brush, tooltip
         | _, None -> None, "", Palette.Dim :> Brush, null
 
-    let element (cell: Cell) =
+    let element (entry: Entry) =
+        let cell = entry.Cell
         let icon, text, brush, tooltip = summary cell
+        let earlier = fromEarlierSession entry
 
         let block =
             TextBlock(
@@ -120,14 +167,27 @@ type InlineResults(view: IWpfTextView) =
 
         content.Children.Add block |> ignore
 
+        // As the cell bar says it: the value shows what the code gave, but the session does not have it now.
+        let earlierNote = "It ran in an earlier session: its values are not in the session now. Run it again."
+
+        if earlier then
+            content.Children.Add(TextBlock(Text = "earlier session", Foreground = Palette.Dim, FontSize = max 8.0 (Palette.CodeSize - 3.0), Margin = Thickness(8.0, 0.0, 0.0, 0.0), VerticalAlignment = VerticalAlignment.Center))
+            |> ignore
+
         let border =
             Border(
                 Child = content,
                 Background = Palette.ChipBackground,
                 CornerRadius = CornerRadius 3.0,
                 Padding = Thickness(6.0, 0.0, 6.0, 0.0),
-                Opacity = 0.9
+                Opacity = (if earlier then 0.55 else 0.9)
             )
+
+        let tooltip =
+            match earlier, String.IsNullOrWhiteSpace tooltip with
+            | true, true -> earlierNote
+            | true, false -> earlierNote + Environment.NewLine + Environment.NewLine + tooltip
+            | false, _ -> tooltip
 
         if not (String.IsNullOrWhiteSpace tooltip) then
             border.ToolTip <- TextBlock(Text = tooltip, FontFamily = Palette.CodeFont, MaxWidth = 900.0, TextWrapping = TextWrapping.Wrap)
@@ -136,14 +196,14 @@ type InlineResults(view: IWpfTextView) =
         // because Clear, Delete or a run in place removes the cell and does not render the chip
         // again. Do not set `Cursor`: its class handler handles QueryCursor before this one.
         border.QueryCursor.Add(fun e ->
-            if (Sessions.ofCell cell).IsSome then
+            if (Sessions.ofCell entry.Cell).IsSome then
                 e.Cursor <- Input.Cursors.Hand
                 e.Handled <- true)
 
         border.MouseLeftButtonUp.Add(fun e ->
-            if (Sessions.ofCell cell).IsSome then
+            if (Sessions.ofCell entry.Cell).IsSome then
                 e.Handled <- true
-                onClick cell)
+                onClick entry.Cell)
 
         border
 
@@ -160,12 +220,56 @@ type InlineResults(view: IWpfTextView) =
                 match view.TextViewLines.GetTextViewLineContainingBufferPosition last.End with
                 | null -> ()
                 | line when line.VisibilityState <> VisibilityState.Unattached ->
-                    let e = element entry.Cell
+                    if isNull entry.Element then
+                        entry.Element <- element entry
+
+                    let e = entry.Element
                     e.Measure(Size(Double.PositiveInfinity, Double.PositiveInfinity))
                     Canvas.SetLeft(e, line.TextRight + 24.0)
                     Canvas.SetTop(e, line.TextTop + (line.TextHeight - e.DesiredSize.Height) / 2.0)
                     layer.AddAdornment(AdornmentPositioningBehavior.TextRelative, Nullable(SnapshotSpan(last.Start, last.End)), entry, e, null) |> ignore
                 | _ -> ()
+
+    /// The cell or the session changed: the chip is made again.
+    let refresh (entry: Entry) =
+        entry.Element <- null
+        render ()
+
+    let refreshAll () =
+        for entry in entries do
+            entry.Element <- null
+
+        render ()
+
+    /// `fresh` runs the same block again: the same code from the same lines. Edited code is not
+    /// this block's code.
+    let sameRun (old: Cell) (fresh: Cell) =
+        not (obj.ReferenceEquals(old, fresh))
+        && fresh.Code = old.Code
+        && not (isNull old.Origin)
+        && not (isNull fresh.Origin)
+        && String.Equals(fresh.Origin.Path, old.Origin.Path, StringComparison.OrdinalIgnoreCase)
+        && fresh.Origin.FirstLine = old.Origin.FirstLine
+        && fresh.Origin.LastLine = old.Origin.LastLine
+
+    /// The session events come on the UI thread.
+    let rec watch (entry: Entry) =
+        let follow (fresh: Cell) =
+            entry.Cell <- fresh
+            watch entry
+            refresh entry
+
+        entry.Stop()
+
+        entry.Subscriptions <-
+            [ entry.Cell.Changed.Subscribe(fun () -> refresh entry)
+              // A reset or a new process: the values of the run are gone.
+              entry.Session.StateChanged.Subscribe(fun _ -> refresh entry)
+              // Run again from the window, in place (notebook mode) or as a new cell (Run again,
+              // or the link after a reset): the result follows the new cell.
+              entry.Session.CellReplaced.Subscribe(fun (old, fresh) ->
+                  if obj.ReferenceEquals(old, entry.Cell) && fresh.Code = old.Code then follow fresh)
+              entry.Session.CellAdded.Subscribe(fun fresh -> if sameRun entry.Cell fresh then follow fresh) ]
 
     let flash (span: SnapshotSpan) =
         try
@@ -183,8 +287,8 @@ type InlineResults(view: IWpfTextView) =
     do
         view.LayoutChanged.Add(fun _ -> render ())
 
-        // Editing the code makes its result stale. The buffer and the settings live longer than
-        // the view: the view stops these subscriptions when it closes.
+        // Editing the code makes its result stale. The buffer, the settings, the theme and the
+        // sessions live longer than the view: the view stops these subscriptions when it closes.
         let bufferChanged =
             view.TextBuffer.Changed.Subscribe(fun e ->
                 let gone =
@@ -194,12 +298,17 @@ type InlineResults(view: IWpfTextView) =
 
                 if gone > 0 then render ())
 
-        let settingsChanged =
-            Settings.Changed.Subscribe(fun _ -> view.VisualElement.Dispatcher.BeginInvoke(Action render) |> ignore)
+        let later () = view.VisualElement.Dispatcher.BeginInvoke(Action refreshAll) |> ignore
+        let settingsChanged = Settings.Changed.Subscribe(fun _ -> later ())
+        let themeChanged = Palette.Changed.Subscribe(fun () -> later ())
+        // A closed session: its runs are from an earlier session.
+        let sessionsChanged = Sessions.Changed.Subscribe(fun () -> later ())
 
         view.Closed.Add(fun _ ->
             bufferChanged.Dispose()
             settingsChanged.Dispose()
+            themeChanged.Dispose()
+            sessionsChanged.Dispose()
             removeWhere (fun _ -> true) |> ignore)
 
     /// What clicking a result does: show the cell in the window.
@@ -212,11 +321,13 @@ type InlineResults(view: IWpfTextView) =
         | true, r -> r
         | _ -> null
 
-    /// `span` was sent as `cell`.
-    member _.Sent(cell: Cell, span: SnapshotSpan) =
+    /// `span` was sent to `session` as `cell`.
+    member _.Sent(session: SessionManager, cell: Cell, span: SnapshotSpan) =
         let tracking = span.Snapshot.CreateTrackingSpan(span.Span, SpanTrackingMode.EdgeExclusive)
         removeWhere (fun e -> (e.Span.GetSpan span.Snapshot).IntersectsWith span) |> ignore
-        entries.Add { Span = tracking; Cell = cell; Subscription = cell.Changed.Subscribe(fun () -> render ()) }
+        let entry = Entry(tracking, session, cell)
+        watch entry
+        entries.Add entry
         flash span
         render ()
 
