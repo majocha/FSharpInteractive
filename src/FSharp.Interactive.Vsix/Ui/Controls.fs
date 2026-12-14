@@ -297,6 +297,29 @@ let style (owner: FrameworkElement) (key: string) = owner.FindResource key :?> S
 let crisp (moniker: ImageMoniker) (size: float) =
     CrispImage(Moniker = moniker, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center)
 
+/// A menu item with an icon from the Visual Studio image catalog.
+let menuItem (header: string) (moniker: ImageMoniker) = MenuItem(Header = header, Icon = crisp moniker 16.0)
+
+/// Asks before a reset that removes much work (the setting "Ask before a reset removes much
+/// work"). True when the reset can go on.
+let confirmReset (session: SessionManager) =
+    if not Settings.current.ConfirmReset then
+        true
+    else
+        let cells, milliseconds = session.ResetLoss
+
+        match Echo.resetQuestion cells milliseconds with
+        | None -> true
+        | Some question ->
+            VsShellUtilities.ShowMessageBox(
+                ServiceProvider.GlobalProvider,
+                question,
+                "F# Interactive",
+                Microsoft.VisualStudio.Shell.Interop.OLEMSGICON.OLEMSGICON_QUERY,
+                Microsoft.VisualStudio.Shell.Interop.OLEMSGBUTTON.OLEMSGBUTTON_YESNO,
+                Microsoft.VisualStudio.Shell.Interop.OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST
+            ) = int VSConstants.MessageBoxResult.IDYES
+
 let text (value: string) (brush: Brush) =
     let t = TextBlock(Text = value, VerticalAlignment = VerticalAlignment.Center)
     if not (isNull brush) then t.Foreground <- brush

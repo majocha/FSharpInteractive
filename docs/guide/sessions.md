@@ -12,6 +12,10 @@ its values.
 
 Click **Reset** on the toolbar. The session ends, and a new session starts. All the values go away.
 
+If the session has the values of 10 or more cells, or values that took 30 seconds or more to make, Reset
+asks you to confirm first. To stop this question, turn off "Ask before a reset removes much work" in the
+[settings](settings.md).
+
 Reset is fast: a spare session process starts in the background and waits. So Reset takes less than a
 second. The spare process uses memory. To stop the spare process, turn off "Fast Reset" in the
 [settings](settings.md).

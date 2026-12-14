@@ -910,7 +910,9 @@ type private PriorityTarget() =
                         if nCmdID = Ids.ExecuteSelectionInInteractive then send Selection
                         elif nCmdID = Ids.ExecuteLineInInteractive then send Line
                         elif nCmdID = Ids.InteractiveSessionInterrupt then Sessions.active().Interrupt()
-                        else Sessions.active().Reset()
+                        else
+                            let session = Sessions.active ()
+                            if Controls.confirmReset session then session.Reset()
                     elif group = Ids.FsiPackageCmdSet then
                         showWindow true |> ignore
                     else
@@ -1156,7 +1158,7 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
     addCommand service Ids.RunAllCells (fun () -> runActiveCells All) (Some withCells)
     addCommand service Ids.DebugCell (fun () -> runActiveCells Debug) (Some withCells)
     addCommand service Ids.AddCellMarker addCellMarker (Some inScript)
-    addCommand service Ids.Reset (fun () -> Sessions.active().Reset()) None
+    addCommand service Ids.Reset (fun () -> let s = Sessions.active () in if Controls.confirmReset s then s.Reset()) None
     addCommand service Ids.Interrupt (fun () -> Sessions.active().Interrupt()) None
     addCommand service Ids.Clear (fun () -> Sessions.active().Clear()) None
     addCommand service Ids.NewSession newSession None

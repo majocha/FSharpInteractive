@@ -14,6 +14,7 @@ open System.Windows.Input
 open System.Windows.Media
 
 open Microsoft.VisualStudio.Imaging
+open Microsoft.VisualStudio.Imaging.Interop
 
 open FSharp.Interactive
 open FSharp.Interactive.Protocol
@@ -217,8 +218,9 @@ type CellView(cell: Cell, services: Services) =
             menu.PlacementTarget <- more
             menu.Placement <- Primitives.PlacementMode.Bottom
 
-            let item (header: string) (enabled: bool) (action: unit -> unit) =
-                let i = MenuItem(Header = header, IsEnabled = enabled)
+            let item (header: string) (moniker: ImageMoniker) (enabled: bool) (action: unit -> unit) =
+                let i = Controls.menuItem header moniker
+                i.IsEnabled <- enabled
                 i.Click.Add(fun _ -> action ())
                 menu.Items.Add i |> ignore
 
@@ -226,14 +228,14 @@ type CellView(cell: Cell, services: Services) =
             let hasCode = not (String.IsNullOrEmpty cell.Code)
 
             if services.Notebook() then
-                item "Run to here" (finished && hasCode) (fun () -> services.RunToHere cell false)
-                item "Restart and run to here" (finished && hasCode) (fun () -> services.RunToHere cell true)
+                item "Run to here" KnownMonikers.RunAboveCells (finished && hasCode) (fun () -> services.RunToHere cell false)
+                item "Restart and run to here" KnownMonikers.Restart (finished && hasCode) (fun () -> services.RunToHere cell true)
                 menu.Items.Add(Separator()) |> ignore
-                item "Move up" true (fun () -> services.Move cell -1)
-                item "Move down" true (fun () -> services.Move cell 1)
+                item "Move up" KnownMonikers.MoveUp true (fun () -> services.Move cell -1)
+                item "Move down" KnownMonikers.MoveDown true (fun () -> services.Move cell 1)
                 menu.Items.Add(Separator()) |> ignore
 
-            item "Delete the cell" finished (fun () -> services.Delete cell)
+            item "Delete the cell" KnownMonikers.Delete finished (fun () -> services.Delete cell)
             menu.IsOpen <- true)
 
         actions.Children.Add more |> ignore
@@ -561,10 +563,10 @@ type CellView(cell: Cell, services: Services) =
 
                         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality)
                         let menu = Controls.contextMenu ()
-                        let copy = MenuItem(Header = "Copy the picture")
+                        let copy = Controls.menuItem "Copy the picture" KnownMonikers.Copy
                         copy.Click.Add(fun _ -> try Clipboard.SetImage bitmap with e -> Log.exn "copy picture" e)
                         menu.Items.Add copy |> ignore
-                        let save = MenuItem(Header = "Save the picture as…")
+                        let save = Controls.menuItem "Save the picture as…" KnownMonikers.SaveAs
 
                         save.Click.Add(fun _ ->
                             let extension =

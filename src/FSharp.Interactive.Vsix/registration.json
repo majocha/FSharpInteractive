@@ -65,40 +65,47 @@
       "description": "A second session process starts in the background and waits, so Reset takes less than a second. It uses more memory.",
       "order": 7
     },
+    "languages.fsharp.modernInteractive.confirmReset": {
+      "type": "boolean",
+      "default": true,
+      "title": "Ask before a reset removes much work",
+      "description": "Reset asks first when the session has the values of 10 or more cells, or values that took 30 seconds or more to make.",
+      "order": 8
+    },
     "languages.fsharp.modernInteractive.scriptCells": {
       "type": "boolean",
       "default": true,
       "title": "Cells in scripts",
       "description": "In an .fsx file, a line that starts with // %% starts a cell. A bar on that line runs the cell, runs the cells to it, and shows the state of its last run.",
-      "order": 8
+      "order": 9
     },
     "languages.fsharp.modernInteractive.scriptCellKeys": {
       "type": "boolean",
       "default": true,
       "title": "Ctrl+Enter and Shift+Enter run cells",
       "description": "In an .fsx file with cells: Ctrl+Enter runs the cell at the caret, and Shift+Enter runs it and goes to the next cell. In files without cells, the keys do what they usually do.",
-      "order": 9
+      "order": 10
     },
     "languages.fsharp.modernInteractive.scriptDebugging": {
       "type": "boolean",
       "default": true,
       "title": "Compile for debugging (--debug+ --optimize-)",
       "description": "Breakpoints in scripts work when the debugger is attached. Applies to the next session (Reset).",
-      "order": 10
+      "order": 11
     },
     "languages.fsharp.modernInteractive.startupScript": {
       "type": "string",
       "default": "",
       "title": "Startup script",
       "description": "An .fsx file that runs when a session starts (--use). Environment variables expand.",
-      "order": 11
+      "order": 12
     },
     "languages.fsharp.modernInteractive.sessionArguments": {
       "type": "string",
       "default": "",
       "title": "More F# Interactive options",
       "description": "Options as on the dotnet fsi command line, for example --langversion:preview --define:INTERACTIVE. Applies to the next session (Reset).",
-      "order": 12
+      "order": 13
     },
     "languages.fsharp.modernInteractive.maxOutputLines": {
       "type": "integer",
@@ -107,7 +114,7 @@
       "maximum": 100000,
       "title": "Lines of console output shown per input",
       "description": "Longer output opens in an editor on request.",
-      "order": 13
+      "order": 14
     }
   }
 }

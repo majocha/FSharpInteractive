@@ -62,6 +62,13 @@ let ``elapsed formats`` () =
     Assert.Equal("2 min 5 s", elapsed 125000.0)
 
 [<Fact>]
+let ``reset asks only when the session has much to lose`` () =
+    Assert.Equal(None, resetQuestion 0 0.0)
+    Assert.Equal(None, resetQuestion 9 29999.0)
+    Assert.True((resetQuestion 10 100.0).Value.Contains "the values of 10 cells that ran for 100 ms")
+    Assert.True((resetQuestion 1 45000.0).Value.Contains "the values of 1 cell that ran for 45.0 s")
+
+[<Fact>]
 let ``origin uses an en dash for a range`` () =
     Assert.Equal("Script.fsx:12\u201318", origin @"C:\scripts\Script.fsx" 12 18)
 

@@ -32,6 +32,8 @@ type Values =
         KeepTranscript: bool
         /// A second session process waits, so Reset is fast.
         FastReset: bool
+        /// Reset asks first when the session has many values or values that took long to make.
+        ConfirmReset: bool
         /// `// %%` lines start cells in .fsx files, with a bar of commands.
         ScriptCells: bool
         /// Ctrl+Enter and Shift+Enter run cells in .fsx files that have cells.
@@ -52,6 +54,7 @@ let defaults =
         MaxOutputLines = 5000
         KeepTranscript = true
         FastReset = true
+        ConfirmReset = true
         ScriptCells = true
         ScriptCellKeys = true
     }
@@ -88,13 +91,14 @@ let private read (reader: ISettingsReader) =
         MaxOutputLines = max 100 (int (get "maxOutputLines" (int64 defaults.MaxOutputLines)))
         KeepTranscript = get "keepTranscript" defaults.KeepTranscript
         FastReset = get "fastReset" defaults.FastReset
+        ConfirmReset = get "confirmReset" defaults.ConfirmReset
         ScriptCells = get "scriptCells" defaults.ScriptCells
         ScriptCellKeys = get "scriptCellKeys" defaults.ScriptCellKeys
     }
 
 let private names =
     [| "replaceBuiltIn"; "sessionArguments"; "scriptDebugging"; "startupScript"; "sendWithoutSelection"
-       "moveCaretAfterSend"; "inlineResults"; "enterRuns"; "showTimings"; "maxOutputLines"; "keepTranscript"; "fastReset"
+       "moveCaretAfterSend"; "inlineResults"; "enterRuns"; "showTimings"; "maxOutputLines"; "keepTranscript"; "fastReset"; "confirmReset"
        "scriptCells"; "scriptCellKeys" |]
 
 /// Reads the options and follows their changes. Returns the subscription.

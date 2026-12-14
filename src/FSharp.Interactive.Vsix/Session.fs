@@ -64,6 +64,9 @@ type Cell(number: int, code: string, origin: Origin, debug: bool, maxLines: int)
     /// From the saved transcript of an earlier Visual Studio session: no live values behind it.
     member val Restored = false with get, set
 
+    /// The session process that ran the cell (SessionManager.Generation); 0 when no process ran it.
+    member val Generation = 0 with get, set
+
     /// The values that the user opened, kept for the saved transcript: children, tables,
     /// charts and images, by handle.
     member val Children = Dictionary<int, ValueInfo[]>()
@@ -540,6 +543,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             let cell = queue.Dequeue()
             let gen = generation
             running <- cell
+            cell.Generation <- gen
             cell.State <- Running
             cell.Started <- DateTime.Now
             setState Busy
@@ -705,6 +709,16 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                     Log.exn "interrupt" t.Exception)
             |> ignore
         | _ -> ()
+
+    /// What a reset removes: the number of cells that ran without errors in this session
+    /// process, and their run time in milliseconds.
+    member _.ResetLoss =
+        let lost =
+            cells
+            |> Seq.filter (fun c -> connection.IsSome && c.State = Succeeded && c.Generation = generation && not c.Restored)
+            |> Array.ofSeq
+
+        lost.Length, lost |> Array.sumBy _.ElapsedMilliseconds
 
     /// Ends the process and starts a new one. With `debug`, the new one is debuggable whatever
     /// the options say.

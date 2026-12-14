@@ -17,6 +17,7 @@ open System.Windows.Media
 open System.Windows.Threading
 
 open Microsoft.VisualStudio.Imaging
+open Microsoft.VisualStudio.Imaging.Interop
 open Microsoft.VisualStudio.PlatformUI
 
 open FSharp.Interactive
@@ -437,7 +438,10 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                     if session.Notebook then session.RunInPlace(cell, cell.Code, originOf cell) |> ignore
                     else session.Execute(cell.Code, originOf cell, false) |> ignore
             Notebook = fun () -> session.Notebook
-            RunToHere = fun cell restart -> session.RunToHere(cell, restart, originOf)
+            RunToHere =
+                fun cell restart ->
+                    if not restart || Controls.confirmReset session then
+                        session.RunToHere(cell, restart, originOf)
             EditCell =
                 fun cell ->
                     if session.Notebook && cell.State.IsFinished then
@@ -804,44 +808,48 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         menu.PlacementTarget <- moreButton
         menu.Placement <- PlacementMode.Bottom
 
-        let item (header: string) (action: unit -> unit) =
-            let i = MenuItem(Header = header)
+        let item (header: string) (moniker: ImageMoniker) (action: unit -> unit) =
+            let i = Controls.menuItem header moniker
             i.Click.Add(fun _ -> action ())
             menu.Items.Add i |> ignore
 
-        item "Save the session as a script…" saveAsScript
-        item "Save the session as a notebook…" saveAsNotebook
-        item "Copy the transcript" copyTranscript
+        item "Save the session as a script…" KnownMonikers.FSScript saveAsScript
+        item "Save the session as a notebook…" KnownMonikers.EditNotebook saveAsNotebook
+        item "Copy the transcript" KnownMonikers.CopyItem copyTranscript
         menu.Items.Add(Separator()) |> ignore
-        item "Reset with debugging on" (fun () -> session.Reset(true))
+        item "Reset with debugging on" KnownMonikers.Restart (fun () -> if Controls.confirmReset session then session.Reset(true))
         menu.Items.Add(Separator()) |> ignore
-        item "New session" host.NewSession
-        item "Rename the session and its options…" (fun () -> host.EditSession session)
+        item "New session" KnownMonikers.NewWindow host.NewSession
+        item "Rename the session and its options…" KnownMonikers.Rename (fun () -> host.EditSession session)
 
         if session.Id <> 0 then
-            item "Close the session" (fun () -> host.CloseSession session)
+            item "Close the session" KnownMonikers.Close (fun () -> host.CloseSession session)
 
         menu.Items.Add(Separator()) |> ignore
-        item "Settings…" host.OpenSettings
-        item "Open the log" (fun () -> Controls.openDocumentAt Log.path 1 0)
+        item "Settings…" KnownMonikers.Settings host.OpenSettings
+        item "Open the log" KnownMonikers.Log (fun () -> Controls.openDocumentAt Log.path 1 0)
         menu.IsOpen <- true
 
     let transcriptMenu () =
         let menu = Controls.contextMenu ()
 
-        let item (header: string) (command: ICommand) =
-            menu.Items.Add(MenuItem(Header = header, Command = command, CommandTarget = viewer)) |> ignore
+        let item (header: string) (moniker: ImageMoniker) (command: ICommand) =
+            let i = Controls.menuItem header moniker
+            i.Command <- command
+            i.CommandTarget <- viewer
+            menu.Items.Add i |> ignore
 
-        item "Copy" ApplicationCommands.Copy
-        item "Select all" ApplicationCommands.SelectAll
+        item "Copy" KnownMonikers.Copy ApplicationCommands.Copy
+        item "Select all" KnownMonikers.SelectAll ApplicationCommands.SelectAll
         menu.Items.Add(Separator()) |> ignore
-        let findItem = MenuItem(Header = "Find…", InputGestureText = "Ctrl+F")
+        let findItem = Controls.menuItem "Find…" KnownMonikers.QuickFind
+        findItem.InputGestureText <- "Ctrl+F"
         findItem.Click.Add(fun _ -> this.ShowFind())
         menu.Items.Add findItem |> ignore
-        let copyAll = MenuItem(Header = "Copy the transcript")
+        let copyAll = Controls.menuItem "Copy the transcript" KnownMonikers.CopyItem
         copyAll.Click.Add(fun _ -> copyTranscript ())
         menu.Items.Add copyAll |> ignore
-        let clear = MenuItem(Header = "Clear")
+        let clear = Controls.menuItem "Clear" KnownMonikers.ClearWindowContent
         clear.Click.Add(fun _ -> session.Clear())
         menu.Items.Add clear |> ignore
         menu
@@ -1022,7 +1030,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         newSessionButton.Click.Add(fun _ -> host.NewSession())
         sendButton.Click.Add(fun _ -> input.Submit())
         stopButton.Click.Add(fun _ -> session.Interrupt())
-        resetButton.Click.Add(fun _ -> session.Reset())
+        resetButton.Click.Add(fun _ -> if Controls.confirmReset session then session.Reset())
         clearButton.Click.Add(fun _ -> session.Clear())
         moreButton.Click.Add(fun _ -> moreMenu ())
         valuesToggle.Checked.Add(fun _ -> showValues true)
