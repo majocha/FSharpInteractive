@@ -551,6 +551,10 @@ type CellView(cell: Cell, services: Services) =
                             )
 
                         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality)
+                        // For screen readers and UI tests.
+                        System.Windows.Automation.AutomationProperties.SetName(image, "Picture")
+                        System.Windows.Automation.AutomationProperties.SetHelpText(image, $"{bitmap.PixelWidth} × {bitmap.PixelHeight} pixels")
+
                         let savePicture () =
                             let extension =
                                 if data.Length > 2 && data[0] = 0xFFuy && data[1] = 0xD8uy then ".jpg"

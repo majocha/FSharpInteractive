@@ -155,7 +155,9 @@ powershell -File eng\Deploy-Experimental.ps1
 ```
 
 `eng\Probe-Interactive.ps1` drives the window in the Exp instance through DTE and saves screenshots
-(`-Steps window,idle,send:2,shot:first`; the script lists the steps).
+(`-Steps window,idle,send:2,shot:first`; the script lists the steps). `eng\Smoke-Test.ps1 -Deploy`
+deploys the extension and checks the main scenarios. It uses the mouse and keyboard for about three
+minutes.
 
 ## Status
 

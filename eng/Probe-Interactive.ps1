@@ -44,6 +44,29 @@
     type:TEXT     type the text one character at a time
     closebuiltin  close the built-in F# Interactive window
     close         close VS
+
+  Steps for menus, dialogs and settings (these use no DTE, so they work while a dialog is open):
+    rclick:NAME   right-click the middle of the element on the screen whose UI Automation name, class
+                  name or automation id is NAME (buttons first), with the real mouse
+    rclick:XxY    right-click at (X, Y) of the floating window (else VS), as in its screenshot
+    mclick:NAME   click like rclick, with the left button. A click on a toggle runs its Click
+                  handler, which click:NAME (UI Automation) does not do
+    hover:TEXT    put the mouse pointer on TEXT in the transcript (else on the element named TEXT).
+                  The buttons of a cell show only when the pointer is on the cell.
+    menu[:SHOT]   wait for an open menu, print its items ("Name [access key] (disabled)"), and save
+                  a picture of it to SHOT.png
+    dialog[:BTN]  wait for a modal dialog, print its text and buttons ("(focus)" marks the default),
+                  and click the button BTN
+    setting:N=V   set the setting N (languages.fsharp.modernInteractive.N when N has no dot) in the
+                  settings file of the Exp instance. V is true, false, a number, a text, or default
+                  (removes it). While VS runs, it does not always see the change. So put setting:
+                  steps first and close VS before: then they apply before VS starts. With only
+                  setting: steps, the probe does not start VS.
+    clipboard     print the text of the clipboard, or "image WxH"
+    expect:TEXT   a check: a line that the previous step printed contains TEXT.
+                  expect:!TEXT: no line contains TEXT. expect#N:TEXT: N lines contain TEXT.
+                  At the end, the probe says how many checks failed and exits with 1 if any did.
+  The mouse steps move the real mouse pointer, and the menu and keys steps bring VS to the front.
 .EXAMPLE
   powershell -File eng\Probe-Interactive.ps1 -Steps window,idle,send:2,send:6,idle,shot:first
 #>
@@ -117,9 +140,28 @@ public static class Shot {
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     /// Puts the mouse pointer at (x, y) in window h, as in its screenshot.
     public static void Mouse(IntPtr h, int x, int y) { RECT r; GetWindowRect(h, out r); SetCursorPos(r.Left + x, r.Top + y); }
+    /// Puts the mouse pointer at (x, y) of the screen, in device pixels.
+    public static void ScreenMouse(int x, int y) { SetCursorPos(x, y); }
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int dx, int dy, uint data, IntPtr extra);
-    public static void Down() { mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); }
-    public static void Up() { mouse_event(0x0004, 0, 0, 0, IntPtr.Zero); }
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    // mouse_event names the physical buttons. When the user swapped the buttons (SM_SWAPBUTTON), the
+    // physical right button is the logical left button.
+    static bool Swapped { get { return GetSystemMetrics(23) != 0; } }
+    public static void Down() { mouse_event(Swapped ? 0x0008u : 0x0002u, 0, 0, 0, IntPtr.Zero); }
+    public static void Up() { mouse_event(Swapped ? 0x0010u : 0x0004u, 0, 0, 0, IntPtr.Zero); }
+    public static void RightDown() { mouse_event(Swapped ? 0x0002u : 0x0008u, 0, 0, 0, IntPtr.Zero); }
+    public static void RightUp() { mouse_event(Swapped ? 0x0004u : 0x0010u, 0, 0, 0, IntPtr.Zero); }
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    /// Brings window h to the front, unless a window of its process is there already (an open menu
+    /// or dialog stays open).
+    public static void Front(IntPtr h) {
+        if (IsIconic(h)) ShowWindow(h, 9);
+        uint fg, own; GetWindowThreadProcessId(GetForegroundWindow(), out fg); GetWindowThreadProcessId(h, out own);
+        if (fg != own) { SetForegroundWindow(h); System.Threading.Thread.Sleep(300); }
+    }
     /// Drags `file` (as Explorer does) from (x1, y1) to (x2, y2) of window h with the real mouse, and
     /// saves a screenshot of h at the target before the drop.
     public static void DragFile(IntPtr h, string file, int x1, int y1, int x2, int y2, string shotPath) {
@@ -150,7 +192,17 @@ public static class Shot {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     // Window sizes in device pixels: without this, Windows scales them for this process.
     public static void DpiAware() { SetProcessDPIAware(); }
-    public static void Size(IntPtr h, int w, int ht) { ShowWindow(h, 9); SetWindowPos(h, IntPtr.Zero, 40, 40, w, ht, 0x0014); }
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint param, ref RECT r, uint winIni);
+    /// Puts window h 40 pixels from the top-left corner of the work area (a taskbar on the left or at
+    /// the top does not cover it), with this size. It does nothing when the window is there already:
+    /// a restore activates the window, and that closes an open menu.
+    public static void Size(IntPtr h, int w, int ht) {
+        RECT area = new RECT(); SystemParametersInfo(0x0030, 0, ref area, 0); // SPI_GETWORKAREA
+        int x = area.Left + 40, y = area.Top + 40;
+        RECT r; GetWindowRect(h, out r);
+        if (!IsIconic(h) && !IsZoomed(h) && r.Left == x && r.Top == y && r.Right - r.Left == w && r.Bottom - r.Top == ht) return;
+        ShowWindow(h, 9); SetWindowPos(h, IntPtr.Zero, x, y, w, ht, 0x0014);
+    }
     /// The visible top-level windows of a process other than `main` (floating tool windows).
     public static System.Collections.Generic.List<IntPtr> Others(uint pid, IntPtr main) {
         var result = new System.Collections.Generic.List<IntPtr>();
@@ -183,6 +235,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $instance = @(& $vswhere -latest -prerelease -products '*' -version '18.0' -format json | ConvertFrom-Json)[0]
 $devenv = Join-Path $instance.installationPath 'Common7\IDE\devenv.exe'
+$dteVersion = "$(([version]$instance.installationVersion).Major).0"
 Add-Type -Path (Join-Path $instance.installationPath 'Common7\IDE\PublicAssemblies\envdte.dll')
 
 function Wait-Until([scriptblock] $condition, [int] $seconds, [string] $what) {
@@ -193,17 +246,49 @@ function Wait-Until([scriptblock] $condition, [int] $seconds, [string] $what) {
     }
 }
 
+function Set-VsSetting([string] $key, [string] $value) {
+    # The settings file of the Exp instance. Text changes keep the rest of the file as it is (it
+    # can have comments).
+    if (-not $key.Contains('.')) { $key = "languages.fsharp.modernInteractive.$key" }
+    $file = Join-Path $env:LOCALAPPDATA "Microsoft\VisualStudio\$($dteVersion)_$($instance.instanceId)Exp\settings.json"
+    $text = if (Test-Path $file) { [IO.File]::ReadAllText($file) } else { "{`r`n}" }
+    $k = [regex]::Escape("`"$key`"")
+    $scalar = '(?:true|false|-?\d+(?:\.\d+)?|"(?:[^"\\]|\\.)*")'
+    # Remove the key: with the comma after it, or (the last key) with the comma before it.
+    $text = [regex]::Replace($text, "(?m)^[ \t]*$k\s*:\s*$scalar\s*,[ \t]*\r?\n", '')
+    $text = [regex]::Replace($text, ",(\s*)$k\s*:\s*$scalar", '')
+    $text = [regex]::Replace($text, "(?m)^[ \t]*$k\s*:\s*$scalar[ \t]*\r?\n", '')
+    if ($value -ne 'default') {
+        $json = if ($value -match '^(true|false|-?\d+(\.\d+)?)$') { $value } else { '"' + $value.Replace('\', '\\').Replace('"', '\"') + '"' }
+        $open = $text.IndexOf('{')
+        $rest = $text.Substring($open + 1)
+        $comma = if ($rest.Trim() -eq '}') { '' } else { ',' }
+        $text = $text.Substring(0, $open + 1) + "`r`n  `"$key`": $json$comma" + $rest
+    }
+    [IO.File]::WriteAllText($file, $text)
+    "$key = $value"
+}
+
 $log = Join-Path $env:LOCALAPPDATA 'FSharpInteractive\vsix.log'
 $logStart = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
 $vs = Get-CimInstance Win32_Process -Filter "Name='devenv.exe'" |
     Where-Object { $_.ExecutablePath -eq $devenv -and $_.CommandLine -match '(?i)/rootsuffix\s+"?Exp' } | Select-Object -First 1
+if (-not $vs) {
+    # setting: steps at the start apply before VS starts. Visual Studio reads its settings file when
+    # it starts. While it runs, it does not always see a change of the file.
+    while ($Steps.Count -and $Steps[0] -match '^setting:([^=]+)=(.*)$') {
+        Write-Host "> $($Steps[0])"
+        Write-Host "  $(Set-VsSetting $Matches[1] $Matches[2])"
+        $Steps = @($Steps | Select-Object -Skip 1)
+    }
+    if (-not $Steps.Count) { return }
+}
 if (-not $vs) {
     $p = Start-Process $devenv -ArgumentList @('/RootSuffix', 'Exp', "`"$Script`"") -PassThru
     $vsPid = $p.Id
 } else {
     $vsPid = $vs.ProcessId
 }
-$dteVersion = "$(([version]$instance.installationVersion).Major).0"
 $script:dte = $null
 Wait-Until { $script:dte = [Rot]::Get("!VisualStudio.DTE.$($dteVersion):$vsPid"); $null -ne $script:dte } 180 'DTE registration'
 $dte = $script:dte
@@ -218,15 +303,19 @@ if (-not $vs) {
 Wait-Until { (Get-Process -Id $vsPid).MainWindowHandle -ne [IntPtr]::Zero } 120 'the main window'
 $hwnd = (Get-Process -Id $vsPid).MainWindowHandle
 [Shot]::Size($hwnd, $Width, $Height)
-Write-Host "VS $($dte.Version) (pid $vsPid)"
+# Not $dte.Version: a DTE call waits while a modal dialog is open, and the dialog steps need none.
+Write-Host "VS $($instance.installationVersion) (pid $vsPid)"
 
+# The script opens when a step needs it, not at the start: its activation closes an open menu.
 $document = $null
-function Open-Script {
-    $window = $dte.ItemOperations.OpenFile($Script)
-    $script:document = $dte.ActiveDocument
-    $window.Activate()
+function Get-Document {
+    if (-not $script:document) {
+        $window = $dte.ItemOperations.OpenFile($Script)
+        $script:document = $dte.ActiveDocument
+        $window.Activate()
+    }
+    $script:document
 }
-Open-Script
 
 function Invoke-Command([string] $guid, [int] $id) {
     $in = $null; $out = $null
@@ -240,8 +329,9 @@ $ourCmdSet = '{3f0c9a6e-7d2b-4c1e-9b8a-5e4d3c2b1a09}'
 $stdCmds2K = '{1496A755-94DE-11D0-8C3F-00C04FC2AAE2}'
 
 function Select-Lines([int] $first, [int] $last) {
-    $script:document.Activate()
-    $selection = $script:document.Selection
+    $document = Get-Document
+    $document.Activate()
+    $selection = $document.Selection
     $selection.GotoLine($first, $false)
     if ($last -gt 0) {
         $selection.MoveToLineAndOffset($last, 1, $true)
@@ -261,15 +351,122 @@ function Wait-Idle {
     Write-Warning 'The session did not become idle in 60 s.'
 }
 
+# The lines that the last step printed, for expect: steps.
+$output = New-Object System.Collections.Generic.List[string]
+$failures = New-Object System.Collections.Generic.List[string]
+$checks = 0
+function Out-Line([string] $text) { Write-Host "  $text"; $script:output.Add($text) }
+
+$AE = [System.Windows.Automation.AutomationElement]
+$Scope = [System.Windows.Automation.TreeScope]
+$ControlType = [System.Windows.Automation.ControlType]
+function New-Condition($property, $value) { New-Object System.Windows.Automation.PropertyCondition $property, $value }
+
+function Find-Element([string] $name) {
+    # An element on the screen whose name, class name or automation id is NAME. Buttons first, so
+    # that "Debug" is the toggle of the window, not the Debug menu of Visual Studio.
+    $condition = New-Object System.Windows.Automation.OrCondition `
+        (New-Condition $AE::NameProperty $name), (New-Condition $AE::ClassNameProperty $name), (New-Condition $AE::AutomationIdProperty $name)
+    foreach ($h in @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd)) {
+        $found = @(@(try { $AE::FromHandle($h).FindAll($Scope::Descendants, $condition) } catch { }) |
+            Where-Object { -not $_.Current.IsOffscreen -and -not $_.Current.BoundingRectangle.IsEmpty })
+        $pick = @($found | Where-Object { $_.Current.ControlType -eq $ControlType::Button }) + $found | Select-Object -First 1
+        if ($pick) { return $pick }
+    }
+    throw "No element on the screen named '$name'."
+}
+
+function Invoke-Mouse([string] $target, [bool] $right) {
+    # Another window can cover VS: the click must go to VS.
+    [Shot]::Front($hwnd)
+    if ($target -match '^(\d+)x(\d+)$') {
+        $window = @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd) | Select-Object -First 1
+        [Shot]::Mouse($window, [int]$Matches[1], [int]$Matches[2])
+    } else {
+        $element = Find-Element $target
+        $r = $element.Current.BoundingRectangle
+        # Only the part that a scroll viewer shows: a tall picture can be partly out of view.
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        $parent = $walker.GetParent($element)
+        for ($i = 0; $parent -and $i -lt 30; $i++) {
+            if ($parent.Current.ClassName -like '*ScrollViewer') { $r = [System.Windows.Rect]::Intersect($r, $parent.Current.BoundingRectangle) }
+            $parent = $walker.GetParent($parent)
+        }
+        if ($r.IsEmpty) { throw "The element '$target' is out of view." }
+        [Shot]::ScreenMouse([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+    }
+    Start-Sleep -Milliseconds 200
+    if ($right) { [Shot]::RightDown(); Start-Sleep -Milliseconds 100; [Shot]::RightUp() }
+    else { [Shot]::Down(); Start-Sleep -Milliseconds 100; [Shot]::Up() }
+    Start-Sleep -Milliseconds 500
+}
+
+function Find-TranscriptText([string] $text) {
+    # The screen rectangle of the first TEXT in a transcript, through the text pattern of its viewer.
+    # It scrolls the text into view.
+    $viewerClass = New-Condition $AE::ClassNameProperty 'FlowDocumentScrollViewer'
+    foreach ($h in @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd)) {
+        foreach ($viewer in $AE::FromHandle($h).FindAll($Scope::Descendants, $viewerClass)) {
+            foreach ($d in @($viewer) + @($viewer.FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition))) {
+                $pattern = $null
+                if ($d.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref] $pattern)) {
+                    $range = $pattern.DocumentRange.FindText($text, $false, $false)
+                    if ($range) {
+                        # A text out of view has no rectangles.
+                        $range.ScrollIntoView($true)
+                        Start-Sleep -Milliseconds 300
+                        $rects = @($range.GetBoundingRectangles() | Where-Object { -not $_.IsEmpty })
+                        if ($rects.Count) { return $rects[0] }
+                    }
+                    break
+                }
+            }
+        }
+    }
+    $null
+}
+
+function Get-Menu {
+    # An open menu is a window of VS (not the main window) with menu items.
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        foreach ($h in [Shot]::Others([uint32]$vsPid, $hwnd)) {
+            $items = @(try { $AE::FromHandle($h).FindAll($Scope::Descendants, (New-Condition $AE::ControlTypeProperty $ControlType::MenuItem)) } catch { })
+            if ($items.Count) { return @{ Handle = $h; Items = $items } }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    $null
+}
+
+function Get-Dialog {
+    # A modal window of VS. A message box is a child of the main window in UI Automation. A file
+    # dialog is a top-level window.
+    $deadline = (Get-Date).AddSeconds(10)
+    $windowType = New-Condition $AE::ControlTypeProperty $ControlType::Window
+    do {
+        # A window can close, or refuse UI Automation, while the probe looks: skip it.
+        $candidates = @($AE::FromHandle($hwnd).FindAll($Scope::Children, $windowType)) +
+            @([Shot]::Others([uint32]$vsPid, $hwnd) | ForEach-Object { try { $AE::FromHandle($_) } catch { } })
+        foreach ($c in $candidates) {
+            $pattern = $null
+            if ($c.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref] $pattern) -and $pattern.Current.IsModal) { return $c }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    $null
+}
+
 foreach ($step in $Steps) {
     Write-Host "> $step"
+    if ($step -notmatch '^expect') { $output.Clear() }
     switch -Regex ($step) {
         '^window$' { Invoke-Command $fsiCmdSet 0x101 }
         '^send:(\d+)$' { Select-Lines ([int]$Matches[1]) 0; Invoke-Command $stdCmds11 0x18 }
         '^send:(\d+)-(\d+)$' { Select-Lines ([int]$Matches[1]) ([int]$Matches[2]); Invoke-Command $stdCmds11 0x18 }
         '^line:(\d+)$' { Select-Lines ([int]$Matches[1]) 0; Invoke-Command $stdCmds11 0x19 }
         '^debug:(\d+)-(\d+)$' { Select-Lines ([int]$Matches[1]) ([int]$Matches[2]); Invoke-Command $interactiveCmdSet 0x01 }
-        '^script$' { $script:document.Activate(); Invoke-Command $ourCmdSet 0x0103 }
+        '^script$' { (Get-Document).Activate(); Invoke-Command $ourCmdSet 0x0103 }
         '^detach$' { $dte.Debugger.DetachAll() }
         '^caret:(\d+)$' { Select-Lines ([int]$Matches[1]) 0 }
         '^reset$' { Invoke-Command $stdCmds11 0x1B }
@@ -367,7 +564,7 @@ foreach ($step in $Steps) {
                     if ($t.Current.Name) { $all.Add("[text] " + $t.Current.Name) }
                 }
             }
-            foreach ($line in $all) { if (-not $filter -or $line -like "*$filter*") { Write-Host "  | $line" } }
+            foreach ($line in $all) { if (-not $filter -or $line -like "*$filter*") { Out-Line "| $line" } }
         }
         '^opensln:(.+)$' {
             $dte.Solution.Open($Matches[1])
@@ -389,6 +586,7 @@ foreach ($step in $Steps) {
         '^type:(.+)$' {
             # Type the text one character at a time, as a person does (completion lists can open).
             Add-Type -AssemblyName System.Windows.Forms
+            [Shot]::Front($hwnd)
             foreach ($c in $Matches[1].ToCharArray()) {
                 $k = if ('+^%~(){}[]'.Contains($c)) { "{$c}" } else { "$c" }
                 [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 90
@@ -398,7 +596,9 @@ foreach ($step in $Steps) {
         '^keys:(.+)$' {
             # Real key presses into the focused window, in SendKeys syntax: +{ENTER} is Shift+Enter.
             Add-Type -AssemblyName System.Windows.Forms
-            [System.Windows.Forms.SendKeys]::SendWait($Matches[1]); Start-Sleep -Milliseconds 400
+            $keys = $Matches[1]
+            [Shot]::Front($hwnd)
+            [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 400
         }
         '^click:(.+)$' {
             # The first element that can be clicked and whose UI Automation name (its text or
@@ -494,7 +694,7 @@ foreach ($step in $Steps) {
         }
         '^attached$' {
             $count = $dte.Debugger.DebuggedProcesses.Count
-            Write-Host "  debugged processes: $count, mode $($dte.Debugger.CurrentMode)"
+            Out-Line "debugged processes: $count, mode $($dte.Debugger.CurrentMode)"
         }
         '^closebuiltin$' {
             try {
@@ -515,7 +715,81 @@ foreach ($step in $Steps) {
             foreach ($candidate in @($dte.Windows)) { try { if ($candidate.Caption -eq $name) { $w = $candidate } } catch { } }
             if ($w) { $w.Activate() } else { Write-Warning "No window '$name'." }
         }
+        '^hover:(.+)$' {
+            $text = $Matches[1]
+            [Shot]::Front($hwnd)
+            $r = Find-TranscriptText $text
+            if (-not $r) { $r = (Find-Element $text).Current.BoundingRectangle }
+            [Shot]::ScreenMouse([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+            Start-Sleep -Milliseconds 500
+        }
+        '^rclick:(.+)$' { Invoke-Mouse $Matches[1] $true }
+        '^mclick:(.+)$' { Invoke-Mouse $Matches[1] $false }
+        '^menu(?::(.+))?$' {
+            $shotName = $Matches[1]
+            $menu = Get-Menu
+            if (-not $menu) { Out-Line 'no menu'; break }
+            foreach ($item in $menu.Items) {
+                $line = $item.Current.Name
+                if ($item.Current.AccessKey) { $line += " [$($item.Current.AccessKey)]" }
+                if (-not $item.Current.IsEnabled) { $line += ' (disabled)' }
+                Out-Line $line
+            }
+            if ($shotName) {
+                $path = Join-Path $shots "$shotName.png"
+                [Shot]::Save($menu.Handle, $path)
+                Write-Host "  $path"
+            }
+        }
+        '^dialog(?::(.+))?$' {
+            $buttonName = $Matches[1]
+            $dialog = Get-Dialog
+            if (-not $dialog) { Out-Line 'no dialog'; break }
+            Out-Line "dialog: $($dialog.Current.Name)"
+            foreach ($t in $dialog.FindAll($Scope::Descendants, (New-Condition $AE::ControlTypeProperty $ControlType::Text))) {
+                if ($t.Current.Name) { Out-Line $t.Current.Name }
+            }
+            $buttons = @($dialog.FindAll($Scope::Descendants, (New-Condition $AE::ControlTypeProperty $ControlType::Button)))
+            Out-Line ('buttons: ' + (($buttons | ForEach-Object { $_.Current.Name + $(if ($_.Current.HasKeyboardFocus) { ' (focus)' } else { '' }) }) -join ', '))
+            if ($buttonName) {
+                $button = $buttons | Where-Object { $_.Current.Name -eq $buttonName } | Select-Object -First 1
+                if (-not $button) { throw "The dialog has no button '$buttonName'." }
+                $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Start-Sleep -Milliseconds 500
+            }
+        }
+        '^setting:([^=]+)=(.*)$' {
+            Out-Line (Set-VsSetting $Matches[1] $Matches[2])
+            Start-Sleep -Seconds 1
+        }
+        '^clipboard$' {
+            Add-Type -AssemblyName System.Windows.Forms
+            $image = [System.Windows.Forms.Clipboard]::GetImage()
+            if ($image) { Out-Line "image $($image.Width)x$($image.Height)" }
+            else { foreach ($line in ([System.Windows.Forms.Clipboard]::GetText() -split "`r?`n")) { Out-Line $line } }
+        }
+        '^expect(?:#(\d+))?:(!?)(.+)$' {
+            $count = $Matches[1]; $negative = $Matches[2] -eq '!'; $text = $Matches[3]
+            $hits = @($output | Where-Object { $_.IndexOf($text, [StringComparison]::Ordinal) -ge 0 }).Count
+            $ok = if ($count) { $hits -eq [int]$count } elseif ($negative) { $hits -eq 0 } else { $hits -gt 0 }
+            $checks++
+            if ($ok) { Write-Host '  ok' }
+            else {
+                $what = if ($count) { "$count lines with '$text', found $hits" } elseif ($negative) { "no '$text', found $hits" } else { "'$text'" }
+                Write-Host "  FAIL: expected $what"
+                $failures.Add("${step}: expected $what")
+            }
+        }
         '^close$' { $dte.Quit() }
         default { throw "Unknown step '$step'." }
     }
+}
+
+if ($checks) {
+    if ($failures.Count) {
+        Write-Host "$($failures.Count) of $checks checks failed:"
+        foreach ($f in $failures) { Write-Host "  $f" }
+        exit 1
+    }
+    Write-Host "All $checks checks passed."
 }
