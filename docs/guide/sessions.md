@@ -13,7 +13,7 @@ its values.
 Click **Reset** on the toolbar. The session ends, and a new session starts. All the values go away.
 
 If the session has the values of 10 or more cells, or values that took 30 seconds or more to make, Reset
-asks you to confirm first. To stop this question, turn off "Ask before a reset removes much work" in the
+asks you to confirm first. To stop this question, turn off "Ask before Reset or Clear removes work" in the
 [settings](settings.md).
 
 After a Reset, the notice in the transcript has a link, for example **Run the 3 cells again (1.2 s)**. The

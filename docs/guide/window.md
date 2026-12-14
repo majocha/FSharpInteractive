@@ -114,8 +114,8 @@ The window saves the transcript when you close Visual Studio. When the solution 
 shows again: code, output, results, errors, links to the source, and the tables, charts and pictures that
 you opened. The window keeps pictures up to 2 MB.
 
-The window saves the transcript in the `.vs` folder of the solution. Without a solution, it saves it in
-`%LOCALAPPDATA%\FSharpInteractive`.
+The window saves the transcript in the `.vs` folder of the solution, or of the folder that you opened
+with Open Folder. Without a solution or a folder, it saves it in `%LOCALAPPDATA%\FSharpInteractive`.
 
 A value cannot go to a new process. So the restored cells have no values in the session. A line under the
 restored cells says so, and it has two links:

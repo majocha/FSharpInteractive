@@ -225,8 +225,6 @@ let style (owner: FrameworkElement) (key: string) = owner.FindResource key :?> S
 let crisp (moniker: ImageMoniker) (size: float) =
     CrispImage(Moniker = moniker, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center)
 
-/// Asks before a reset that removes much work (the setting "Ask before a reset removes much
-/// work"). `question` makes the text from what the reset removes. True when the reset can go on.
 /// A Yes/No question. No is the default button: Enter must not remove work by accident.
 let private askYesNo (question: string) =
     VsShellUtilities.ShowMessageBox(
@@ -250,6 +248,8 @@ let showError (message: string) =
     )
     |> ignore
 
+/// Asks before a reset that removes much work (the setting "Ask before Reset or Clear removes
+/// work"). `question` makes the text from what the reset removes. True when the reset can go on.
 let private confirmWith (question: int -> float -> string option) (session: SessionManager) =
     if not Settings.current.ConfirmReset then
         true

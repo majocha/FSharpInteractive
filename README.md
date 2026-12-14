@@ -37,11 +37,17 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 - A transcript of cells: colored code, the file and lines that each cell comes from, the time,
   the console output (ANSI colors, `\r` progress lines, and clear screen `ESC[2J`), errors with links to the
   code, and exceptions with their stack trace. Below an exception, each line of your files in the stack trace
-  is a link.
-  Point at the console output to get two buttons: copy it, or open it in an editor. When code returns
-  nothing, the dimmed `val it: unit = ()` shows that it finished.
+  is a link. The link to the file and lines follows your edits while the file is open.
+  Point at the console output to get two buttons: copy it, or open it in an editor. A long output shows its
+  last lines, as a terminal does. When code returns nothing, the dimmed `val it: unit = ()` shows that it
+  finished.
+- Console input: when code reads from the console (`Console.ReadLine()`), the cell shows a field for the
+  text. Code from the input box gives the field the keyboard focus; code from an editor leaves the focus in
+  the editor.
 - Values that you can open: lists, records and objects expand in place. Collections of records
-  show as a table. A byte array shows as a hex table (offset, bytes, text).
+  show as a table. A byte array shows as a hex table (offset, bytes, text). **Copy as F#** copies a `let`
+  binding that makes the value again, with all of its items, and **Copy all as F#** in the Values panel
+  copies all the values of the session.
 - Pictures: a value that is a `System.Drawing.Image` (WinForms, ScottPlot and others) or the bytes of a PNG,
   JPEG, GIF or BMP file shows as a picture under its cell. Right-click it to copy it or save it. The saved
   transcript keeps pictures up to 2 MB.
@@ -55,8 +61,9 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   session has, the window warns you. In the Command Window: `FSharpInteractive.LoadProject <name>`.
 
   ![A loaded project and a chart of a list of numbers](docs/images/chart.png)
-- The transcript stays when you close Visual Studio. It is saved in the solution's `.vs` folder
-  (without a solution, in `%LOCALAPPDATA%\FSharpInteractive`), and it shows again when the solution opens:
+- The transcript stays when you close Visual Studio. It is saved in the `.vs` folder of the solution or of
+  the folder that you opened (without them, in `%LOCALAPPDATA%\FSharpInteractive`), and it shows again when
+  the solution opens:
   code, output, results, errors, the links to the source, and the tables and charts that you opened.
   A live value cannot go to a new process, so **Run all again** runs the cells that succeeded again,
   in order, to make the values again. A cell keeps its link to the source when the file still has its code.
@@ -98,7 +105,10 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   first one. While the input is unfinished, there are no squiggles.
 
   ![Squiggles in the input box for a type error and a name that is not defined](docs/images/errors.png)
-- Results in the editor: after Alt+Enter in an `.fsx` file, the result shows at the end of the code.
+- Results in the editor: after Alt+Enter in an `.fsx` file, the result shows at the end of the code. Click
+  it to go to its cell in the window. When you run the cell again from the window, the result shows the new
+  run. After a reset, the result is dimmed and marked **earlier session**. Code that a Stop or a Reset ended
+  shows **stopped**, and code that did not start shows **not run**.
 
   ![Results at the end of the code in the editor](docs/images/editor.png)
 
@@ -117,17 +127,24 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 - The old commands go to this window. Alt+Enter, Alt+' and Debug In Interactive go here from F# editors.
   Ctrl+Alt+F, Stop and Reset go here from anywhere. A setting turns this off.
 - Reset is fast: a spare session process starts in the background and waits, so Reset takes less than
-  0.1 s. The option "Fast Reset" turns this off (the spare uses memory).
+  0.1 s. The option "Fast Reset" turns this off (the spare uses memory). When the session has much work
+  (10 or more cells, or 30 s of run time), Reset asks first. After a Reset, the link **Run the 3 cells again (1.2 s)**
+  makes the values again.
 - WinForms works: the session references it, and a window that a cell shows stays open and answers
   between cells. WPF does not work yet (a compiler limit); the window says so.
 - When `#r "nuget:"` fails because a feed needs a sign-in, the cell says how to sign in.
 - `#i "nuget: ./packages"` with a relative folder works: the folder is found from the script's folder.
+- Paket works through `--compilertool`. A `#r` of a dependency manager that the session does not have gets a
+  hint with the steps.
 - `#clear` clears the transcript, and `#quit` ends the session (the next code starts a new one).
 - Save the session (the **⋯** menu) as an `.fsx` script (the code that ran without errors) or as an `.ipynb`
-  notebook for Polyglot Notebooks or Jupyter (each cell with its output, result and error).
-  `#help` text shows as plain text, and timing lines (`#time`) are dimmed.
+  notebook for Polyglot Notebooks or Jupyter (each cell with its output, result and error). **Clear** asks
+  first when the transcript has cells that are not saved.
+- `#help` text shows as plain text, and timing lines (`#time`) are dimmed.
 - `FSharpInteractive.Evaluate <code>` in the Command Window (`alias fsi FSharpInteractive.Evaluate`).
-- Buttons have accessible names for screen readers.
+- Keyboard access: Tab goes through the buttons of the cells, and Esc goes back to the transcript. The rows
+  of the Values panel take the focus (Up, Down, Enter). Shift+F10 or the Menu key opens the menu of the
+  transcript, a cell or a value. Buttons and rows have accessible names for screen readers.
 - Settings in Tools > Options > Languages > F# > F# Interactive (Modern).
 
 Ideas from the F# Interactive issues in dotnet/fsharp: [docs/ISSUES.md](docs/ISSUES.md).

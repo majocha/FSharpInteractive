@@ -45,6 +45,11 @@
 
 ## Documentation
 
-- A change that users see: update `README.md` and the page in `docs/guide/`.
+- A change that users see: update `README.md` and the page in `docs/guide/`. `README.md` is also the
+  overview page on the Visual Studio Marketplace (`overview` in
+  [publishManifest.json](../eng/publishManifest.json)) and on the Open VSIX Gallery (`readmeUrl` in
+  [build.yml](../.github/workflows/build.yml)). The home page of the web site is
+  [docs/index.md](../docs/index.md), and the short description is in
+  [source.extension.vsixmanifest](../src/FSharp.Interactive.Vsix/source.extension.vsixmanifest).
 - A change of how the extension works: update `docs/DESIGN.md`.
 - Knowledge for the next agent session: update `lode/`.
