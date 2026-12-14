@@ -39,7 +39,8 @@ type InteractivePackage() =
 
     let mutable settings: IDisposable = null
 
-    let solutionFile () =
+    /// The solution file, and in Open Folder mode the folder: the place of the transcripts.
+    let solutionPlace () =
         try
             match Package.GetGlobalService(typeof<SVsSolution>) with
             | :? IVsSolution as solution ->
@@ -47,10 +48,23 @@ type InteractivePackage() =
                 let mutable file = null
                 let mutable options = null
 
-                if ErrorHandler.Succeeded(solution.GetSolutionInfo(&directory, &file, &options)) then file else null
-            | _ -> null
+                if ErrorHandler.Succeeded(solution.GetSolutionInfo(&directory, &file, &options)) then
+                    let mutable openFolder = null
+
+                    let isOpenFolder =
+                        ErrorHandler.Succeeded(solution.GetProperty(int __VSPROPID7.VSPROPID_IsInOpenFolderMode, &openFolder))
+                        && (match openFolder with :? bool as b -> b | _ -> false)
+
+                    // In Open Folder mode, the "solution file" is the folder itself.
+                    if isOpenFolder then
+                        null, (if String.IsNullOrEmpty directory then file else directory)
+                    else
+                        file, null
+                else
+                    null, null
+            | _ -> null, null
         with _ ->
-            null
+            null, null
 
     let solutionDirectory () =
         try
@@ -94,7 +108,7 @@ type InteractivePackage() =
                 session.StateChanged.Add(fun _ -> FSharp.Interactive.Editor.CellBar.NotifySessionChanged())
 
                 try
-                    TranscriptStore.Start(session, solutionFile) |> ignore
+                    TranscriptStore.Start(session, solutionPlace) |> ignore
                 with e ->
                     Log.exn "transcript store" e
 
@@ -121,6 +135,10 @@ type InteractivePackage() =
                 Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeCloseSolution.Add(fun _ -> TranscriptStore.SaveAll())
                 Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseSolution.Add(fun _ -> TranscriptStore.SolutionChanged())
                 Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenSolution.Add(fun _ -> TranscriptStore.SolutionChanged())
+                // Open Folder: a folder has its own transcripts (Transcript.fileForSession).
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeCloseFolder.Add(fun _ -> TranscriptStore.SaveAll())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseFolder.Add(fun _ -> TranscriptStore.SolutionChanged())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenFolder.Add(fun _ -> TranscriptStore.SolutionChanged())
             with e ->
                 Log.exn "solution events" e
 

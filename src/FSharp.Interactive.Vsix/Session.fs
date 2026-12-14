@@ -140,6 +140,8 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     let mutable running: Cell = null
     let mutable generation = 0
     let mutable number = 0
+    // The generation of the last cell that the session process took (0: none).
+    let mutable lastRunGeneration = 0
     let mutable lastSequence = 0L
     let mutable waitingFor: (int64 * TaskCompletionSource<unit>) option = None
     let mutable debuggable = false
@@ -252,6 +254,14 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             yield! Settings.splitArguments s.SessionArguments
             yield! Settings.splitArguments options
         |]
+
+    /// Numbers start at 1 again when the transcript is empty and no cell ran in this session
+    /// process. The process then has no values from the old numbers. In notebook mode, the
+    /// cell bar ignores the runs of an earlier process, so the old numbers do not clash with
+    /// the new ones.
+    let restartNumbers () =
+        if cells.Count = 0 && lastRunGeneration <> generation then
+            number <- 0
 
     /// Output for no running cell (a background thread, a timer) goes to the newest cell.
     let outputTarget () =
@@ -554,6 +564,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             let gen = generation
             running <- cell
             cell.Generation <- gen
+            lastRunGeneration <- gen
             cell.State <- Running
             cell.Started <- DateTime.Now
             setState Busy
@@ -795,6 +806,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             noticeAdded.Trigger { Kind = Info; Text = "Session reset."; Detail = ""; Link = Some link }
 
         this.StartCore()
+        restartNumbers ()
 
     /// Answers the running program's request for a line of input.
     member _.ProvideInput(cell: Cell, text: string) =
@@ -810,9 +822,11 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             cell.NotifyChanged()
             answer.TrySetResult text |> ignore
 
-    /// Removes finished cells from the transcript.
+    /// Removes finished cells from the transcript. After a reset, with no cell run since, the
+    /// numbers start at 1 again.
     member _.Clear() =
         cells.RemoveAll(fun c -> c.State.IsFinished) |> ignore
+        restartNumbers ()
         cleared.Trigger()
         transcriptChanged.Trigger()
 

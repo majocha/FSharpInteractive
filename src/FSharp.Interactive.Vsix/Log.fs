@@ -9,6 +9,13 @@ let folder =
 
 let path = Path.Combine(folder, "vsix.log")
 
+/// The folder of the files that this Visual Studio instance keeps (Transcript.dataFolder). The log
+/// stays in `folder` for all instances.
+let dataFolder =
+    FSharp.Interactive.Logic.Transcript.dataFolder
+        (Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData)
+        (FSharp.Interactive.Logic.Transcript.rootSuffix (Environment.GetCommandLineArgs()))
+
 let private gate = obj ()
 let mutable private started = false
 let mutable private writes = 0

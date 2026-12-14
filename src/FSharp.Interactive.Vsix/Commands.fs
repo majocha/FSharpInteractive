@@ -820,7 +820,7 @@ let loadProject (session: SessionManager) (name: string) =
                                             // The project and the projects that it references, each after the ones it needs.
                                             let projects = Projects.dependencyOrder projectFile (fun path -> try File.ReadAllText path with _ -> null)
 
-                                            let root = Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData, "FSharpInteractive", "projects")
+                                            let root = Path.Combine(Log.dataFolder, "projects")
                                             let copy = Projects.shadowCopy root projectName (Path.GetDirectoryName assembly)
 
                                             // The packages of all the projects: the libraries need theirs too. The loaded
@@ -944,8 +944,7 @@ type private PriorityTarget() =
 
 /// The file with the sessions whose windows were open when Visual Studio closed. Visual Studio
 /// does not restore a tool window with more than one instance, so the extension does.
-let private openWindowsFile =
-    Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData, "FSharpInteractive", "windows.txt")
+let private openWindowsFile = Path.Combine(Log.dataFolder, "windows.txt")
 
 /// Visual Studio closes: keeps the ids of the sessions with a window.
 let saveOpenWindows () =

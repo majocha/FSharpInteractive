@@ -84,10 +84,28 @@ let ``other text is not a transcript`` () =
 
 [<Fact>]
 let ``the file is in the solution's .vs folder`` () =
-    Assert.Equal(@"C:\src\App\.vs\App\FSharpInteractive\transcript.json", fileFor @"C:\src\App\App.slnx" @"C:\L")
-    Assert.Equal(@"C:\L\FSharpInteractive\transcript.json", fileFor null @"C:\L")
-    Assert.Equal(@"C:\src\App\.vs\App\FSharpInteractive\transcript-2.json", fileForSession @"C:\src\App\App.slnx" @"C:\L" 2)
-    Assert.Equal(@"C:\L\FSharpInteractive\transcript.json", fileForSession null @"C:\L" 0)
+    Assert.Equal(@"C:\src\App\.vs\App\FSharpInteractive\transcript.json", fileFor @"C:\src\App\App.slnx" null @"C:\D")
+    Assert.Equal(@"C:\src\App\.vs\App\FSharpInteractive\transcript-2.json", fileForSession @"C:\src\App\App.slnx" null @"C:\D" 2)
+
+[<Fact>]
+let ``an open folder has its transcripts in its own .vs folder`` () =
+    Assert.Equal(@"C:\scripts\.vs\FSharpInteractive\transcript.json", fileFor null @"C:\scripts" @"C:\D")
+    Assert.Equal(@"C:\scripts\.vs\FSharpInteractive\transcript-1.json", fileForSession "" @"C:\scripts" @"C:\D" 1)
+
+[<Fact>]
+let ``without a solution or a folder the file is in the data folder`` () =
+    Assert.Equal(@"C:\D\transcript.json", fileFor null null @"C:\D")
+    Assert.Equal(@"C:\D\transcript-3.json", fileForSession "" "" @"C:\D" 3)
+
+[<Fact>]
+let ``the experimental instance has its own data folder`` () =
+    Assert.Equal("Exp", rootSuffix [| "devenv.exe"; "/RootSuffix"; "Exp"; "/Log" |])
+    Assert.Equal("Exp", rootSuffix [| "devenv.exe"; "-rootsuffix"; "Exp" |])
+    Assert.Equal("", rootSuffix [| "devenv.exe"; @"C:\src\App.slnx" |])
+    Assert.Equal("", rootSuffix [| "devenv.exe"; "/rootsuffix" |])
+    Assert.Equal("", rootSuffix [| "devenv.exe"; "/rootsuffix"; @"..\x" |])
+    Assert.Equal(@"C:\L\FSharpInteractive", dataFolder @"C:\L" "")
+    Assert.Equal(@"C:\L\FSharpInteractive\Exp", dataFolder @"C:\L" "Exp")
 
 [<Fact>]
 let ``the source still has the code`` () =

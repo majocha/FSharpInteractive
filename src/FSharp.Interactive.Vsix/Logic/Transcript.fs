@@ -94,18 +94,45 @@ let deserialize (json: string) : SavedTranscript option =
     with _ ->
         None
 
-/// The file of a session (0 for the first window) for a solution: in its .vs folder, which source
-/// control usually ignores. Without a solution: a file under %LOCALAPPDATA%.
-let fileForSession (solutionFile: string) (localAppData: string) (session: int) =
+/// The root suffix of a Visual Studio instance, from its command line ("/RootSuffix Exp" gives
+/// "Exp"), or "" for the normal instance. A suffix that is not a valid folder name gives "".
+let rootSuffix (args: string[]) =
+    let index =
+        args |> Array.tryFindIndex (fun a -> a.Length > 1 && (a[0] = '/' || a[0] = '-') && a.Substring(1).Equals("rootsuffix", StringComparison.OrdinalIgnoreCase))
+
+    match index with
+    | Some i when i + 1 < args.Length ->
+        let suffix = args[i + 1].Trim()
+
+        if suffix.Length > 0 && suffix.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && suffix <> "." && suffix <> ".." then
+            suffix
+        else
+            ""
+    | _ -> ""
+
+/// The folder of the files that a Visual Studio instance keeps: the transcripts without a solution,
+/// the open windows, the input history. An instance with a root suffix (the experimental instance
+/// of the tests) has its own subfolder, so it does not change the files of the normal instance.
+let dataFolder (localAppData: string) (rootSuffix: string) =
+    let folder = Path.Combine(localAppData, "FSharpInteractive")
+    if String.IsNullOrEmpty rootSuffix then folder else Path.Combine(folder, rootSuffix)
+
+/// The file of a session (0 for the first window):
+/// - For a solution: in its .vs folder, which source control usually ignores.
+/// - For a folder that Visual Studio opened without a solution (Open Folder): in the folder's .vs.
+/// - Else: in the data folder of the instance (see `dataFolder`).
+let fileForSession (solutionFile: string) (openFolder: string) (dataFolder: string) (session: int) =
     let name = if session = 0 then "transcript.json" else $"transcript-{session}.json"
 
-    if String.IsNullOrEmpty solutionFile then
-        Path.Combine(localAppData, "FSharpInteractive", name)
-    else
+    if not (String.IsNullOrEmpty solutionFile) then
         Path.Combine(Path.GetDirectoryName solutionFile, ".vs", Path.GetFileNameWithoutExtension solutionFile, "FSharpInteractive", name)
+    elif not (String.IsNullOrEmpty openFolder) then
+        Path.Combine(openFolder, ".vs", "FSharpInteractive", name)
+    else
+        Path.Combine(dataFolder, name)
 
-/// The file of the first session for a solution.
-let fileFor (solutionFile: string) (localAppData: string) = fileForSession solutionFile localAppData 0
+/// The file of the first session.
+let fileFor (solutionFile: string) (openFolder: string) (dataFolder: string) = fileForSession solutionFile openFolder dataFolder 0
 
 let private normalize (text: string) =
     text.Replace("\r\n", "\n").Trim()

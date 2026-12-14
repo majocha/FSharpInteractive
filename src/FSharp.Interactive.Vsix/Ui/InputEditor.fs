@@ -32,7 +32,7 @@ open FSharp.Interactive.Editor
 open FSharp.Interactive.Logic
 open FSharp.Interactive.Logic.History
 
-let historyPath = Path.Combine(Log.folder, "history.txt")
+let historyPath = Path.Combine(Log.dataFolder, "history.txt")
 
 /// The key that runs the input, for texts.
 let runKey () = if Settings.current.EnterRuns then "Enter" else "Shift+Enter"

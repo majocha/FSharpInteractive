@@ -92,7 +92,7 @@ To prevent this, the host flushes the output before it replies. It puts the sequ
 - `Running`: the host runs it.
 - `Succeeded`, `Failed`, `Cancelled`: finished.
 
-The session states are `Stopped`, `Starting`, `Ready` and `Busy`. The session starts when the first code is sent. A `generation` counter increments on each start and Reset. The window ignores events from an earlier generation. When the host process stops, the running cell fails, the queued cells are cancelled, and a notice shows in the transcript. The next code starts a new session.
+The session states are `Stopped`, `Starting`, `Ready` and `Busy`. The session starts when the first code is sent. A `generation` counter increments on each start and Reset. The window ignores events from an earlier generation. Each cell gets the next run number. Clear and Reset do not change the numbers, with one exception: when the transcript is empty and no cell ran in the current process, the numbers start at 1 again. So Reset and Clear together, in either order, start a new transcript at `[1]`. Clear alone keeps the numbers, because the process keeps the values of the old cells. When the host process stops, the running cell fails, the queued cells are cancelled, and a notice shows in the transcript. The next code starts a new session.
 
 An `Origin` records the file and the lines of code that come from an editor.
 
@@ -257,7 +257,7 @@ Each session is a `SessionManager` with an id. The `Sessions` module (end of `Se
 
 Each session has its own window: an instance of `InteractiveToolWindow` (`MultiInstances = true`) with the id of the session as its instance number. Visual Studio docks, tabs and floats the windows. The window knows its instance number only when its frame exists, so it makes its control in `OnToolWindowCreated`. It has a `Border` as its content from the start, because the frame needs content when Visual Studio makes it.
 
-Visual Studio does not restore tool windows with more than one instance. When Visual Studio asks to close (`QueryClose`), the package writes the ids of the open windows to `%LOCALAPPDATA%\FSharpInteractive\windows.txt`, and it opens them again after the next start. During the close, `ToolWindowIds.shuttingDown` is true, so the windows that close do not end their sessions.
+Visual Studio does not restore tool windows with more than one instance. When Visual Studio asks to close (`QueryClose`), the package writes the ids of the open windows to `windows.txt` in the data folder, and it opens them again after the next start. During the close, `ToolWindowIds.shuttingDown` is true, so the windows that close do not end their sessions.
 
 When the user closes a window (`FRAMESHOW_DestroyMultInst`), its session ends and its transcript file goes. The first window is different: its session stays, and a new window shows it again.
 
@@ -265,7 +265,14 @@ The active session is the session of the window that had the keyboard focus last
 
 Code from a script goes to `Sessions.forScript`: the session where the script ran first, else the active session. Each transcript file (`transcript.json` for session 0, `transcript-N.json` for the others) keeps the name, the options and the scripts of its session.
 
-`TranscriptStore` saves 1.5 seconds after a change, on another thread. Each snapshot has a number, and a file gets only a snapshot that is newer than the one it has. After `Forget`, no save writes the file again. Without a solution, the files are in LocalApplicationData, and all Visual Studio processes use them. So each process writes its own temporary file (`transcript.json.<process id>.tmp`) before it replaces the file. The last process that saves wins.
+`TranscriptStore` saves 1.5 seconds after a change, on another thread. Each snapshot has a number, and a file gets only a snapshot that is newer than the one it has. After `Forget`, no save writes the file again. Without a solution or a folder, the files are in the data folder, and all Visual Studio processes of the instance use them. So each process writes its own temporary file (`transcript.json.<process id>.tmp`) before it replaces the file. The last process that saves wins.
+
+`Transcript.fileForSession` gives the file of a session:
+- With a solution: `<solution folder>\.vs\<solution name>\FSharpInteractive\`.
+- In Open Folder mode (`VSPROPID_IsInOpenFolderMode`): `<folder>\.vs\FSharpInteractive\`. In this mode, `GetSolutionInfo` gives the folder as the solution file, so the package must check the mode first. The folder events (`OnAfterOpenFolder`, `OnBeforeCloseFolder`, `OnAfterCloseFolder`) save and load the transcripts as the solution events do.
+- Else: the data folder.
+
+The data folder (`Log.dataFolder`) is `%LOCALAPPDATA%\FSharpInteractive`. It has the transcripts without a solution, `windows.txt`, `history.txt` and the copies of loaded projects. An instance with a root suffix uses a subfolder with the name of the suffix. For example, the experimental instance of the tests uses `FSharpInteractive\Exp`, so the tests do not change the files of the normal instance. The logs stay in `%LOCALAPPDATA%\FSharpInteractive` for all instances.
 
 All the sessions share one spare process (Fast Reset). Only a session without its own options makes it and takes it, because the spare has the default arguments.
 

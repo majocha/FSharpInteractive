@@ -95,13 +95,13 @@ module TranscriptCells =
                 null
 
 /// Saves and loads the transcript of a session, with its name, options and scripts. Each session
-/// has its file (Transcript.fileForSession). Members are called on the UI thread.
+/// has its file (Transcript.fileForSession). `solution` gives the solution file, and in Open
+/// Folder mode the folder (null when there is none). Members are called on the UI thread.
 [<Sealed; AllowNullLiteral>]
-type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
+type TranscriptStore(session: SessionManager, solution: unit -> string * string) =
     static let stores = List<TranscriptStore>()
     static let processId = Diagnostics.Process.GetCurrentProcess().Id
     let writeLock = obj ()
-    let localAppData = Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData
     let mutable path: string = null
     let mutable scheduled = false
     let mutable restoredFrom = DateTime.MinValue
@@ -113,7 +113,9 @@ type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
 
     let enabled () = Settings.current.KeepTranscript
 
-    let fileNow () = Transcript.fileForSession (solutionFile ()) localAppData session.Id
+    let fileNow () =
+        let file, folder = solution ()
+        Transcript.fileForSession file folder Log.dataFolder session.Id
 
     /// The transcript now, with the next snapshot number.
     let snapshot () =
@@ -141,7 +143,7 @@ type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
             else
                 Directory.CreateDirectory(Path.GetDirectoryName file) |> ignore
                 // Two Visual Studio processes can save the same file (without a solution, the file
-                // is in LocalApplicationData): each one writes its own temporary file.
+                // is in the data folder): each one writes its own temporary file.
                 let temporary = $"{file}.{processId}.tmp"
                 File.WriteAllText(temporary, Transcript.serialize transcript)
 
@@ -253,8 +255,8 @@ type TranscriptStore(session: SessionManager, solutionFile: unit -> string) =
         this.Load()
 
     /// Starts to keep the transcript of the session: loads the saved one and saves on each change.
-    static member Start(session: SessionManager, solutionFile: unit -> string) =
-        let store = TranscriptStore(session, solutionFile)
+    static member Start(session: SessionManager, solution: unit -> string * string) =
+        let store = TranscriptStore(session, solution)
         stores.Add store
         session.TranscriptChanged.Add(fun () -> store.ScheduleSave())
         store.Load()
