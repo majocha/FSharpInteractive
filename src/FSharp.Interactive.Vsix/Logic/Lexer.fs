@@ -1,5 +1,9 @@
 /// A small F# tokenizer for colors and for the "is this input complete" test. It does not need to
 /// be exact: the compiler in the host process has the last word. It must never throw.
+///
+/// It runs for each change of the input and for each cell of the transcript, so it allocates only
+/// its result. Each step matches the character at the position and the next one against the token
+/// rules, in order (`step`).
 module FSharp.Interactive.Logic.Lexer
 
 open System
@@ -53,62 +57,99 @@ let isOperatorChar (c: char) = operatorChars.IndexOf c >= 0
 let isIdentifierStart (c: char) = Char.IsLetter c || c = '_'
 let isIdentifierChar (c: char) = Char.IsLetterOrDigit c || c = '_' || c = '\''
 
-/// The end (exclusive) of a string literal whose opening quote(s) end at `i`, and whether it closed.
-let private scanString (text: string) (i: int) (verbatim: bool) (triple: bool) =
-    let n = text.Length
-    let mutable j = i
+// The keywords by their first letter (all are lowercase), for a lookup without a substring.
+let private keywordsByLetter =
+    Array.init 26 (fun k -> keywords |> Seq.filter (fun w -> int w[0] - int 'a' = k) |> Array.ofSeq)
+
+/// The `length` characters of `text` from `start` are a keyword.
+let private isKeyword (text: string) (start: int) (length: int) =
+    match text[start] with
+    | c when c >= 'a' && c <= 'z' ->
+        let candidates = keywordsByLetter[int c - int 'a']
+        let mutable found = false
+        let mutable k = 0
+
+        while not found && k < candidates.Length do
+            let w = candidates[k]
+            found <- w.Length = length && String.CompareOrdinal(text, start, w, 0, length) = 0
+            k <- k + 1
+
+        found
+    | _ -> false
+
+/// The character at `i`, or '\000' after the end.
+let inline private at (text: string) (i: int) = if i < text.Length then text[i] else '\000'
+
+/// The position after the characters from `j` that `accept` accepts.
+let inline private skipWhile ([<InlineIfLambda>] accept: char -> bool) (text: string) (j: int) =
+    let mutable j = j
+
+    while j < text.Length && accept text[j] do
+        j <- j + 1
+
+    j
+
+let private (|Space|_|) (c: char) = Char.IsWhiteSpace c
+let private (|Digit|_|) (c: char) = Char.IsDigit c
+let private (|Letter|_|) (c: char) = Char.IsLetter c
+let private (|IdentifierStart|_|) (c: char) = isIdentifierStart c
+let private (|OperatorChar|_|) (c: char) = isOperatorChar c
+let private (|PunctuationChar|_|) (c: char) = punctuationChars.IndexOf c >= 0
+
+/// A string literal starts at `i` with the character `c`: "..", @"..", $"..", $@"..", @$"..", each
+/// also with three quotes. Gives the position of the (first) quote, and whether it is verbatim.
+[<return: Struct>]
+let private (|StringStart|_|) (text: string) (i: int) (c: char) =
+    match c, at text (i + 1), at text (i + 2) with
+    | '"', _, _ -> ValueSome(struct (i, false))
+    | ('@' | '$'), '"', _ -> ValueSome(struct (i + 1, c = '@'))
+    | ('@' | '$'), (('@' | '$') as d), '"' -> ValueSome(struct (i + 2, c = '@' || d = '@'))
+    | _ -> ValueNone
+
+/// The end (exclusive) of a string literal whose body starts at `start`, and whether it closed.
+let private scanString (text: string) (start: int) (verbatim: bool) (triple: bool) =
+    let mutable j = start
     let mutable closed = false
 
-    while not closed && j < n do
-        let c = text[j]
-
-        if triple then
-            if c = '"' && j + 2 < n && text[j + 1] = '"' && text[j + 2] = '"' then
-                j <- j + 3
-                closed <- true
-            else
-                j <- j + 1
-        elif verbatim then
-            if c = '"' then
-                if j + 1 < n && text[j + 1] = '"' then j <- j + 2
-                else
-                    j <- j + 1
-                    closed <- true
-            else
-                j <- j + 1
-        elif c = '\\' then
-            j <- j + 2
-        elif c = '"' then
+    while not closed && j < text.Length do
+        match text[j], at text (j + 1), at text (j + 2) with
+        | '"', '"', '"' when triple ->
+            j <- j + 3
+            closed <- true
+        | _ when triple -> j <- j + 1
+        | '"', '"', _ when verbatim -> j <- j + 2
+        | '"', _, _ ->
             j <- j + 1
             closed <- true
-        else
-            j <- j + 1
+        | '\\', _, _ when not verbatim -> j <- j + 2
+        | _ -> j <- j + 1
 
     // Suffixes: "abc"B
-    if closed && j < n && text[j] = 'B' then j <- j + 1
-    min j n, closed
+    if closed && at text j = 'B' then
+        j <- j + 1
 
-/// The end (exclusive) of a nested (* *) comment starting at `i`, and whether it closed.
+    struct (min j text.Length, closed)
+
+/// The end (exclusive) of a nested (* *) comment that starts at `i`, and whether it closed.
 let private scanComment (text: string) (i: int) =
-    let n = text.Length
     let mutable depth = 1
     let mutable j = i + 2
 
-    while depth > 0 && j < n do
-        if text[j] = '(' && j + 1 < n && text[j + 1] = '*' && not (j + 2 < n && text[j + 2] = ')') then
+    while depth > 0 && j < text.Length do
+        match text[j], at text (j + 1), at text (j + 2) with
+        | '(', '*', c when c <> ')' ->
             depth <- depth + 1
             j <- j + 2
-        elif text[j] = '*' && j + 1 < n && text[j + 1] = ')' then
+        | '*', ')', _ ->
             depth <- depth - 1
             j <- j + 2
-        elif text[j] = '"' then
+        | '"', _, _ ->
             // Strings inside comments are skipped, so "*)" in them does not end the comment.
-            let e, _ = scanString text (j + 1) false false
+            let struct (e, _) = scanString text (j + 1) false false
             j <- e
-        else
-            j <- j + 1
+        | _ -> j <- j + 1
 
-    min j n, depth = 0
+    struct (min j text.Length, depth = 0)
 
 let private isLineStart (text: string) (i: int) =
     let mutable j = i - 1
@@ -118,122 +159,148 @@ let private isLineStart (text: string) (i: int) =
 
     j < 0 || text[j] = '\n' || text[j] = '\r'
 
+let private lineEnd (text: string) (i: int) =
+    match text.IndexOf('\n', i) with
+    | -1 -> text.Length
+    | e -> e
+
+/// One step of the tokenizer: whitespace to skip, or a token. Each gives where it ends.
+[<Struct>]
+type private Step =
+    | Skip of skipEnd: int
+    | Emit of kind: TokenKind * tokenEnd: int * unclosed: Unclosed
+
+let private token kind e = Emit(kind, e, Unclosed.Nothing)
+
+let private stringToken (text: string) (quote: int) (verbatim: bool) =
+    let triple = at text (quote + 1) = '"' && at text (quote + 2) = '"'
+    let struct (e, closed) = scanString text (if triple then quote + 3 else quote + 1) verbatim triple
+    Emit(TokenKind.String, e, (if closed then Unclosed.Nothing else Unclosed.String))
+
+/// A char literal ('a', '\n', '\'', 'A'B) or a type variable ('T, 'a). A lone ' is an operator.
+let private quoteToken (text: string) (i: int) =
+    let charEnd =
+        match at text (i + 1), at text (i + 2) with
+        | '\\', _ ->
+            // An escape: the closing quote is at most 10 characters after the opening one.
+            let close = if i + 3 <= text.Length then text.IndexOf('\'', i + 3, min 8 (text.Length - i - 3)) else -1
+            if close > 0 then close + 1 else -1
+        | _, '\'' -> i + 3
+        | _ -> -1
+
+    if charEnd > 0 then
+        token TokenKind.String (if at text charEnd = 'B' then charEnd + 1 else charEnd)
+    else
+        let j = skipWhile isIdentifierChar text (i + 1)
+        token (if j > i + 1 then TokenKind.TypeVariable else TokenKind.Operator) j
+
+/// ``an identifier``: it ends at the closing backticks, or at the end of the line.
+let private backtickEnd (text: string) (i: int) =
+    let e = lineEnd text i
+    let close = text.IndexOf("``", i + 2, e - i - 2, StringComparison.Ordinal)
+    if close < 0 then e else close + 2
+
+let private numberEnd (text: string) (i: int) =
+    let hex = (match at text (i + 1) with 'x' | 'X' -> true | _ -> false)
+    let mutable j = i + 1
+    let mutable more = true
+
+    while more && j < text.Length do
+        more <-
+            match text[j] with
+            | c when isIdentifierChar c -> true
+            | '.' -> Char.IsDigit(at text (j + 1))
+            // An exponent: 1e-3, 2.5E+10
+            | '+' | '-' -> not hex && (match text[j - 1] with 'e' | 'E' -> true | _ -> false)
+            | _ -> false
+
+        if more then
+            j <- j + 1
+
+    j
+
+/// An identifier or a keyword, with let! use! do! yield! return! match! and!.
+let private wordToken (text: string) (i: int) =
+    let j = skipWhile isIdentifierChar text (i + 1)
+    let e = if at text j = '!' && isKeyword text i (j - i + 1) then j + 1 else j
+    token (if isKeyword text i (e - i) then TokenKind.Keyword else TokenKind.Identifier) e
+
+/// An operator ends before a // comment.
+let private operatorEnd (text: string) (i: int) =
+    let mutable j = i + 1
+
+    while j < text.Length && isOperatorChar text[j] && not (text[j] = '/' && at text (j + 1) = '/') do
+        j <- j + 1
+
+    j
+
+/// The token rules, in order: the first rule that matches the text at `i` makes the step.
+let private step (text: string) (i: int) =
+    match text[i], at text (i + 1) with
+    | Space, _ -> Skip(skipWhile (fun c -> Char.IsWhiteSpace c) text (i + 1))
+    | '/', '/' -> token TokenKind.Comment (lineEnd text i)
+    | '(', '*' when at text (i + 2) <> ')' ->
+        let struct (e, closed) = scanComment text i
+        Emit(TokenKind.Comment, e, (if closed then Unclosed.Nothing else Unclosed.Comment))
+    | StringStart text i (struct (quote, verbatim)), _ -> stringToken text quote verbatim
+    | '\'', _ -> quoteToken text i
+    | '`', '`' -> token TokenKind.Identifier (backtickEnd text i)
+    | '#', Letter when isLineStart text i -> token TokenKind.Preprocessor (skipWhile isIdentifierChar text (i + 1))
+    | Digit, _ -> token TokenKind.Number (numberEnd text i)
+    | IdentifierStart, _ -> wordToken text i
+    | OperatorChar, _ -> token TokenKind.Operator (operatorEnd text i)
+    | PunctuationChar, _ -> token TokenKind.Punctuation (i + 1)
+    | _ -> token TokenKind.Operator (i + 1)
+
+/// The token buffer of each thread. It stays for the next call, so a call allocates only its
+/// result. A buffer for a very large text does not stay.
+[<AbstractClass; Sealed>]
+type private TokenBuffer =
+    [<ThreadStatic; DefaultValue>]
+    static val mutable private tokens: Token[]
+
+    static member Take() =
+        match TokenBuffer.tokens with
+        | null -> Array.zeroCreate 64
+        | b ->
+            TokenBuffer.tokens <- null
+            b
+
+    static member Return(b: Token[]) =
+        if b.Length <= 16384 then
+            TokenBuffer.tokens <- b
+
 /// The tokens of `text` (whitespace is not a token) and what is left open at its end.
-let tokenizeWithState (text: string) : Token[] * Unclosed =
-    let tokens = ResizeArray<Token>()
-    let n = if isNull text then 0 else text.Length
-    let mutable i = 0
-    let mutable unclosed = Unclosed.Nothing
+let tokenizeWithState (text: string) : struct (Token[] * Unclosed) =
+    if String.IsNullOrEmpty text then
+        struct (Array.Empty(), Unclosed.Nothing)
+    else
+        let mutable buffer = TokenBuffer.Take()
+        let mutable count = 0
+        let mutable unclosed = Unclosed.Nothing
+        let mutable i = 0
 
-    let add kind start finish =
-        if finish > start then
-            tokens.Add { Kind = kind; Start = start; Length = finish - start }
+        while i < text.Length do
+            match step text i with
+            | Skip e -> i <- e
+            | Emit(kind, e, left) ->
+                if e > i then
+                    if count = buffer.Length then
+                        Array.Resize(&buffer, buffer.Length * 2)
 
-    while i < n do
-        let c = text[i]
-        let next = if i + 1 < n then text[i + 1] else '\000'
+                    buffer[count] <- { Kind = kind; Start = i; Length = e - i }
+                    count <- count + 1
 
-        if Char.IsWhiteSpace c then
-            i <- i + 1
-        elif c = '/' && next = '/' then
-            let e = text.IndexOf('\n', i)
-            let e = if e < 0 then n else e
-            add TokenKind.Comment i e
-            i <- e
-        elif c = '(' && next = '*' && not (i + 2 < n && text[i + 2] = ')') then
-            let e, closed = scanComment text i
-            add TokenKind.Comment i e
-            if not closed then unclosed <- Unclosed.Comment
-            i <- e
-        elif c = '"' || ((c = '@' || c = '$') && (next = '"' || ((next = '@' || next = '$') && i + 2 < n && text[i + 2] = '"'))) then
-            // "..", @"..", $"..", $@"..", @$"..", """..""", $"""..."""
-            let mutable j = i
-            let mutable verbatim = false
+                if left <> Unclosed.Nothing then
+                    unclosed <- left
 
-            while text[j] <> '"' do
-                if text[j] = '@' then verbatim <- true
-                j <- j + 1
+                // Each step moves on, so the loop ends whatever the text.
+                i <- max e (i + 1)
 
-            let triple = j + 2 < n && text[j + 1] = '"' && text[j + 2] = '"'
-            let bodyStart = if triple then j + 3 else j + 1
-            let e, closed = scanString text bodyStart verbatim triple
-            add TokenKind.String i e
-            if not closed then unclosed <- Unclosed.String
-            i <- e
-        elif c = '\'' then
-            // A char literal ('a', '\n', '\'', 'A') or a type variable ('T, 'a).
-            let charEnd =
-                if next = '\\' then
-                    let close = if i + 3 <= n then text.IndexOf('\'', i + 3) else -1
-                    if close > 0 && close - i <= 10 then close + 1 else -1
-                elif i + 2 < n && text[i + 2] = '\'' then
-                    i + 3
-                else
-                    -1
+        let result = Array.sub buffer 0 count
+        TokenBuffer.Return buffer
+        struct (result, unclosed)
 
-            if charEnd > 0 then
-                let e = if charEnd < n && text[charEnd] = 'B' then charEnd + 1 else charEnd
-                add TokenKind.String i e
-                i <- e
-            else
-                let mutable j = i + 1
-
-                while j < n && isIdentifierChar text[j] do
-                    j <- j + 1
-
-                add (if j > i + 1 then TokenKind.TypeVariable else TokenKind.Operator) i (max j (i + 1))
-                i <- max j (i + 1)
-        elif c = '`' && next = '`' then
-            let close = text.IndexOf("``", i + 2, StringComparison.Ordinal)
-            let lineEnd = text.IndexOf('\n', i)
-            let e = if close < 0 || (lineEnd >= 0 && close > lineEnd) then (if lineEnd < 0 then n else lineEnd) else close + 2
-            add TokenKind.Identifier i e
-            i <- e
-        elif c = '#' && isLineStart text i && i + 1 < n && Char.IsLetter next then
-            let mutable j = i + 1
-
-            while j < n && isIdentifierChar text[j] do
-                j <- j + 1
-
-            add TokenKind.Preprocessor i j
-            i <- j
-        elif Char.IsDigit c then
-            let mutable j = i + 1
-
-            while j < n
-                  && (isIdentifierChar text[j]
-                      || (text[j] = '.' && j + 1 < n && Char.IsDigit text[j + 1])
-                      || ((text[j] = '+' || text[j] = '-') && (text[j - 1] = 'e' || text[j - 1] = 'E') && not (text.Length > i + 1 && (text[i + 1] = 'x' || text[i + 1] = 'X')))) do
-                j <- j + 1
-
-            add TokenKind.Number i j
-            i <- j
-        elif isIdentifierStart c then
-            let mutable j = i + 1
-
-            while j < n && isIdentifierChar text[j] do
-                j <- j + 1
-
-            // let! use! do! yield! return! match! and!
-            let e = if j < n && text[j] = '!' && keywords.Contains(text.Substring(i, j - i) + "!") then j + 1 else j
-            let word = text.Substring(i, e - i)
-            add (if keywords.Contains word then TokenKind.Keyword else TokenKind.Identifier) i e
-            i <- e
-        elif isOperatorChar c then
-            let mutable j = i + 1
-
-            while j < n && isOperatorChar text[j] && not (text[j] = '/' && j + 1 < n && text[j + 1] = '/') do
-                j <- j + 1
-
-            add TokenKind.Operator i j
-            i <- j
-        elif punctuationChars.IndexOf c >= 0 then
-            add TokenKind.Punctuation i (i + 1)
-            i <- i + 1
-        else
-            add TokenKind.Operator i (i + 1)
-            i <- i + 1
-
-    tokens.ToArray(), unclosed
-
-let tokenize (text: string) = fst (tokenizeWithState text)
+let tokenize (text: string) =
+    let struct (tokens, _) = tokenizeWithState text
+    tokens

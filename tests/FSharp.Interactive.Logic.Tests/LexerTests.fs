@@ -11,6 +11,10 @@ let private single (text: string) =
     | [ t ] -> t
     | ts -> failwithf "Expected one token in %A, got %A" text ts
 
+let private unclosedOf text =
+    let struct (_, unclosed) = tokenizeWithState text
+    unclosed
+
 [<Fact>]
 let ``keywords and identifiers`` () =
     Assert.Equal<(TokenKind * string) list>(
@@ -129,11 +133,11 @@ let ``hex number does not take a minus sign after E`` () =
 
 [<Fact>]
 let ``unclosed state`` () =
-    Assert.Equal(Unclosed.Nothing, snd (tokenizeWithState "let s = \"abc\""))
-    Assert.Equal(Unclosed.String, snd (tokenizeWithState "let s = \"abc"))
-    Assert.Equal(Unclosed.String, snd (tokenizeWithState "let s = \"\"\"abc\n\"def\""))
-    Assert.Equal(Unclosed.Comment, snd (tokenizeWithState "(* a (* b *)"))
-    Assert.Equal(Unclosed.Nothing, snd (tokenizeWithState "List.reduce (*) xs"))
+    Assert.Equal(Unclosed.Nothing, unclosedOf "let s = \"abc\"")
+    Assert.Equal(Unclosed.String, unclosedOf "let s = \"abc")
+    Assert.Equal(Unclosed.String, unclosedOf "let s = \"\"\"abc\n\"def\"")
+    Assert.Equal(Unclosed.Comment, unclosedOf "(* a (* b *)")
+    Assert.Equal(Unclosed.Nothing, unclosedOf "List.reduce (*) xs")
 
 [<Fact>]
 let ``never throws on odd input`` () =

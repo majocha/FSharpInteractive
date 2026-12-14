@@ -70,10 +70,10 @@ let isComplete (text: string) =
 
         if multiLine && String.IsNullOrWhiteSpace last then
             // An empty last line ends the block, unless a string or comment is still open.
-            let _, unclosed = tokenizeWithState text
+            let struct (_, unclosed) = tokenizeWithState text
             unclosed = Unclosed.Nothing
         else
-            let tokens, unclosed = tokenizeWithState text
+            let struct (tokens, unclosed) = tokenizeWithState text
 
             if unclosed <> Unclosed.Nothing then
                 false

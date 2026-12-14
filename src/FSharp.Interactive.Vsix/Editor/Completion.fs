@@ -129,7 +129,7 @@ type internal CompletionSource() as this =
     /// No completion inside strings and comments.
     static let inCode (point: SnapshotPoint) =
         let before = point.Snapshot.GetText(0, point.Position)
-        let tokens, unclosed = Lexer.tokenizeWithState before
+        let struct (tokens, unclosed) = Lexer.tokenizeWithState before
 
         unclosed = Lexer.Unclosed.Nothing
         && not (tokens.Length > 0
