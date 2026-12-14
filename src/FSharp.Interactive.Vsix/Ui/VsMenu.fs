@@ -118,6 +118,9 @@ let show (menu: int) (owner: UIElement) (at: Point) (items: Item list) =
 let showBelow (menu: int) (owner: FrameworkElement) (items: Item list) =
     show menu owner (Point(0.0, owner.ActualHeight)) items
 
+/// The event that opened a menu last. A ContextMenuOpening event goes to all the elements on its route.
+let mutable private lastOpening: obj = null
+
 /// The menu of `owner` for a right-click, Shift+F10 and the Menu key. `items` makes the items
 /// when the menu opens.
 let attach (menu: int) (owner: FrameworkElement) (items: unit -> Item list) =
@@ -126,13 +129,17 @@ let attach (menu: int) (owner: FrameworkElement) (items: unit -> Item list) =
     owner.ContextMenu <- ContextMenu()
 
     let opening (e: ContextMenuEventArgs) =
-        e.Handled <- true
-        // From the keyboard, the cursor position is -1. CursorLeft is relative to the element
-        // that raised the event, which can be a child: the mouse position is relative to `owner`.
-        let at = if e.CursorLeft < 0.0 then Point(0.0, 0.0) else Mouse.GetPosition owner
-        let items = items ()
-        // After WPF ends the right-click: the menu has its own message loop.
-        owner.Dispatcher.BeginInvoke(Action(fun () -> show menu owner at items)) |> ignore
+        // The event bubbles. When an inner element (a picture in the transcript) has a menu, only
+        // that menu opens.
+        if not (obj.ReferenceEquals(e, lastOpening)) then
+            lastOpening <- e
+            e.Handled <- true
+            // From the keyboard, the cursor position is -1. CursorLeft is relative to the element
+            // that raised the event, which can be a child: the mouse position is relative to `owner`.
+            let at = if e.CursorLeft < 0.0 then Point(0.0, 0.0) else Mouse.GetPosition owner
+            let items = items ()
+            // After WPF ends the right-click: the menu has its own message loop.
+            owner.Dispatcher.BeginInvoke(Action(fun () -> show menu owner at items)) |> ignore
 
     // Also when a control in the element (the text of the transcript) handled the event first.
     owner.AddHandler(FrameworkElement.ContextMenuOpeningEvent, ContextMenuEventHandler(fun _ e -> opening e), true)
