@@ -49,6 +49,7 @@ module Ids =
     let CopyName = 0x0132
     let CopyAsFSharp = 0x0133
     let InsertName = 0x0134
+    let CopyAllAsFSharp = 0x0135
 
 /// An item of a menu: what it does, and its state when the menu opens.
 type Item =

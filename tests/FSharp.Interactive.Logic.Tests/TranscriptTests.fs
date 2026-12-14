@@ -7,7 +7,7 @@ open FSharp.Interactive.Protocol
 open FSharp.Interactive.Logic.Transcript
 
 let private value name handle : ValueInfo =
-    { name = name; typeName = "float list"; text = "[1.0; 2.0]"; handle = handle; kind = "list"; count = 2; tabular = false; chartable = true; image = false }
+    { name = name; typeName = "float list"; text = "[1.0; 2.0]"; handle = handle; kind = "list"; count = 2; tabular = false; chartable = true; image = false; code = "[1.0; 2.0]"; codeNeedsType = false }
 
 let private result: ExecuteResult =
     {

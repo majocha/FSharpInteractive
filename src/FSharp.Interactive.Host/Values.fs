@@ -529,6 +529,221 @@ let preview (value: obj) (declared: Type) =
     if text.Length > 300 then text.Substring(0, 300) + "…" else text
 
 //-------------------------------------------------------------------------------------------------
+// Code
+//-------------------------------------------------------------------------------------------------
+
+exception private NotCode
+
+/// The longest code (in characters of its values) that `code` makes. A longer value is not worth a
+/// paste, and a limit keeps the cost low: `describe` makes the code of each row.
+let codeBudget = 20_000
+
+let private codeOfSimple (value: obj) =
+    let text (s: string) = escapeString s Int32.MaxValue
+    let ticks (x: int64) = x.ToString invariant + "L"
+
+    // A time in whole seconds gets the parts that a person reads. A time with fractions of a second
+    // gets its ticks, so that the code makes the same value.
+    let whole (t: int64) = t % TimeSpan.TicksPerSecond = 0L
+
+    match value with
+    | :? DateTime as d when whole d.Ticks && d.Kind = DateTimeKind.Unspecified && d.TimeOfDay = TimeSpan.Zero ->
+        $"System.DateTime({d.Year}, {d.Month}, {d.Day})"
+    | :? DateTime as d when whole d.Ticks ->
+        let kind = if d.Kind = DateTimeKind.Unspecified then "" else $", System.DateTimeKind.{d.Kind}"
+        $"System.DateTime({d.Year}, {d.Month}, {d.Day}, {d.Hour}, {d.Minute}, {d.Second}{kind})"
+    | :? DateTime as d -> $"System.DateTime({ticks d.Ticks}, System.DateTimeKind.{d.Kind})"
+    | :? DateTimeOffset as d when whole d.Ticks && whole d.Offset.Ticks ->
+        let o = d.Offset
+        $"System.DateTimeOffset({d.Year}, {d.Month}, {d.Day}, {d.Hour}, {d.Minute}, {d.Second}, System.TimeSpan({o.Hours}, {o.Minutes}, {o.Seconds}))"
+    | :? DateTimeOffset as d -> $"System.DateTimeOffset({ticks d.Ticks}, System.TimeSpan({ticks d.Offset.Ticks}))"
+    | :? TimeSpan as span when whole span.Ticks ->
+        $"System.TimeSpan({span.Days}, {span.Hours}, {span.Minutes}, {span.Seconds})"
+    | :? TimeSpan as span -> $"System.TimeSpan({ticks span.Ticks})"
+    | :? DateOnly as d -> $"System.DateOnly({d.Year}, {d.Month}, {d.Day})"
+    | :? TimeOnly as time when whole time.Ticks -> $"System.TimeOnly({time.Hour}, {time.Minute}, {time.Second})"
+    | :? TimeOnly as time -> $"System.TimeOnly({ticks time.Ticks})"
+    | :? Guid as g -> $"System.Guid(\"{g}\")"
+    | :? Uri as u -> $"System.Uri({text u.OriginalString})"
+    | :? Version as v -> $"System.Version({text (string v)})"
+    | :? Enum as e ->
+        let t = e.GetType()
+        let name = TypeNames.format t
+
+        if Enum.IsDefined(t, e) then
+            $"{name}.{e}"
+        else
+            // A combination of flags is "A, B". A value with no name is a number: no code.
+            let parts = (string e).Split([| ", " |], StringSplitOptions.None)
+
+            if t.IsDefined(typeof<FlagsAttribute>, false) && parts |> Array.forall (fun p -> p.Length > 0 && (Char.IsLetter p[0] || p[0] = '_')) then
+                parts |> Array.map (fun p -> $"{name}.{p}") |> String.concat " ||| "
+            else
+                raise NotCode
+    | :? Type as t when not t.ContainsGenericParameters -> $"typeof<{TypeNames.format t}>"
+    | :? MemberInfo
+    | :? Delegate
+    | :? Text.Rune
+    | :? Half
+    | :? Int128
+    | :? UInt128 -> raise NotCode
+    | v -> simpleText v
+
+/// The generic parameters that a type uses.
+let rec private typeParameters (t: Type) : Type seq =
+    if t.IsGenericParameter then Seq.singleton t
+    elif t.HasElementType then typeParameters (t.GetElementType())
+    elif t.IsGenericType then t.GetGenericArguments() |> Seq.collect typeParameters
+    else Seq.empty
+
+/// The case of a generic union does not fix all the type arguments: `None`, and `Ok 1` (the
+/// error type).
+let private openCase (u: Type) (tag: int) =
+    u.IsGenericType
+    && (let definition = u.GetGenericTypeDefinition()
+        let case = (FSharpType.GetUnionCases(definition, true))[tag]
+        let used = HashSet<Type>(case.GetFields() |> Seq.collect (fun f -> typeParameters f.PropertyType))
+        definition.GetGenericArguments() |> Array.exists (fun p -> not (used.Contains p)))
+
+/// The value as F# code that makes it again, for "Copy as F#", and whether the code needs its
+/// type in a `let` (see codeNeedsType). Null when there is no code: a function,
+/// an object, an exception, a lazy seq, or code longer than codeBudget. When the code of a
+/// collection or a record is longer than 80 characters, it goes on more than one line: short items
+/// share lines of up to 80 characters, and other items and the fields of a record get a line each.
+let codeAndType (value: obj) (declared: Type) : string * bool =
+    let mutable spent = 0
+    let mutable needsType = false
+
+    // Only the values count: punctuation is at most a few times more.
+    let spend (s: string) =
+        spent <- spent + s.Length
+        if spent > codeBudget then raise NotCode
+        s
+
+    let rec write (depth: int) (value: obj) (declared: Type) : string =
+        if depth > 100 then raise NotCode
+        let t = effectiveType value declared
+        let element = elementType t
+        let inner (v: obj) (vt: Type) = write (depth + 1) v vt
+
+        // An argument of a union case or of `lazy`: `Some (Circle 1.0)`, but `Some 1` and `Some [1]`.
+        let argument (code: string) =
+            let bracketed = code.Length > 0 && "[{(\"'".IndexOf code[0] >= 0
+            if not bracketed && (code.Contains " " || code.StartsWith "-") then $"({code})" else code
+
+        let layout (pack: bool) (opening: string) (closing: string) (parts: string list) =
+            let line = opening + String.Join("; ", parts) + closing
+
+            if depth > 0 || line.Length <= 80 || parts.Length < 2 then
+                line
+            else
+                let opening = opening.TrimEnd() + " "
+                let indent = String(' ', opening.Length)
+
+                let lines =
+                    if pack && parts |> List.forall (fun p -> p.Length <= 20) then
+                        // Items on a line until it is full: "[ 1; 2; 3" and then "  4; 5 ]".
+                        let lines = ResizeArray<string>()
+                        let current = Text.StringBuilder()
+
+                        for part in parts do
+                            if current.Length > 0 && indent.Length + current.Length + 2 + part.Length > 78 then
+                                lines.Add(current.ToString())
+                                current.Clear() |> ignore
+
+                            if current.Length > 0 then current.Append "; " |> ignore
+                            current.Append part |> ignore
+
+                        lines.Add(current.ToString())
+                        List.ofSeq lines
+                    else
+                        parts
+
+                opening + String.Join("\n" + indent, lines) + " " + closing.TrimStart()
+
+        let block opening closing parts = layout true opening closing parts
+
+        let items (collection: IEnumerable) (each: obj -> string) =
+            let parts = [ for item in collection -> each item ]
+            // `[]` has no type of its own.
+            if parts.IsEmpty then needsType <- true
+            parts
+
+        let pair (item: obj) =
+            match item with
+            | :? DictionaryEntry as entry -> $"({inner entry.Key typeof<obj>}, {inner entry.Value typeof<obj>})"
+            | null -> raise NotCode
+            | kv ->
+                let pt = kv.GetType()
+                let arguments = pt.GetGenericArguments()
+                let key = inner (pt.GetProperty("Key").GetValue kv) arguments[0]
+                let v = inner (pt.GetProperty("Value").GetValue kv) arguments[1]
+                $"({key}, {v})"
+
+        match shapeOf value t with
+        | Shape.Null ->
+            needsType <- true
+            spend "null"
+        | Shape.Unit -> spend "()"
+        | Shape.String -> spend (escapeString (value :?> string) Int32.MaxValue)
+        | Shape.Simple -> spend (codeOfSimple value)
+        | Shape.Record
+        | Shape.AnonymousRecord as shape ->
+            let opening, closing = if shape = Shape.Record then "{ ", " }" else "{| ", " |}"
+
+            Array.zip (FSharpType.GetRecordFields(t, true)) (FSharpValue.GetRecordFields(value, true))
+            |> Array.map (fun (field, v) -> $"{field.Name} = {inner v field.PropertyType}")
+            |> List.ofArray
+            |> layout false opening closing
+        | Shape.Union u ->
+            match value with
+            | null ->
+                needsType <- true
+                spend "None"
+            | _ ->
+                let case, fields = FSharpValue.GetUnionFields(value, u, true)
+                if openCase u case.Tag then needsType <- true
+                let qualified = u.IsDefined(typeof<RequireQualifiedAccessAttribute>, true)
+                let name = spend (if qualified then $"{u.Name.Split('`')[0]}.{case.Name}" else case.Name)
+                let types = case.GetFields()
+
+                match fields with
+                | [||] -> name
+                | [| single |] -> name + " " + argument (inner single types[0].PropertyType)
+                | many -> name + " (" + String.Join(", ", many |> Array.mapi (fun i v -> inner v types[i].PropertyType)) + ")"
+        | Shape.Tuple ->
+            let types = FSharpType.GetTupleElements t
+            let parts = FSharpValue.GetTupleFields value |> Array.mapi (fun i v -> inner v types[i])
+            (if t.IsValueType then "struct (" else "(") + String.Join(", ", parts) + ")"
+        | Shape.FSharpList -> items (value :?> IEnumerable) (fun item -> inner item element) |> block "[" "]"
+        | Shape.Array when t.GetArrayRank() = 1 ->
+            items (value :?> IEnumerable) (fun item -> inner item (t.GetElementType())) |> block "[|" "|]"
+        | Shape.Set -> items (value :?> IEnumerable) (fun item -> inner item element) |> block "set [" "]"
+        | Shape.Map -> items (value :?> IEnumerable) pair |> block "Map [" "]"
+        | Shape.Dictionary when genericDefinition t = typedefof<Dictionary<_, _>> ->
+            "System.Collections.Generic.Dictionary(" + (items (value :?> IEnumerable) pair |> block "dict [" "]") + ")"
+        // The dictionary that `dict` makes: an F# type that is not public.
+        | Shape.Dictionary when t.Assembly = typeof<list<int>>.Assembly ->
+            items (value :?> IEnumerable) pair |> block "dict [" "]"
+        | Shape.Collection when genericDefinition t = typedefof<List<_>> ->
+            items (value :?> IEnumerable) (fun item -> inner item element) |> block "ResizeArray [" "]"
+        | Shape.Collection when genericDefinition t = typedefof<HashSet<_>> ->
+            items (value :?> IEnumerable) (fun item -> inner item element)
+            |> block "System.Collections.Generic.HashSet [" "]"
+        | Shape.Lazy when (t.GetProperty("IsValueCreated").GetValue value :?> bool) ->
+            "lazy " + argument (inner (t.GetProperty("Value").GetValue value) (t.GetGenericArguments()[0]))
+        | _ -> raise NotCode
+
+    try
+        let text = write 0 value declared
+        text, needsType
+    with _ ->
+        null, false
+
+/// The value as F# code that makes it again. Null when there is none (see codeAndType).
+let code (value: obj) (declared: Type) = fst (codeAndType value declared)
+
+//-------------------------------------------------------------------------------------------------
 // Rows
 //-------------------------------------------------------------------------------------------------
 
@@ -604,6 +819,8 @@ let rec describe (registry: Registry) (name: string) (value: obj) (declared: Typ
         | Shape.Sequence -> true
         | _ -> false
 
+    let codeText, codeNeedsType = codeAndType value declared
+
     {
         name = name
         typeName = (if String.IsNullOrEmpty typeName then TypeNames.format t else typeName)
@@ -615,6 +832,8 @@ let rec describe (registry: Registry) (name: string) (value: obj) (declared: Typ
         tabular = isCollection && (t = typeof<byte[]> || tabularElement (if t.IsArray then t.GetElementType() else elementType t))
         chartable = isCollection && chartElement (if t.IsArray then t.GetElementType() else elementType t)
         image = isImage value
+        code = codeText
+        codeNeedsType = codeNeedsType
     }
 
 let private row registry name value declared = describe registry name value declared null
@@ -638,7 +857,7 @@ let private itemRows (registry: Registry) (items: IEnumerable) (start: int) (ele
                         handle = registry.Add(box { Items = items; Start = index; ElementType = element }, typeof<Remaining>)
                         kind = "more"
                         count = -1
-                        tabular = false; chartable = false; image = false
+                        tabular = false; chartable = false; image = false; code = null; codeNeedsType = false
                     }
 
                 go <- false
@@ -677,7 +896,7 @@ let private memberRows (registry: Registry) (value: obj) (t: Type) =
                     handle = 0
                     kind = "exception"
                     count = -1
-                    tabular = false; chartable = false; image = false
+                    tabular = false; chartable = false; image = false; code = null; codeNeedsType = false
                 })
 
     let fields =
@@ -685,7 +904,7 @@ let private memberRows (registry: Registry) (value: obj) (t: Type) =
         |> Array.map (fun f ->
             match safeGet (fun () -> f.GetValue value) with
             | Ok v -> row registry f.Name v f.FieldType
-            | Error message -> { name = f.Name; typeName = TypeNames.format f.FieldType; text = message; handle = 0; kind = "exception"; count = -1; tabular = false; chartable = false; image = false })
+            | Error message -> { name = f.Name; typeName = TypeNames.format f.FieldType; text = message; handle = 0; kind = "exception"; count = -1; tabular = false; chartable = false; image = false; code = null; codeNeedsType = false })
 
     Array.append properties fields
 

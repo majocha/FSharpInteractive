@@ -70,11 +70,15 @@ $steps = @(
     'expect:Reset with debugging on [R]', 'expect:New session [N]', 'expect:Settings… [T]', 'expect:Open the log [G]', 'expect:!Close the session'
     'keys:{ESC}'
 
-    # The menu of a value.
+    # The menu of a value. Copy as F# makes code, and an object has no code.
+    'eval:let sb = System.Text.StringBuilder "x"', 'idle'
     'click:Values=on', 'wait:2', 'rclick:smoke: int = 20', 'menu:smoke-value-menu'
-    'expect:Copy value [V]', 'expect:Copy name [N]', 'expect:Copy as F# [F]', 'expect:Insert the name into the input [I]'
+    'expect:Copy value [V]', 'expect:Copy name [N]', 'expect:Copy as F# [F]', 'expect:!Copy as F# [F] (disabled)', 'expect:Copy all as F# [A]'
+    'expect:Insert the name into the input [I]'
     'keys:n', 'wait:1', 'clipboard', 'expect#1:smoke'
-    'rclick:smoke: int = 20', 'keys:f', 'wait:1', 'clipboard', 'expect#1:let smoke: int = 20', 'click:Values=off'
+    'rclick:smoke: int = 20', 'keys:f', 'wait:1', 'clipboard', 'expect#1:let smoke = 20'
+    'rclick:sb: StringBuilder = x', 'menu', 'expect:Copy as F# [F] (disabled)', 'keys:a', 'wait:1', 'clipboard'
+    'expect:let smoke = 20', 'expect:// sb: StringBuilder (no F# code for this value)', 'click:Values=off'
 
     # A picture and its menu.
     "eval:System.IO.File.ReadAllBytes @`"$chart`"", 'idle', 'wait:2', 'rclick:Picture', 'menu:smoke-picture-menu'

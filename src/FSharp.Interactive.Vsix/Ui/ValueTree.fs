@@ -20,17 +20,27 @@ type Services =
         Insert: string -> unit
     }
 
-/// The menu of a value (VsMenu.Ids.ValueMenu in FSharpInteractive.vsct).
-let private menuItems (services: Services) (info: ValueInfo) () =
+/// The menu of a value (VsMenu.Ids.ValueMenu in FSharpInteractive.vsct). `all` is the values of the
+/// Values panel, for a row at its top level.
+let private menuItems (services: Services) (all: ValueInfo[] option) (info: ValueInfo) () =
     // An element of a collection ("[0]") has no name to insert.
     let named = not (String.IsNullOrEmpty info.name) && not (info.name.StartsWith "[")
+    // A function or an object has no code. A value from a transcript that an earlier version saved
+    // has none either.
+    let hasCode = not (isNull info.code)
+
+    let copyAll () =
+        let values = all |> Option.defaultValue [||] |> Seq.map (fun v -> v.name, v.typeName, v.code, v.codeNeedsType)
+        Controls.copyToClipboard (Logic.Echo.letBindings values)
 
     [ VsMenu.item VsMenu.Ids.CopyValue (fun () -> Controls.copyToClipboard info.text)
       VsMenu.item VsMenu.Ids.CopyName (fun () -> Controls.copyToClipboard info.name)
-      VsMenu.item VsMenu.Ids.CopyAsFSharp (fun () -> Controls.copyToClipboard (Logic.Echo.letBinding info.name info.typeName info.text))
+      VsMenu.item VsMenu.Ids.CopyAsFSharp (fun () -> Controls.copyToClipboard (Logic.Echo.letBinding info.name (if info.codeNeedsType then info.typeName else "") info.code))
+      |> VsMenu.enabled hasCode
+      VsMenu.item VsMenu.Ids.CopyAllAsFSharp copyAll |> VsMenu.visible all.IsSome
       VsMenu.item VsMenu.Ids.InsertName (fun () -> services.Insert info.name) |> VsMenu.visible named ]
 
-let rec private row (services: Services) (parent: Panel) (info: ValueInfo) : FrameworkElement =
+let rec private row (services: Services) (all: ValueInfo[] option) (parent: Panel) (info: ValueInfo) : FrameworkElement =
     let container = StackPanel()
     let expandable = info.handle > 0 && info.kind <> "more"
 
@@ -50,7 +60,7 @@ let rec private row (services: Services) (parent: Panel) (info: ValueInfo) : Fra
     header.Children.Add arrow |> ignore
     header.Children.Add label |> ignore
     header.ToolTip <- $"{info.name}: {info.typeName}{Environment.NewLine}{info.text}"
-    VsMenu.attach VsMenu.Ids.ValueMenu header (menuItems services info)
+    VsMenu.attach VsMenu.Ids.ValueMenu header (menuItems services all info)
 
     if info.kind = "more" then
         label.Inlines.Add(Run("… " + info.text, Foreground = Palette.Accent))
@@ -77,7 +87,7 @@ let rec private row (services: Services) (parent: Panel) (info: ValueInfo) : Fra
                 if t.IsFaulted || t.IsCanceled then
                     target.Children.Insert(position, TextBlock(Text = "Cannot show this value now.", Foreground = Palette.Error))
                 else
-                    t.Result |> Array.iteri (fun i child -> target.Children.Insert(position + i, row services target child))
+                    t.Result |> Array.iteri (fun i child -> target.Children.Insert(position + i, row services None target child))
 
                 thenDo ()),
             TaskScheduler.FromCurrentSynchronizationContext()
@@ -108,12 +118,13 @@ let rec private row (services: Services) (parent: Panel) (info: ValueInfo) : Fra
     container.Children.Add children |> ignore
     container :> FrameworkElement
 
-/// A panel with one row per value.
+/// A panel with one row per value: the Values panel.
 let create (services: Services) (items: ValueInfo seq) =
     let panel = StackPanel()
+    let all = Array.ofSeq items
 
-    for info in items do
-        panel.Children.Add(row services panel info) |> ignore
+    for info in all do
+        panel.Children.Add(row services (Some all) panel info) |> ignore
 
     panel
 
@@ -133,7 +144,7 @@ let createExpanded (services: Services) (handle: int) =
                 panel.Children.Add(TextBlock(Text = "(no members)", Foreground = Palette.Dim)) |> ignore
             else
                 for child in t.Result do
-                    panel.Children.Add(row services panel child) |> ignore),
+                    panel.Children.Add(row services None panel child) |> ignore),
         TaskScheduler.FromCurrentSynchronizationContext()
     )
     |> ignore

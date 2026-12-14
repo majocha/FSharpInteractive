@@ -177,3 +177,69 @@ let ``the same object keeps its handle`` () =
     Assert.Equal(first.handle, second.handle)
     let other = Values.describe registry "q" (box { X = 1; Y = 2 }) typeof<Point> null
     Assert.NotEqual(first.handle, other.handle)
+
+[<RequireQualifiedAccess>]
+type Direction =
+    | North
+    | South
+
+let code (value: 'T) = Values.code (box value) typeof<'T>
+
+[<Fact>]
+let ``code is the whole value as F#`` () =
+    Assert.Equal("42", code 42)
+    Assert.Equal("Some (-1)", code (Some -1))
+    Assert.Equal("Rect (1.0, 2.5)", code (Rect(1.0, 2.5)))
+    Assert.Equal("Direction.North", code Direction.North)
+    Assert.Equal("{ X = 1; Y = 2 }", code { X = 1; Y = 2 })
+    Assert.Equal("{| A = 1 |}", code {| A = 1 |})
+    Assert.Equal("struct (1, \"a\")", code (struct (1, "a")))
+    Assert.Equal("Map [(1, \"a\")]", code (Map [ 1, "a" ]))
+    Assert.Equal("System.Collections.Generic.Dictionary(dict [(1, \"a\")])", code (Dictionary(dict [ 1, "a" ])))
+    Assert.Equal("ResizeArray [1; 2]", code (ResizeArray [ 1; 2 ]))
+    Assert.Equal("System.DateTime(1815, 12, 10)", code (DateTime(1815, 12, 10)))
+    Assert.Equal("System.DateTime(2026, 12, 14, 9, 30, 0, System.DateTimeKind.Utc)", code (DateTime(2026, 12, 14, 9, 30, 0, DateTimeKind.Utc)))
+    // Fractions of a second: the ticks, so that the value is the same.
+    Assert.Equal("System.DateTime(638700000000000001L, System.DateTimeKind.Local)", code (DateTime(638700000000000001L, DateTimeKind.Local)))
+    Assert.Equal("System.TimeSpan(0, 1, 30, 0)", code (TimeSpan.FromMinutes 90.0))
+    // No limit of the preview: all the text and all the items.
+    let long = String('x', 500)
+    Assert.Equal("\"" + long + "\"", code long)
+    Assert.Equal(20, (code [ for i in 1..20 -> Some i ]).Split("Some").Length - 1)
+
+[<Fact>]
+let ``code puts a long collection on lines`` () =
+    // Short items share lines.
+    let lines = (code [ 1..40 ]).Split('\n')
+    Assert.True(lines.Length > 1)
+    Assert.StartsWith("[ 1; 2; 3;", lines[0])
+    Assert.StartsWith("  ", lines[1])
+    Assert.EndsWith("39; 40 ]", lines[lines.Length - 1])
+    Assert.All(lines, fun l -> Assert.True(l.Length <= 80, l))
+    // Long items and the fields of a record get a line each.
+    let people = [ for i in 1..3 -> {| Name = String('n', 25); Id = i |} ]
+    Assert.Equal(3, (code people).Split('\n').Length)
+    Assert.Equal(2, (code {| Name = String('n', 50); Other = String('o', 50) |}).Split('\n').Length)
+
+[<Fact>]
+let ``no code for a value that code cannot make`` () =
+    Assert.Null(code (fun (x: int) -> x + 1))
+    Assert.Null(code (Person("Ada", 36)))
+    Assert.Null(code (seq { 1..3 }))
+    Assert.Null(code (exn "boom"))
+    Assert.Null(code (lazy 1))
+    // Too long to be worth a paste.
+    Assert.Null(code [ 1..100_000 ])
+    // A record with a function in it.
+    Assert.Null(code {| F = id<int> |})
+
+[<Fact>]
+let ``code says when it needs its type`` () =
+    let needs (value: 'T) = snd (Values.codeAndType (box value) typeof<'T>)
+    Assert.False(needs 42)
+    Assert.False(needs (Some 1))
+    Assert.False(needs [ Circle 1.0 ])
+    Assert.True(needs (None: int option))
+    Assert.True(needs ([]: int list))
+    Assert.True(needs (Ok 1: Result<int, string>))
+    Assert.True(needs [ Some 1; None ])

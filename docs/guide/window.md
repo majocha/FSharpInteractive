@@ -52,8 +52,17 @@ Lists, records and objects expand in place. Click the arrow before a value to op
 The **Values** panel shows all the values of the session. Click **Refresh** to read them again. The panel
 also refreshes after each run.
 
-Right-click a value to copy its value or its name. **Copy as F#** copies a `let` binding, for example
-`let answer: int = 42`. **Insert the name into the input** puts the name of the value into the input box.
+Right-click a value to copy its value or its name. **Insert the name into the input** puts the name of
+the value into the input box.
+
+**Copy as F#** copies a `let` binding that makes the value again, for example `let answer = 42`. The
+binding has all of the value, also the parts that the window does not show. Some values have no code,
+for example a function or an object of a class: for them, the item is not available. The item is also
+not available for a value with more than 20,000 characters of code. The binding has a type only when
+the code needs it, for example `let empty: int list = []`.
+
+**Copy all as F#** copies a binding for each value of the Values panel. A value without code gets a
+comment in its place.
 
 ## Pictures
 

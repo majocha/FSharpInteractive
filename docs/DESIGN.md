@@ -113,7 +113,7 @@ By default (as in notebooks), Enter adds a line and Shift+Enter runs. Enter also
 
 ### Values panel
 
-The Values panel (toolbar button **Values**) shows `fsi/variables` as a tree (`Ui/ValueTree.fs`). A row gets its children from `fsi/expand` when it opens. A collection of records can show as a table (`fsi/table`).
+The Values panel (toolbar button **Values**) shows `fsi/variables` as a tree (`Ui/ValueTree.fs`). A row gets its children from `fsi/expand` when it opens. A collection of records can show as a table (`fsi/table`). Each value comes with its F# code (`ValueInfo.code`, `Values.code` in the host) for **Copy as F#**. The preview text is short and stops after some items, so the host writes the code separately. The code has a limit of 20,000 characters, because the host makes it for each row that it sends.
 
 ### Inline results
 

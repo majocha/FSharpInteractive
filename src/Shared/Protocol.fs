@@ -159,6 +159,12 @@ type ValueInfo =
         chartable: bool
         /// The value is a picture: a System.Drawing.Image, or the bytes of a PNG, JPEG, GIF or BMP file.
         image: bool
+        /// F# code that makes the value again ("Copy as F#"). Null when the value has no such code,
+        /// for example a function or an object.
+        code: string
+        /// The code alone does not fix the type, for example `[]`, `None` or `Ok 1`: a `let` of the
+        /// code needs the type.
+        codeNeedsType: bool
     }
 
 [<CLIMutable>]

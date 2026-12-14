@@ -155,3 +155,16 @@ let ``letBinding makes code that you can paste`` () =
     )
     // An element of a collection has no name.
     Assert.Equal("{ Name = \"Ada\" }", letBinding "[0]" "Person" "{ Name = \"Ada\" }")
+
+[<Fact>]
+let ``letBindings makes a binding for each value, and a comment for a value without code`` () =
+    let nl = Environment.NewLine
+    Assert.Equal(
+        $"let a = 1{nl}// f: int -> int (no F# code for this value){nl}let none: int option = None",
+        letBindings [ "a", "int", "1", false; "f", "int -> int", null, false; "it", "unit", "()", false; "none", "int option", "None", true ]
+    )
+    // A binding of more than one line: an empty line between the bindings.
+    Assert.Equal(
+        $"let a = 1{nl}{nl}let xs ={nl}    [ 1{nl}      2 ]",
+        letBindings [ "a", "int", "1", false; "xs", "int list", "[ 1\n  2 ]", false ]
+    )

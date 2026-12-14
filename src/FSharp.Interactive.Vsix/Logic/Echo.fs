@@ -159,9 +159,10 @@ let summary (max: int) (text: string) =
 
 let private identifier = Regex(@"^[\p{L}_][\p{L}\p{Nd}_']*$", RegexOptions.Compiled)
 
-/// "Copy as F#" of a value: a `let` binding that you can paste into code. A value text of more than
-/// one line goes on the lines after `=`, indented. A value without a name (an element of a
-/// collection, "[0]") gives its text only.
+/// "Copy as F#" of a value: a `let` binding that you can paste into code. `text` is the code of the
+/// value. With an empty `typeName`, the binding has no type: give the type only when the code needs
+/// it, because a type name can need an `open` (`DateTime`). A value text of more than one line goes on the lines after `=`, indented. A value without
+/// a name (an element of a collection, "[0]") gives its text only.
 let letBinding (name: string) (typeName: string) (text: string) =
     let text = (if isNull text then "" else text).Replace("\r\n", "\n").TrimEnd()
 
@@ -176,3 +177,24 @@ let letBinding (name: string) (typeName: string) (text: string) =
             head + Environment.NewLine + String.Join(Environment.NewLine, lines)
         else
             head + " " + text
+
+/// "Copy all as F#": a `let` binding for each (name, type, code, code needs the type) value. A value
+/// without code (null),
+/// for example an object, gets a comment in its place. A value of type unit (`it` after a
+/// statement) gets nothing. When a binding has more than one line, an empty line separates the
+/// bindings.
+let letBindings (values: (string * string * string * bool) seq) =
+    let bindings =
+        [ for name, typeName, code, needsType in values do
+            if typeName <> "unit" then
+                if isNull code then
+                    let typePart = if String.IsNullOrWhiteSpace typeName then "" else $": {typeName}"
+                    $"// {name}{typePart} (no F# code for this value)"
+                else
+                    letBinding name (if needsType then typeName else "") code ]
+
+    let separator =
+        if bindings |> List.exists (fun b -> b.Contains Environment.NewLine) then Environment.NewLine + Environment.NewLine
+        else Environment.NewLine
+
+    String.Join(separator, bindings)

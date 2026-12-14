@@ -396,6 +396,8 @@ let private timedOutRow =
         tabular = false
         chartable = false
         image = false
+        code = null
+        codeNeedsType = false
     }
 
 /// Startup files the window passes as --use: or --load:, which a hosted session does not run itself.
