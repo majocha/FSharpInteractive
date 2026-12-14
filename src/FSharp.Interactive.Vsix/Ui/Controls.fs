@@ -47,6 +47,11 @@ let private stylesXaml =
         <Setter TargetName="Bd" Property="Background" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarMouseOverBackgroundBeginBrushKey}}}}"/>
         <Setter TargetName="Bd" Property="BorderBrush" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarSelectedBorderBrushKey}}}}"/>
       </Trigger>
+      <!-- A focusable button (CellAction) shows the keyboard focus as the pointer. -->
+      <Trigger Property="IsKeyboardFocused" Value="True">
+        <Setter TargetName="Bd" Property="Background" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarMouseOverBackgroundBeginBrushKey}}}}"/>
+        <Setter TargetName="Bd" Property="BorderBrush" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarSelectedBorderBrushKey}}}}"/>
+      </Trigger>
       <Trigger Property="IsPressed" Value="True">
         <Setter TargetName="Bd" Property="Background" Value="{{DynamicResource {{x:Static vsshell:EnvironmentColors.CommandBarMouseDownBackgroundBeginBrushKey}}}}"/>
       </Trigger>
@@ -100,9 +105,12 @@ let private stylesXaml =
     <Setter Property="Focusable" Value="False"/>
   </Style>
 
+  <!-- Tab can go to the buttons of a cell: the template shows the focus. -->
   <Style x:Key="CellAction" TargetType="Button" BasedOn="{{StaticResource ToolButton}}">
     <Setter Property="Padding" Value="3,1"/>
     <Setter Property="Margin" Value="0"/>
+    <Setter Property="Focusable" Value="True"/>
+    <Setter Property="FocusVisualStyle" Value="{{x:Null}}"/>
   </Style>
 
   <Style x:Key="Chip" TargetType="ButtonBase">

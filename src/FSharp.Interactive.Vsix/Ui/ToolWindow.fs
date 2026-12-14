@@ -204,9 +204,19 @@ type InteractiveToolWindow() as this =
         elif id = uint32 VSConstants.VSStd97CmdID.FindPrev && control.FindIsOpen then Some "previous"
         else None
 
+    /// Tab, Shift+Tab and Esc in the transcript: they go through the buttons of the cells. Without
+    /// this, Visual Studio gives them to the input box, as editor commands.
+    member private this.TranscriptKeyCommand(group: Guid, id: uint32) =
+        if isNull control || not control.TranscriptHasFocus || group <> VSConstants.VSStd2K then None
+        elif id = uint32 VSConstants.VSStd2KCmdID.TAB then Some(Key.Tab, false)
+        elif id = uint32 VSConstants.VSStd2KCmdID.BACKTAB then Some(Key.Tab, true)
+        elif id = uint32 VSConstants.VSStd2KCmdID.CANCEL && control.CellButtonHasFocus then Some(Key.Escape, false)
+        else None
+
     interface IOleCommandTarget with
         member this.QueryStatus(pguidCmdGroup: byref<Guid>, cCmds: uint32, prgCmds: OLECMD[], pCmdText: nativeint) =
-            if (this.FindCommand(pguidCmdGroup, prgCmds[0].cmdID)).IsSome then
+            if (this.FindCommand(pguidCmdGroup, prgCmds[0].cmdID)).IsSome
+               || (this.TranscriptKeyCommand(pguidCmdGroup, prgCmds[0].cmdID)).IsSome then
                 prgCmds[0].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
                 VSConstants.S_OK
             else
@@ -233,6 +243,15 @@ type InteractiveToolWindow() as this =
                 VSConstants.S_OK
             | Some command ->
                 control.FindNext((command = "next"))
+                VSConstants.S_OK
+            | None ->
+
+            match this.TranscriptKeyCommand(pguidCmdGroup, nCmdID) with
+            | Some(key, shift) ->
+                // After the last button, Tab goes to the input box.
+                if not (control.TranscriptKey(key, shift)) && key = Key.Tab && not shift then
+                    control.FocusInput()
+
                 VSConstants.S_OK
             | None ->
 

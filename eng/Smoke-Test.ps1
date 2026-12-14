@@ -64,6 +64,15 @@ $steps = @(
     'expect:Copy [Y] (disabled)', 'expect:Select All [A]', 'expect:Quick Find [F]', 'expect:Copy the transcript [C]', 'expect:Clear [L]'
     'keys:c', 'wait:1', 'clipboard', 'expect:val it: int = 21'
 
+    # The keyboard in the transcript: Tab goes to the buttons of a cell, Shift+F10 opens the cell
+    # menu, and Esc goes back to the transcript.
+    'mclick:FlowDocumentScrollViewer', 'wait:1', 'keys:{TAB}', 'focused', 'expect:focus: Button: Run again'
+    'keys:{TAB}', 'focused', 'expect:focus: Button: Edit in the input box', 'keys:+{TAB}', 'focused', 'expect:focus: Button: Run again'
+    'keys:+{F10}', 'menu', 'expect:Delete the cell [D]', 'keys:{ESC}', 'keys:{ESC}', 'focused', 'expect:focus: Document'
+
+    # A #r of a dependency manager that the session does not have gets a hint.
+    'eval:#r "paket: nuget Newtonsoft.Json"', 'idle', 'texts:paket', 'expect:needs the Paket dependency manager'
+
     # The toolbar menu. Session 0 cannot close.
     'click:More', 'menu:smoke-toolbar-menu'
     'expect:Save the session as a script… [S]', 'expect:Save the session as a notebook… [B]', 'expect:Copy the transcript [C]'
@@ -78,7 +87,10 @@ $steps = @(
     'keys:n', 'wait:1', 'clipboard', 'expect#1:smoke'
     'rclick:smoke: int = 20', 'keys:f', 'wait:1', 'clipboard', 'expect#1:let smoke = 20'
     'rclick:sb: StringBuilder = x', 'menu', 'expect:Copy as F# [F] (disabled)', 'keys:a', 'wait:1', 'clipboard'
-    'expect:let smoke = 20', 'expect:// sb: StringBuilder (no F# code for this value)', 'click:Values=off'
+    'expect:let smoke = 20', 'expect:// sb: StringBuilder (no F# code for this value)'
+    # The keyboard in the Values panel: Up and Down go from row to row, and Shift+F10 opens the menu.
+    'mclick:smoke: int = 20', 'focused', 'expect:focus: TreeItem: smoke: int = 20', 'keys:{UP}', 'focused'
+    'expect:focus: TreeItem: sb: StringBuilder = x', 'keys:+{F10}', 'menu', 'expect:Copy all as F# [A]', 'keys:{ESC}', 'click:Values=off'
 
     # A picture and its menu.
     "eval:System.IO.File.ReadAllBytes @`"$chart`"", 'idle', 'wait:2', 'rclick:Picture', 'menu:smoke-picture-menu'

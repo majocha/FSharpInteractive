@@ -19,6 +19,7 @@
     focus         show F# Interactive and put the focus in its input
     texts:FILTER  print the transcript text and text elements (UI Automation; works with the screen off)
     names:TEXT    print the type and name of each control whose name contains TEXT (for example a link)
+    focused       print the type and name of the control that has the keyboard focus
     opensln:PATH  open a solution and wait for its projects
     load:NAME     run Load into F# Interactive on the project NAME
     eval:CODE     run CODE through FSharpInteractive.Evaluate (no commas)
@@ -210,7 +211,7 @@ public static class Shot {
         EnumWindows((h, l) => {
             uint p; GetWindowThreadProcessId(h, out p);
             RECT r; GetWindowRect(h, out r);
-            if (p == pid && h != main && IsWindowVisible(h) && r.Right - r.Left > 200 && r.Bottom - r.Top > 100) result.Add(h);
+            if (p == pid && h != main && IsWindowVisible(h) && r.Right - r.Left > 200 && r.Bottom - r.Top > 30) result.Add(h);
             return true;
         }, IntPtr.Zero);
         return result;
@@ -575,6 +576,11 @@ foreach ($step in $Steps) {
                 }
             }
             foreach ($line in $all) { if (-not $filter -or $line -like "*$filter*") { Out-Line "| $line" } }
+        }
+        '^focused$' {
+            # The control that has the keyboard focus.
+            $f = [System.Windows.Automation.AutomationElement]::FocusedElement
+            Out-Line ("focus: {0}: {1}" -f $f.Current.ControlType.ProgrammaticName.Replace('ControlType.', ''), $f.Current.Name)
         }
         '^names:(.+)$' {
             # The controls whose name contains the text, with their type: for example a link in the

@@ -59,6 +59,9 @@ Paket is a dependency manager that the session loads with the `--compilertool` o
 Then `#r "paket: nuget Newtonsoft.Json"` references a package through Paket. For more information, see
 [Paket and F# Interactive](https://fsprojects.github.io/Paket/fsi-integration.html).
 
+When the session does not have the dependency manager of a `#r "key: ..."`, the cell tells you how to
+add it.
+
 ## Scripts and assemblies
 
 | Directive | Effect |

@@ -383,6 +383,78 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let mutable welcomeBlock: Block = null
     let mutable scroller: ScrollViewer = null
     let mutable stickToBottom = true
+    // Tab and Shift+Tab go through the buttons of the cells: WPF's own Tab does not go into the
+    // buttons of a FlowDocument, and in this window Tab comes as an editor command. From the
+    // transcript, Tab goes to the first button in view, and Esc on a button goes back to the transcript.
+    let cellButtons () =
+        let rec ofVisual (o: DependencyObject) : Button seq =
+            seq {
+                match o with
+                | :? Button as b when b.Focusable && b.IsEnabled && b.IsVisible -> yield b
+                | _ -> ()
+
+                for i in 0 .. VisualTreeHelper.GetChildrenCount o - 1 do
+                    yield! ofVisual (VisualTreeHelper.GetChild(o, i))
+            }
+
+        let rec ofBlock (b: Block) : Button seq =
+            seq {
+                match b with
+                | :? Section as s ->
+                    for c in s.Blocks do
+                        yield! ofBlock c
+                | :? BlockUIContainer as c when not (isNull c.Child) -> yield! ofVisual c.Child
+                | _ -> ()
+            }
+
+        [| for b in document.Blocks do
+               yield! ofBlock b |]
+
+    let inView (b: Button) =
+        try
+            let y = b.TranslatePoint(Point(0.0, 0.0), viewer).Y
+            y >= 0.0 && y + b.ActualHeight <= viewer.ActualHeight
+        with _ ->
+            false
+
+    /// Tab, Shift+Tab or Esc while the keyboard focus is in the transcript. True when it moved the focus.
+    let transcriptKey (key: Key) (shift: bool) =
+        let focused = Keyboard.FocusedElement
+
+        if not viewer.IsKeyboardFocusWithin then
+            false
+        elif key = Key.Tab then
+            let buttons = cellButtons ()
+
+            let target: IInputElement option =
+                match buttons |> Array.tryFindIndex (fun b -> obj.ReferenceEquals(b, focused)) with
+                | Some i ->
+                    let j = if shift then i - 1 else i + 1
+                    if j >= 0 && j < buttons.Length then Some(buttons[j] :> IInputElement)
+                    elif shift then Some(viewer :> IInputElement)
+                    else None
+                | None when obj.ReferenceEquals(focused, viewer) ->
+                    let shown = buttons |> Array.filter inView
+                    (if shift then Array.tryLast shown else Array.tryHead shown) |> Option.map (fun b -> b :> IInputElement)
+                | None -> None
+
+            match target with
+            | Some t ->
+                t.Focus() |> ignore
+
+                match t with
+                | :? Button as b -> b.BringIntoView()
+                | _ -> ()
+
+                true
+            | None -> false
+        elif key = Key.Escape && not shift then
+            match focused with
+            | :? Button as b when cellButtons () |> Array.exists (fun x -> obj.ReferenceEquals(x, b)) -> viewer.Focus()
+            | _ -> false
+        else
+            false
+
     let finder = TranscriptFind.Finder(viewer, fun () -> scroller)
     let mutable input: InputEditor.InputEditor = null
 
@@ -1158,6 +1230,16 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
     /// The keyboard focus is in the transcript (not in the input box).
     member _.TranscriptHasFocus = viewer.IsKeyboardFocusWithin
+
+    /// Tab, Shift+Tab or Esc in the transcript (they come as editor commands: ToolWindow): the
+    /// buttons of the cells. True when the key moved the focus.
+    member _.TranscriptKey(key: Key, shift: bool) = transcriptKey key shift
+
+    /// A button of a cell has the keyboard focus.
+    member _.CellButtonHasFocus =
+        match Keyboard.FocusedElement with
+        | :? Button as b -> cellButtons () |> Array.exists (fun x -> obj.ReferenceEquals(x, b))
+        | _ -> false
 
     member _.FocusInput() = if not (isNull input) then input.Focus()
 

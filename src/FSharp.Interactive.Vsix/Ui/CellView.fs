@@ -96,7 +96,9 @@ type CellView(cell: Cell, services: Services) =
     let statusText = TextBlock(Foreground = Palette.Dim, FontSize = 11.0, VerticalAlignment = VerticalAlignment.Center, Margin = Thickness(4.0, 0.0, 0.0, 0.0))
     let statusIcon = ContentControl(Width = 14.0, Height = 14.0, Focusable = false, VerticalAlignment = VerticalAlignment.Center)
     let progress = ProgressBar(IsIndeterminate = true, Width = 48.0, Height = 3.0, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Foreground = Palette.Accent, Background = Brushes.Transparent, BorderThickness = Thickness 0.0)
-    let actions = StackPanel(Orientation = Orientation.Horizontal, Visibility = Visibility.Hidden, Margin = Thickness(8.0, 0.0, 0.0, 0.0))
+    // Invisible (not Hidden) until the pointer or the keyboard focus is in the cell: a hidden button
+    // cannot take the focus, so Tab could not get to it.
+    let actions = StackPanel(Orientation = Orientation.Horizontal, Opacity = 0.0, Margin = Thickness(8.0, 0.0, 0.0, 0.0))
     let interruptLink = Button(Content = "Stop", Visibility = Visibility.Collapsed, Margin = Thickness(8.0, 0.0, 0.0, 0.0), VerticalAlignment = VerticalAlignment.Center, FontSize = 11.0)
     let resetLink = Button(Content = "Reset session", Visibility = Visibility.Collapsed, Margin = Thickness(8.0, 0.0, 0.0, 0.0), VerticalAlignment = VerticalAlignment.Center, FontSize = 11.0)
 
@@ -213,21 +215,23 @@ type CellView(cell: Cell, services: Services) =
         let more = Button(Content = TextBlock(Text = "⋯", FontSize = 13.0, Margin = Thickness(2.0, -3.0, 2.0, 0.0)), ToolTip = "More", Style = Controls.style services.StyleOwner "CellAction")
         System.Windows.Automation.AutomationProperties.SetName(more, "More cell commands")
 
-        more.Click.Add(fun _ ->
+        let cellMenuItems () =
             let finished = cell.State.IsFinished
             let canRun = finished && not (String.IsNullOrEmpty cell.Code)
             // Run to here and Move: in notebook mode only.
             let notebook = services.Notebook()
 
-            VsMenu.showBelow VsMenu.Ids.CellMenu more [
-                VsMenu.item VsMenu.Ids.RunToHere (fun () -> services.RunToHere cell false) |> VsMenu.enabled canRun |> VsMenu.visible notebook
-                VsMenu.item VsMenu.Ids.RestartAndRunToHere (fun () -> services.RunToHere cell true) |> VsMenu.enabled canRun |> VsMenu.visible notebook
-                VsMenu.item VsMenu.Ids.MoveCellUp (fun () -> services.Move cell -1) |> VsMenu.visible notebook
-                VsMenu.item VsMenu.Ids.MoveCellDown (fun () -> services.Move cell 1) |> VsMenu.visible notebook
-                VsMenu.item VsMenu.Ids.DeleteCell (fun () -> services.Delete cell) |> VsMenu.enabled finished
-            ])
+            [ VsMenu.item VsMenu.Ids.RunToHere (fun () -> services.RunToHere cell false) |> VsMenu.enabled canRun |> VsMenu.visible notebook
+              VsMenu.item VsMenu.Ids.RestartAndRunToHere (fun () -> services.RunToHere cell true) |> VsMenu.enabled canRun |> VsMenu.visible notebook
+              VsMenu.item VsMenu.Ids.MoveCellUp (fun () -> services.Move cell -1) |> VsMenu.visible notebook
+              VsMenu.item VsMenu.Ids.MoveCellDown (fun () -> services.Move cell 1) |> VsMenu.visible notebook
+              VsMenu.item VsMenu.Ids.DeleteCell (fun () -> services.Delete cell) |> VsMenu.enabled finished ]
 
+        more.Click.Add(fun _ -> VsMenu.showBelow VsMenu.Ids.CellMenu more (cellMenuItems ()))
         actions.Children.Add more |> ignore
+
+        // Shift+F10 or the Menu key on a button of the cell: the cell menu, below ⋯.
+        VsMenu.attachAt VsMenu.Ids.CellMenu actions (fun () -> Some(more.TranslatePoint(Point(0.0, more.ActualHeight), actions))) cellMenuItems
 
         right.Children.Add progress |> ignore
         right.Children.Add statusIcon |> ignore
@@ -779,8 +783,12 @@ type CellView(cell: Cell, services: Services) =
 
         if not (String.IsNullOrEmpty cell.Code) then
             section.Blocks.Add(codeParagraph ())
-        section.MouseEnter.Add(fun _ -> actions.Visibility <- Visibility.Visible)
-        section.MouseLeave.Add(fun _ -> actions.Visibility <- Visibility.Hidden)
+        let showActions () =
+            actions.Opacity <- if section.IsMouseOver || actions.IsKeyboardFocusWithin then 1.0 else 0.0
+
+        section.MouseEnter.Add(fun _ -> showActions ())
+        section.MouseLeave.Add(fun _ -> showActions ())
+        actions.IsKeyboardFocusWithinChanged.Add(fun _ -> showActions ())
         updateStatus ()
         renderOutput ()
 

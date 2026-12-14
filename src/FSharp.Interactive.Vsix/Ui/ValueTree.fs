@@ -20,6 +20,17 @@ type Services =
         Insert: string -> unit
     }
 
+/// The header of a row. It can have the keyboard focus, so screen readers and UI Automation must
+/// see it: a tree item with the name of the value.
+type private RowPeer(owner: DockPanel) =
+    inherit Automation.Peers.FrameworkElementAutomationPeer(owner)
+    override _.GetAutomationControlTypeCore() = Automation.Peers.AutomationControlType.TreeItem
+    override _.GetClassNameCore() = "ValueRow"
+
+type private RowHeader() =
+    inherit DockPanel()
+    override this.OnCreateAutomationPeer() = RowPeer(this)
+
 /// The menu of a value (VsMenu.Ids.ValueMenu in FSharpInteractive.vsct). `all` is the values of the
 /// Values panel, for a row at its top level.
 let private menuItems (services: Services) (all: ValueInfo[] option) (info: ValueInfo) () =
@@ -55,12 +66,15 @@ let rec private row (services: Services) (all: ValueInfo[] option) (parent: Pane
 
     let label = TextBlock(FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize, TextTrimming = TextTrimming.CharacterEllipsis)
     let children = StackPanel(Margin = Thickness(14.0, 0.0, 0.0, 0.0), Visibility = Visibility.Collapsed)
-    let header = DockPanel(Background = Brushes.Transparent, Cursor = (if expandable || info.kind = "more" then Cursors.Hand else Cursors.Arrow))
+    // Focusable: Tab, Up and Down go from row to row, Enter opens a row, and Shift+F10 opens its menu.
+    let header =
+        RowHeader(Background = Brushes.Transparent, Cursor = (if expandable || info.kind = "more" then Cursors.Hand else Cursors.Arrow), Focusable = true)
     DockPanel.SetDock(arrow, Dock.Left)
     header.Children.Add arrow |> ignore
     header.Children.Add label |> ignore
     header.ToolTip <- $"{info.name}: {info.typeName}{Environment.NewLine}{info.text}"
-    VsMenu.attach VsMenu.Ids.ValueMenu header (menuItems services all info)
+    VsMenu.attachAt VsMenu.Ids.ValueMenu header (fun () -> Some(Point(14.0, header.ActualHeight))) (menuItems services all info)
+    System.Windows.Automation.AutomationProperties.SetName(header, $"{info.name}: {info.typeName} = {info.text}")
 
     if info.kind = "more" then
         label.Inlines.Add(Run("… " + info.text, Foreground = Palette.Accent))
@@ -94,9 +108,7 @@ let rec private row (services: Services) (all: ValueInfo[] option) (parent: Pane
         )
         |> ignore
 
-    header.MouseLeftButtonUp.Add(fun e ->
-        e.Handled <- true
-
+    let activate () =
         if info.kind = "more" then
             // The next page replaces the "more" row in the same list.
             let position = parent.Children.IndexOf container
@@ -112,7 +124,28 @@ let rec private row (services: Services) (all: ValueInfo[] option) (parent: Pane
 
                 if not loaded then
                     loaded <- true
-                    load children 0 ignore)
+                    load children 0 ignore
+
+    header.MouseLeftButtonUp.Add(fun e ->
+        e.Handled <- true
+        header.Focus() |> ignore
+        activate ())
+
+    header.KeyDown.Add(fun e ->
+        match e.Key with
+        | Key.Enter
+        | Key.Space ->
+            e.Handled <- true
+            activate ()
+        | Key.Down
+        | Key.Up ->
+            e.Handled <- true
+            let direction = if e.Key = Key.Down then FocusNavigationDirection.Next else FocusNavigationDirection.Previous
+
+            // The first and the last row keep the focus: Up and Down stay in the values.
+            if header.MoveFocus(TraversalRequest direction) && not (Keyboard.FocusedElement :? RowHeader) then
+                header.Focus() |> ignore
+        | _ -> ())
 
     container.Children.Add header |> ignore
     container.Children.Add children |> ignore

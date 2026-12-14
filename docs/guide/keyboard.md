@@ -40,7 +40,29 @@ These are the default keys. "Enter runs complete input" changes Enter and Shift+
 | Ctrl+F | Opens the find bar. |
 | Ctrl+C | Copies the selected text. |
 | Ctrl+A | Selects all the transcript. |
-| Shift+F10 or the Menu key | Opens the menu of the transcript. |
+| Shift+F10 or the Menu key | Opens the menu of the transcript, at the end of the selection. |
+| Tab | Goes to the first button of a cell in view: Run again, Edit, Copy the code and ⋯. |
+
+## On a button of a cell
+
+The buttons of a cell show when the pointer or the keyboard focus is on the cell.
+
+| Key | Effect |
+| --- | --- |
+| Tab, Shift+Tab | Goes to the next or the previous button, also in the next or the previous cell. After the last button, Tab goes to the input box. |
+| Enter or Space | Clicks the button. |
+| Shift+F10 or the Menu key | Opens the menu of the cell. |
+| Esc | Goes back to the transcript. |
+
+## In the Values panel
+
+Click a value to give the panel the keyboard focus.
+
+| Key | Effect |
+| --- | --- |
+| Up, Down | Goes to the previous or the next value. |
+| Enter or Space | Opens or closes the value. |
+| Shift+F10 or the Menu key | Opens the menu of the value. |
 
 ## In the find bar
 
