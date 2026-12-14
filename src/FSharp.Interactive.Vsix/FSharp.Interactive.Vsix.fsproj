@@ -66,6 +66,7 @@
     <Compile Include="Ui\InputEditor.fs" />
     <Compile Include="Ui\InteractiveControl.fs" />
     <Compile Include="Ui\ToolWindow.fs" />
+    <Compile Include="Editor\SourceLinks.fs" />
     <Compile Include="Editor\InlineResults.fs" />
     <Compile Include="Editor\CellBar.fs" />
     <Compile Include="Commands.fs" />

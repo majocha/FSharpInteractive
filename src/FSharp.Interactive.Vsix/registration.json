@@ -68,8 +68,8 @@
     "languages.fsharp.modernInteractive.confirmReset": {
       "type": "boolean",
       "default": true,
-      "title": "Ask before a reset removes much work",
-      "description": "Reset asks first when the session has the values of 10 or more cells, or values that took 30 seconds or more to make.",
+      "title": "Ask before Reset or Clear removes work",
+      "description": "Reset asks first when the session has the values of 10 or more cells, or values that took 30 seconds or more to make. Clear asks first when the transcript has cells that are not saved with Save as Script or Save as Notebook.",
       "order": 8
     },
     "languages.fsharp.modernInteractive.scriptCells": {
@@ -113,7 +113,7 @@
       "minimum": 100,
       "maximum": 100000,
       "title": "Lines of console output shown per input",
-      "description": "Longer output opens in an editor on request.",
+      "description": "The window shows the last lines of a longer output. The whole output opens in an editor on request.",
       "order": 14
     }
   }

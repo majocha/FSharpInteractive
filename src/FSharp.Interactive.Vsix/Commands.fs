@@ -407,6 +407,7 @@ let private run (view: IWpfTextView) (path: string) (span: SnapshotSpan) (debug:
     // A step of a pipeline (`|> List.map f`) continues the last result.
     let code = Submission.pipelineStep (span.GetText())
     let origin = Origin(path, first, last)
+    SourceLinks.track span origin
     // A script stays with the session where it ran first.
     let session = Sessions.forScript path
     Sessions.assign path session
@@ -524,6 +525,7 @@ let runCells (view: IWpfTextView) (path: string) (kind: CellRun) (index: int opt
                         let span = bar.SpanOf c
                         let code = span.GetText()
                         let origin = Origin(path, c.First + 1, c.Last + 1)
+                        SourceLinks.track span origin
 
                         let inPlace =
                             match bar.Previous k with
@@ -1178,7 +1180,7 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
     addCommand service Ids.AddCellMarker addCellMarker (Some inScript)
     addCommand service Ids.Reset (fun () -> let s = Sessions.active () in if Controls.confirmReset s then s.Reset()) None
     addCommand service Ids.Interrupt (fun () -> Sessions.active().Interrupt()) None
-    addCommand service Ids.Clear (fun () -> Sessions.active().Clear()) None
+    addCommand service Ids.Clear (fun () -> let s = Sessions.active () in if Controls.confirmClear s then s.Clear()) None
     addCommand service Ids.NewSession newSession None
     addCommand service Ids.RunInNewSession runScriptInNewSession (Some inScript)
     addSessionList service

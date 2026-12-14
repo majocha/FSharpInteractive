@@ -13,12 +13,12 @@ To open the settings, click Tools > Options > Languages > F# > F# Interactive (M
 | Show how long each input ran | On | Each cell shows its time. |
 | Keep the transcript | On | The window saves the transcript in the `.vs` folder of the solution, and shows it again when the solution opens. |
 | Fast Reset | On | A spare session process waits in the background, so Reset takes less than a second. The spare process uses memory. |
-| Ask before a reset removes much work | On | Before a reset, the window asks you to confirm when the session has the values of 10 or more cells, or values that took 30 seconds or more to make. |
+| Ask before Reset or Clear removes work | On | Before a reset, the window asks you to confirm when the session has the values of 10 or more cells, or values that took 30 seconds or more to make. Before Clear, it asks when the transcript has cells that are not saved with Save as Script or Save as Notebook. |
 | Cells in scripts | On | A `// %%` line in an `.fsx` file starts a cell, with a bar of commands. When off, the cell commands and keys do not work. |
 | Ctrl+Enter and Shift+Enter run cells | On | In an `.fsx` file with cells, Ctrl+Enter runs the cell at the caret, and Shift+Enter runs it and goes to the next cell. |
 | Compile for debugging (--debug+ --optimize-) | On | Breakpoints in scripts work when the debugger is attached. Applies to the next session. |
 | Startup script | (empty) | An `.fsx` file that runs when a session starts (`--use`). Environment variables expand. |
 | More F# Interactive options | (empty) | Options as on the `dotnet fsi` command line, for example `--langversion:preview`. They apply to all the sessions, and to the next start. A session can also have its own options: see [More than one session](multiple-sessions.md). |
-| Lines of console output shown per input | 5000 | A cell shows this number of lines of output. You can open longer output in an editor. |
+| Lines of console output shown per input | 5000 | A cell shows the last lines of a longer output. You can open all of the output in an editor. |
 
 The settings that apply to the next session have an effect after you click Reset.

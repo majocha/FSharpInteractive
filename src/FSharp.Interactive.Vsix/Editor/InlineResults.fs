@@ -200,6 +200,9 @@ type InlineResults(view: IWpfTextView) =
                 e.Cursor <- Input.Cursors.Hand
                 e.Handled <- true)
 
+        // The press too: else the editor moves the caret and starts a selection first.
+        border.MouseLeftButtonDown.Add(fun e -> if (Sessions.ofCell entry.Cell).IsSome then e.Handled <- true)
+
         border.MouseLeftButtonUp.Add(fun e ->
             if (Sessions.ofCell entry.Cell).IsSome then
                 e.Handled <- true

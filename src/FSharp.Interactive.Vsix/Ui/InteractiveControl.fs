@@ -488,9 +488,9 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         input.Focus()
 
     /// A cell's link to its source for a new run: a restored cell's source can have changed since.
+    /// Another cell has the same Origin, so its lines follow the edits of the file for both.
     let originOf (c: Cell) =
-        if c.Restored then TranscriptCells.currentOrigin c
-        else match c.Origin with null -> null | o -> Origin(o.Path, o.FirstLine, o.LastLine)
+        if c.Restored then TranscriptCells.currentOrigin c else c.Origin
 
     let expand (handle: int) : Task<ValueInfo[]> =
         match connection () with
@@ -529,6 +529,9 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                         input.SetText code
                         input.Focus()
             Navigate = Controls.openDocumentAt
+            // Only when the focus is in the window already (code from the input box). Code from an
+            // editor does not take the focus from the editor: a click on the box gives it the focus.
+            InputFocus = fun () -> root.IsKeyboardFocusWithin
             ProvideInput = fun cell text -> session.ProvideInput(cell, text)
             Interrupt = fun () -> session.Interrupt()
             Reset = fun () -> session.Reset()
@@ -760,14 +763,16 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         let changed =
             cell.Changed.Subscribe(fun () ->
                 view.Update()
-
-                if not (isNull cell.Input) then
-                    view.FocusInput()
-
                 if stickToBottom then scrollToEnd ())
 
         let output = cell.OutputArrived.Subscribe(fun () -> view.UpdateOutput())
-        viewSubscriptions[cell] <- [ changed; output ]
+        // The link to the code shows the lines of now: an edit above the code moves them.
+        let moved =
+            match cell.Origin with
+            | null -> []
+            | origin -> [ origin.Moved.Subscribe(fun () -> view.UpdateOrigin()) ]
+
+        viewSubscriptions[cell] <- [ changed; output ] @ moved
         view
 
     /// Notebook mode: the stale mark on each cell that a cell above it ran after.
@@ -843,6 +848,18 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
         Controls.copyToClipboard (sb.ToString())
 
+    /// Writes a saved transcript. A file that cannot be written (read-only, open in another
+    /// program) gets a message. True when the file has the transcript.
+    let save (path: string) (text: string) =
+        try
+            File.WriteAllText(path, text)
+            session.MarkSaved()
+            true
+        with e ->
+            Log.exn "save" e
+            Controls.showError $"Cannot save {path}.{Environment.NewLine}{Environment.NewLine}{e.Message}"
+            false
+
     let saveAsScript () =
         let dialog = Microsoft.Win32.SaveFileDialog(Filter = "F# script (*.fsx)|*.fsx", FileName = "Session.fsx", DefaultExt = ".fsx")
 
@@ -865,8 +882,9 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
                     sb.AppendLine(cell.Code.TrimEnd()) |> ignore
 
-            File.WriteAllText(dialog.FileName, sb.ToString())
-            Controls.openDocumentAt dialog.FileName 1 0
+            match save dialog.FileName (sb.ToString()) with
+            | true -> Controls.openDocumentAt dialog.FileName 1 0
+            | false -> ()
 
     /// The transcript as a notebook (.ipynb) for Polyglot Notebooks or Jupyter, with the outputs.
     let saveAsNotebook () =
@@ -904,7 +922,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                             Notebook.Error = error } ]
 
             let stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
-            File.WriteAllText(dialog.FileName, Notebook.write $"F# Interactive session, {stamp}" cells)
+            save dialog.FileName (Notebook.write $"F# Interactive session, {stamp}" cells) |> ignore
 
     /// The toolbar's ⋯ menu (VsMenu.Ids.ToolbarMenu in FSharpInteractive.vsct).
     let moreMenu () =
@@ -930,7 +948,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             VsMenu.standard Microsoft.VisualStudio.VSConstants.VSStd97CmdID.SelectAll (fun () -> ApplicationCommands.SelectAll.Execute(null, viewer))
             VsMenu.standard Microsoft.VisualStudio.VSConstants.VSStd97CmdID.Find (fun () -> this.ShowFind())
             VsMenu.item VsMenu.Ids.CopyTranscript copyTranscript
-            VsMenu.item VsMenu.Ids.ClearTranscript (fun () -> session.Clear())
+            VsMenu.item VsMenu.Ids.ClearTranscript (fun () -> if Controls.confirmClear session then session.Clear())
         ]
 
     let showValues (show: bool) =
@@ -1110,7 +1128,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         sendButton.Click.Add(fun _ -> input.Submit())
         stopButton.Click.Add(fun _ -> session.Interrupt())
         resetButton.Click.Add(fun _ -> if Controls.confirmReset session then session.Reset())
-        clearButton.Click.Add(fun _ -> session.Clear())
+        clearButton.Click.Add(fun _ -> if Controls.confirmClear session then session.Clear())
         moreButton.Click.Add(fun _ -> moreMenu ())
         valuesToggle.Checked.Add(fun _ -> showValues true)
         valuesToggle.Unchecked.Add(fun _ -> showValues false)
@@ -1298,15 +1316,16 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         finder.Clear()
         if not (isNull input) then input.Focus()
 
-    /// Runs code as if it were typed in the input.
-    /// Scrolls to the cell: a click on its result in an editor.
+    /// Scrolls to the cell, and highlights it for a moment: a click on its result in an editor.
     member _.Reveal(cell: Cell) =
         match views.TryGetValue cell with
         | true, view ->
             stickToBottom <- false
             view.Block.BringIntoView()
+            view.Flash()
         | _ -> ()
 
+    /// Runs code as if it were typed in the input.
     member _.Run(code: string) =
         if isNull input then session.Execute(code, null, false) |> ignore else input.Run code
 

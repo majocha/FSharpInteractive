@@ -93,6 +93,15 @@ let private paragraphs (texts: string list) = String.Join(Environment.NewLine + 
 let resetQuestion (cells: int) (milliseconds: float) =
     loss cells milliseconds |> Option.map (fun l -> paragraphs [ l; "Reset the session?" ])
 
+/// The question before Clear removes `cells` cells with code that no script or notebook has.
+let clearQuestion (cells: int) =
+    let what = if cells = 1 then "1 cell that is" else $"{cells} cells that are"
+
+    paragraphs
+        [ $"The transcript has {what} not saved. Clear removes them from the window, and they do not come back. The session keeps its values."
+          "To keep them, use Save as Script or Save as Notebook in the ⋯ menu first."
+          "Clear the transcript?" ]
+
 /// The question before the reset that attaching the debugger needs (the session runs optimized
 /// code). None when there is little to lose.
 let debugResetQuestion (cells: int) (milliseconds: float) =

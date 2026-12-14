@@ -446,11 +446,11 @@ function Get-Menu {
     $null
 }
 
-function Get-Dialog {
+function Get-Dialog([int] $Seconds = 10) {
     # A modal window of VS with content. A message box of VS is a child of the main window in UI
     # Automation. A Win32 dialog (a file dialog, "Inconsistent Line Endings") is a top-level window,
     # and the main window then has an empty modal child: the probe skips it.
-    $deadline = (Get-Date).AddSeconds(10)
+    $deadline = (Get-Date).AddSeconds($Seconds)
     $windowType = New-Condition $AE::ControlTypeProperty $ControlType::Window
     do {
         # A window can close, or refuse UI Automation, while the probe looks: skip it.
@@ -482,7 +482,28 @@ foreach ($step in $Steps) {
         '^caret:(\d+)$' { Select-Lines ([int]$Matches[1]) 0 }
         '^reset$' { Invoke-Command $stdCmds11 0x1B }
         '^stop$' { Invoke-Command $stdCmds11 0x1A }
-        '^clear$' { Invoke-Command $ourCmdSet 0x0107 }
+        '^clear$' {
+            # The Clear button, not the command: the command waits while its question is open.
+            # Clear asks first when the transcript has cells that are not saved: the probe says Yes.
+            $condition = New-Object System.Windows.Automation.AndCondition `
+                (New-Condition $AE::NameProperty 'Clear'),
+                (New-Condition $AE::IsInvokePatternAvailableProperty $true)
+            $button = $null
+            foreach ($h in @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd)) {
+                $button = $AE::FromHandle($h).FindFirst($Scope::Descendants, $condition)
+                if ($button) { break }
+            }
+            if (-not $button) { throw 'No Clear button: open the window first (window).' }
+            $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $dialog = Get-Dialog 2
+            if ($dialog) {
+                $yes = $dialog.FindFirst($Scope::Descendants, (New-Condition $AE::NameProperty 'Yes'))
+                $pattern = $null
+                if ($yes -and $yes.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $pattern)) { $pattern.Invoke() }
+                Out-Line 'clear: the question, Yes'
+            }
+            Start-Sleep -Milliseconds 500
+        }
         '^wait:(\d+)$' { Start-Sleep -Seconds ([int]$Matches[1]) }
         '^idle$' { Wait-Idle }
         '^shot:(.+)$' {

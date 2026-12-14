@@ -54,7 +54,10 @@ input box, it is the folder of the last script. The line under the input box sho
 ## Console input
 
 When code reads from the console (for example `Console.ReadLine()`), the cell shows an input field. Type
-the text, and press Enter.
+the text, and press Enter. Esc sends the end of the input.
+
+When you ran the code from the input box, the field gets the keyboard focus. When you sent the code from an
+editor, the focus stays in the editor: click the field to type.
 
 ## WinForms
 

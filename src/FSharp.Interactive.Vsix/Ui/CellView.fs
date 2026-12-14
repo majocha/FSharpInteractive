@@ -37,6 +37,8 @@ type Services =
         Edit: string -> unit
         /// Opens a file at a 1-based line and 0-based column.
         Navigate: string -> int -> int -> unit
+        /// The box for the program's input takes the keyboard focus when it shows.
+        InputFocus: unit -> bool
         ProvideInput: Cell -> string -> unit
         Interrupt: unit -> unit
         Reset: unit -> unit
@@ -106,7 +108,9 @@ type CellView(cell: Cell, services: Services) =
     let mutable outputParagraph: Paragraph = null
     let outputTail = List<Inline>()
     let mutable renderedLines = 0
-    let mutable shownLines = 0
+    // The runs of the completed lines on view, oldest first, and the line breaks in them.
+    let shownRuns = Queue<Run>()
+    let mutable separators = 0
     let mutable renderedAny = false
     let mutable truncated: Paragraph = null
     let mutable truncatedCount: Run = null
@@ -117,6 +121,7 @@ type CellView(cell: Cell, services: Services) =
     let mutable shownState = Queued
     let mutable stale = false
     let mutable editing = false
+    let mutable originLink: Button = null
 
     let staleBadge =
         Border(
@@ -182,7 +187,9 @@ type CellView(cell: Cell, services: Services) =
                     VerticalAlignment = VerticalAlignment.Center
                 )
 
+            // The lines of now: the Origin follows the edits of the file.
             link.Click.Add(fun _ -> services.Navigate origin.Path origin.FirstLine 0)
+            originLink <- link
             left.Children.Add link |> ignore
 
         if cell.Debug then
@@ -287,9 +294,8 @@ type CellView(cell: Cell, services: Services) =
         if s.Underline then run.TextDecorations <- TextDecorations.Underline
         run
 
-    let showTruncated () =
-        let hidden = cell.Output.Dropped + cell.Output.Lines.Count - shownLines
-
+    /// The notice above a long output: the window shows only its last lines.
+    let showTruncated (hidden: int) =
         // Output can continue for a long time after the limit: make the notice once, and then
         // change only its count.
         if isNull truncated then
@@ -299,9 +305,9 @@ type CellView(cell: Cell, services: Services) =
             let openAll = Button(Content = "Open the output in an editor", Style = Controls.style services.StyleOwner "Link", FontSize = 11.0)
             openAll.Click.Add(fun _ -> services.OpenText $"Output-{cell.Number}.txt" cell.Output.PlainText)
             truncated.Inlines.Add(InlineUIContainer(openAll, BaselineAlignment = BaselineAlignment.Center))
-            outputSection.Blocks.Add truncated
+            outputSection.Blocks.InsertBefore(outputParagraph, truncated)
 
-        truncatedCount.Text <- $"The output is long: the window shows its first {shownLines} lines ({hidden} more). "
+        truncatedCount.Text <- $"The output is long: the window shows its last {Settings.current.MaxOutputLines} lines ({hidden} lines before them). "
 
     // Copy and Open, at the top right of the console output while the pointer is on it.
     let outputActions =
@@ -311,18 +317,25 @@ type CellView(cell: Cell, services: Services) =
             panel.Children.Add(actionButton KnownMonikers.OpenFile "Open the output in an editor" (fun () -> services.OpenText $"Output-{cell.Number}.txt" cell.Output.PlainText)) |> ignore
             panel
 
+    /// The window shows the last lines of a long output (Settings.MaxOutputLines), as a terminal
+    /// does: the newest output is the part that a long run shows its progress in.
     let renderOutput () =
         let output = cell.Output
+        let limit = Settings.current.MaxOutputLines
 
-        if output.Clears <> renderedClears then
-            renderedClears <- output.Clears
+        let restart () =
             renderedAny <- false
-            shownLines <- 0
-            renderedLines <- output.Dropped
+            separators <- 0
+            shownRuns.Clear()
             outputTail.Clear()
 
             if not (isNull outputParagraph) then
                 outputParagraph.Inlines.Clear()
+
+        if output.Clears <> renderedClears then
+            renderedClears <- output.Clears
+            renderedLines <- output.Dropped
+            restart ()
 
             if not (isNull truncated) then
                 outputSection.Blocks.Remove truncated |> ignore
@@ -345,15 +358,26 @@ type CellView(cell: Cell, services: Services) =
 
             let lines = output.Lines
             let firstKept = output.Dropped
-            let limit = Settings.current.MaxOutputLines
+            let total = firstKept + lines.Count
             let mutable i = max renderedLines firstKept
+
+            // More new lines than the window shows: the lines on view now all go, and only the
+            // last ones are made.
+            if total - i >= limit then
+                restart ()
+                i <- total - limit
+
             let batch = StringBuilder()
             let mutable batchSegment = Unchecked.defaultof<Terminal.Segment>
             let mutable hasBatch = false
 
             let flush () =
                 if batch.Length > 0 then
-                    outputParagraph.Inlines.Add(runOf batchSegment (batch.ToString()))
+                    let text = batch.ToString()
+                    let run = runOf batchSegment text
+                    outputParagraph.Inlines.Add run
+                    shownRuns.Enqueue run
+                    separators <- separators + (text |> Seq.filter (fun c -> c = '\n') |> Seq.length)
                     batch.Clear() |> ignore
 
             let append (segment: Terminal.Segment) (text: string) =
@@ -364,9 +388,11 @@ type CellView(cell: Cell, services: Services) =
 
                 batch.Append text |> ignore
 
-            while i < firstKept + lines.Count && shownLines < limit do
+            while i < total do
                 let line = lines[i - firstKept]
 
+                // A new line starts with its line break: so the first line of the view can go
+                // with the text before its first break.
                 if renderedAny then
                     append (if line.Length > 0 then line[0] else { Terminal.Text = ""; Terminal.Style = Terminal.plain }) "\n"
 
@@ -374,28 +400,57 @@ type CellView(cell: Cell, services: Services) =
                     append segment segment.Text
 
                 renderedAny <- true
-                shownLines <- shownLines + 1
                 i <- i + 1
 
             flush ()
             renderedLines <- i
 
-            if shownLines >= limit then
-                if i < firstKept + lines.Count || not (Array.isEmpty output.Current) then
-                    showTruncated ()
-            else
-                let current = output.Current
+            // Over the limit: the first lines go. A run can hold many lines: it loses the text up
+            // to a line break.
+            let mutable excess = (if renderedAny then separators + 1 else 0) - limit
 
-                if current.Length > 0 then
-                    if renderedAny then
-                        let separator = Run("\n")
-                        outputParagraph.Inlines.Add separator
-                        outputTail.Add separator
+            while excess > 0 && shownRuns.Count > 0 do
+                let run = shownRuns.Peek()
+                let text = run.Text
+                let breaks = text |> Seq.filter (fun c -> c = '\n') |> Seq.length
 
-                    for segment in current do
-                        let run = runOf segment segment.Text
-                        outputParagraph.Inlines.Add run
-                        outputTail.Add run
+                if breaks = 0 then
+                    // All of it is in the first line, which goes.
+                    outputParagraph.Inlines.Remove run |> ignore
+                    shownRuns.Dequeue() |> ignore
+                else
+                    let k = min breaks excess
+                    let mutable cut = -1
+
+                    for _ in 1..k do
+                        cut <- text.IndexOf('\n', cut + 1)
+
+                    separators <- separators - k
+                    excess <- excess - k
+
+                    if cut + 1 >= text.Length then
+                        outputParagraph.Inlines.Remove run |> ignore
+                        shownRuns.Dequeue() |> ignore
+                    else
+                        run.Text <- text.Substring(cut + 1)
+
+            let current = output.Current
+
+            if current.Length > 0 then
+                if renderedAny then
+                    let separator = Run("\n")
+                    outputParagraph.Inlines.Add separator
+                    outputTail.Add separator
+
+                for segment in current do
+                    let run = runOf segment segment.Text
+                    outputParagraph.Inlines.Add run
+                    outputTail.Add run
+
+            let hidden = total - (if renderedAny then separators + 1 else 0)
+
+            if hidden > 0 then
+                showTruncated hidden
 
     /// Enter sends the line in the box for the program's input, Esc sends end of input. True
     /// when the key did something.
@@ -431,7 +486,8 @@ type CellView(cell: Cell, services: Services) =
             panel.Children.Add box |> ignore
             inputSection.Blocks.Add(BlockUIContainer(panel))
             inputBox <- box
-            box.Loaded.Add(fun _ -> box.Focus() |> ignore)
+            if services.InputFocus() then
+                box.Loaded.Add(fun _ -> box.Focus() |> ignore)
 
     let table (handle: int) =
         let host = StackPanel(Margin = Thickness(8.0, 4.0, 0.0, 4.0))
@@ -806,6 +862,21 @@ type CellView(cell: Cell, services: Services) =
 
     member _.Cell = cell
     member _.Block = section :> Block
+
+    /// The code moved in its file: the link shows the new lines.
+    member _.UpdateOrigin() =
+        match cell.Origin, originLink with
+        | null, _
+        | _, null -> ()
+        | origin, link -> link.Content <- Echo.origin origin.Path origin.FirstLine origin.LastLine
+
+    /// Highlights the cell for a moment, so that the eye finds it after a scroll.
+    member _.Flash() =
+        let brush = SolidColorBrush(Palette.Accent.Color, Opacity = 0.0)
+        section.Background <- brush
+        let fade = Animation.DoubleAnimation(0.25, 0.0, Duration(TimeSpan.FromMilliseconds 900.0))
+        fade.Completed.Add(fun _ -> if obj.ReferenceEquals(section.Background, brush) then section.Background <- null)
+        brush.BeginAnimation(SolidColorBrush.OpacityProperty, fade)
 
     /// Shows new output. Fast output arrives in many small parts: one render after the parts
     /// that are waiting shows them all, with one layout.

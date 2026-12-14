@@ -50,6 +50,8 @@ Exp instance, because the instance can contain their work.
 - `eng\Probe-Interactive.ps1` drives the window through DTE and saves screenshots to
   `artifacts\screenshots`. Run it with Windows PowerShell 5.1. [DESIGN.md](../docs/DESIGN.md)
   (section "Testing") lists the steps.
+- The probe step `clear` clicks the Clear button and answers Yes to its question. Clear asks when the
+  transcript has cells that are not saved, so a script that clears needs no `dialog` step.
 - The probe cannot read the mouse cursor. To check a cursor (for example the hand on an inline
   result), bring VS to the front with `SetForegroundWindow`, put the pointer there with
   `SetCursorPos`, and compare the handle from `GetCursorInfo` with `LoadCursor(IntPtr.Zero, 32649)`

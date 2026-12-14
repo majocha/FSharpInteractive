@@ -52,7 +52,7 @@ object. The FSharp.Compiler.Service package does not include it. Do not change i
 | `TranscriptStore.fs` | Save and load the transcript files |
 | `FSharpInteractive.vsct` | Commands, menus and context menus |
 | `Logic/*.fs` | Logic without VS or WPF. The Logic tests compile these files |
-| `Editor/*.fs` | MEF parts for editors: input box content type, completion, inline results, cell bars |
+| `Editor/*.fs` | MEF parts for editors: input box content type, completion, inline results, cell bars, source links that follow edits (`SourceLinks.fs`) |
 | `Ui/ToolWindow.fs` | The tool window pane: command routing for the window ([keyboard-routing.md](window/keyboard-routing.md)) |
 | `Ui/InteractiveControl.fs` | The window content: toolbar, transcript viewer, Values panel, input box, find bar |
 | `Ui/CellView.fs` | One cell in the transcript, including the box for the program's input |

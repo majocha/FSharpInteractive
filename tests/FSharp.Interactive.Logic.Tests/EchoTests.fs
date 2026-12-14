@@ -71,6 +71,12 @@ let ``reset asks only when the session has much to lose`` () =
     Assert.True((debugResetQuestion 12 100.0).Value.EndsWith "Reset the session and attach the debugger?")
 
 [<Fact>]
+let ``the Clear question counts the cells`` () =
+    Assert.True((clearQuestion 1).StartsWith "The transcript has 1 cell that is not saved.")
+    Assert.True((clearQuestion 3).StartsWith "The transcript has 3 cells that are not saved.")
+    Assert.True((clearQuestion 3).EndsWith "Clear the transcript?")
+
+[<Fact>]
 let ``origin uses an en dash for a range`` () =
     Assert.Equal("Script.fsx:12\u201318", origin @"C:\scripts\Script.fsx" 12 18)
 

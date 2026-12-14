@@ -27,9 +27,11 @@ selection". See [Settings](settings.md).
 ## Results in the editor
 
 After a run, the result shows at the end of the code in the editor, for example `total: int = 55`. An
-error or an exception shows there too. Point at the result to read all of it. Click it to show its cell in the window of its session.
-When the cell is not in the transcript (after Clear or Delete), the result stays,
-but you cannot click it. When you run the code again from the window, the result shows the new run.
+error or an exception shows there too. Point at the result to read all of it. Click it to show its cell
+in the window of its session: the cell lights up for a moment.
+
+When the cell is not in the transcript (after Clear or Delete), the result stays, but you cannot click
+it. When you run the code again from the window, the result shows the new run.
 
 - **earlier session**: the session was reset after the run. The result shows what the code gave, but
   its values are not in the session. Send the code again.

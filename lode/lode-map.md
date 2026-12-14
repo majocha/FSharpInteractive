@@ -9,5 +9,6 @@ The index of all lode files. Read this file first. Update it when you add, move 
 - [code-map.md](code-map.md) - where each concern is in the code.
 - window/ - the tool window (`src/FSharp.Interactive.Vsix/Ui`).
   - [keyboard-routing.md](window/keyboard-routing.md) - editor commands in the window, text boxes, typing in the transcript.
+  - [ux-decisions.md](window/ux-decisions.md) - decisions of the owner about the behavior of the window and the editor parts.
 - plans/ - plans that are not done yet. None now. The list of open ideas is [docs/ISSUES.md](../docs/ISSUES.md).
 - tmp/ - handovers and session notes. Git ignores it.

@@ -9,7 +9,7 @@
 | Run | Runs the code in the input box. |
 | Stop | Stops the code that runs now. |
 | Reset | Ends the session and starts a new one. The values go away. |
-| Clear | Clears the transcript. The session keeps its values. |
+| Clear | Clears the transcript. The session keeps its values. When the transcript has cells that are not saved with Save as Script or Save as Notebook, Clear asks first. |
 | **Values** | Shows the values of the session in a panel on the right. |
 | **Debug** | Attaches the debugger to the session. See [Debugging](debugging.md). |
 | **Notebook** | Turns [notebook mode](notebook-mode.md) on or off. |
@@ -24,10 +24,13 @@ Each run of code makes a cell. A cell shows:
 
 - The run number, for example `[12]`.
 - A link to the file and the lines that the code came from, for example `Demo.fsx:5–7`. Click the link to
-  go to the code.
+  go to the code. While the file is open, the link follows your edits: when you add lines above the code,
+  the link shows the new lines.
 - The time that the code took.
 - The code, with F# colors.
-- The console output. ANSI colors, `\r` progress lines and clear screen (`ESC[2J`) work.
+- The console output. ANSI colors, `\r` progress lines and clear screen (`ESC[2J`) work. A long output
+  shows its last lines, as a terminal does. A line above them tells how many lines are before them, with a
+  link that opens all of the output in an editor.
 - The result: the values that the code made, for example `val xs: int list = [1; 2; 3]`.
 - Errors, with links to the code. Exceptions, with their stack trace. Each line of your files in the stack
   trace is a link.

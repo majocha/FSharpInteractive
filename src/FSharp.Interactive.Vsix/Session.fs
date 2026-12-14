@@ -26,16 +26,28 @@ type CellState =
         | Queued
         | Running -> false
 
-/// Where code sent from an editor came from. Lines are 1-based.
+/// Where code sent from an editor came from. Lines are 1-based. While the file is open, the lines
+/// follow edits above the code (Editor/SourceLinks.fs).
 [<AllowNullLiteral>]
 type Origin(path: string, firstLine: int, lastLine: int) =
+    let moved = Event<unit>()
+    let mutable first = firstLine
+    let mutable last = lastLine
+
     member _.Path = path
-    member _.FirstLine = firstLine
-    member _.LastLine = lastLine
+    member _.FirstLine = first
+    member _.LastLine = last
     member _.Directory = Path.GetDirectoryName path
 
-    /// The editor's own record of the sent text (InlineResults.fs).
-    member val Anchor: obj = null with get, set
+    /// An edit of the file moved the code to other lines.
+    member _.MoveTo(firstLine: int, lastLine: int) =
+        if firstLine <> first || lastLine <> last then
+            first <- firstLine
+            last <- lastLine
+            moved.Trigger()
+
+    [<CLIEvent>]
+    member _.Moved = moved.Publish
 
 /// One submission and everything it printed.
 [<AllowNullLiteral>]
@@ -172,6 +184,9 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     let mutable notebook = false
     let mutable batch = 0
     let transcriptChanged = Event<unit>()
+    // The transcript has not changed since the last save (MarkSaved).
+    let mutable saved = false
+    do transcriptChanged.Publish.Add(fun () -> saved <- false)
     let noticeAdded = Event<Notice>()
 
     let post (f: unit -> unit) =
@@ -379,6 +394,13 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
     /// Notebook mode: a cell runs again in its place (not as a new cell at the end), and the
     /// cells can run to a cell, move and be deleted.
+    /// The transcript has cells with code, and it changed after the last Save as Script or Save
+    /// as Notebook. Clear asks first.
+    member _.HasUnsavedWork = not saved && cells |> Seq.exists (fun c -> not (String.IsNullOrEmpty c.Code))
+
+    /// Save as Script or Save as Notebook wrote the transcript.
+    member _.MarkSaved() = saved <- true
+
     member _.Notebook
         with get () = notebook
         and set (value: bool) =

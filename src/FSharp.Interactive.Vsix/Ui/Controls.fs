@@ -227,6 +227,29 @@ let crisp (moniker: ImageMoniker) (size: float) =
 
 /// Asks before a reset that removes much work (the setting "Ask before a reset removes much
 /// work"). `question` makes the text from what the reset removes. True when the reset can go on.
+/// A Yes/No question. No is the default button: Enter must not remove work by accident.
+let private askYesNo (question: string) =
+    VsShellUtilities.ShowMessageBox(
+        ServiceProvider.GlobalProvider,
+        question,
+        "F# Interactive",
+        Microsoft.VisualStudio.Shell.Interop.OLEMSGICON.OLEMSGICON_QUERY,
+        Microsoft.VisualStudio.Shell.Interop.OLEMSGBUTTON.OLEMSGBUTTON_YESNO,
+        Microsoft.VisualStudio.Shell.Interop.OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_SECOND
+    ) = int VSConstants.MessageBoxResult.IDYES
+
+/// Tells that something failed, for example a file that cannot be written.
+let showError (message: string) =
+    VsShellUtilities.ShowMessageBox(
+        ServiceProvider.GlobalProvider,
+        message,
+        "F# Interactive",
+        Microsoft.VisualStudio.Shell.Interop.OLEMSGICON.OLEMSGICON_CRITICAL,
+        Microsoft.VisualStudio.Shell.Interop.OLEMSGBUTTON.OLEMSGBUTTON_OK,
+        Microsoft.VisualStudio.Shell.Interop.OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST
+    )
+    |> ignore
+
 let private confirmWith (question: int -> float -> string option) (session: SessionManager) =
     if not Settings.current.ConfirmReset then
         true
@@ -235,19 +258,18 @@ let private confirmWith (question: int -> float -> string option) (session: Sess
 
         match question cells milliseconds with
         | None -> true
-        | Some question ->
-            // No is the default button: Enter must not remove the values by accident.
-            VsShellUtilities.ShowMessageBox(
-                ServiceProvider.GlobalProvider,
-                question,
-                "F# Interactive",
-                Microsoft.VisualStudio.Shell.Interop.OLEMSGICON.OLEMSGICON_QUERY,
-                Microsoft.VisualStudio.Shell.Interop.OLEMSGBUTTON.OLEMSGBUTTON_YESNO,
-                Microsoft.VisualStudio.Shell.Interop.OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_SECOND
-            ) = int VSConstants.MessageBoxResult.IDYES
+        | Some question -> askYesNo question
 
 /// Asks before a reset that removes much work. True when the reset can go on.
 let confirmReset session = confirmWith Echo.resetQuestion session
+
+/// Asks before Clear removes cells that no script or notebook has. True when Clear can go on.
+let confirmClear (session: SessionManager) =
+    if not Settings.current.ConfirmReset || not session.HasUnsavedWork then
+        true
+    else
+        let cells = session.Cells |> Seq.filter (fun c -> not (String.IsNullOrEmpty c.Code)) |> Seq.length
+        askYesNo (Echo.clearQuestion cells)
 
 /// Asks before the reset that attaching the debugger needs, when it removes much work.
 let confirmDebugReset session = confirmWith Echo.debugResetQuestion session

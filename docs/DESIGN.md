@@ -94,11 +94,13 @@ To prevent this, the host flushes the output before it replies. It puts the sequ
 
 The session states are `Stopped`, `Starting`, `Ready` and `Busy`. The session starts when the first code is sent. A `generation` counter increments on each start and Reset. The window ignores events from an earlier generation. Each cell gets the next run number. Clear and Reset do not change the numbers, with one exception: when the transcript is empty and no cell ran in the current process, the numbers start at 1 again. So Reset and Clear together, in either order, start a new transcript at `[1]`. Clear alone keeps the numbers, because the process keeps the values of the old cells. When the host process stops, the running cell fails, the queued cells are cancelled, and a notice shows in the transcript. The next code starts a new session.
 
-An `Origin` records the file and the lines of code that come from an editor.
+An `Origin` records the file and the lines of code that come from an editor. `Editor/SourceLinks.fs` keeps a tracking span for each send in the properties of the text buffer. When the buffer changes, it moves the lines of the `Origin` (`Origin.MoveTo`), and the cell view shows the new lines (`Origin.Moved`). Run again in the window uses the same `Origin` object, so its lines follow the file too. The buffer keeps the last 500 links. The origins do not keep the buffer.
+
+Clear asks first when the transcript has cells with code and it changed after the last Save as Script or Save as Notebook (`SessionManager.HasUnsavedWork`). The setting `confirmReset` turns off this question and the Reset question.
 
 ### Transcript
 
-The transcript is a `FlowDocument` in a `FlowDocumentScrollViewer`. `CellView.fs` makes one section for each cell. A section contains the header, the colored code, the console output, an input request, the diagnostics, the exception and the values. `Logic/Terminal.fs` interprets ANSI colors, carriage return and backspace in console output. `Palette.fs` uses the fonts and classification colors of the editor and follows theme changes. A theme change sets the colors of the palette brushes in place, so text that the window already shows changes too. WPF freezes a brush that a template gets through a resource (`fsi.*` in a `ControlTemplate`), and then nothing can change its color. So the `Color` of each palette brush has a binding to a source brush, and a theme change sets the source. WPF cannot freeze a brush that has a binding.
+The transcript is a `FlowDocument` in a `FlowDocumentScrollViewer`. `CellView.fs` makes one section for each cell. A section contains the header, the colored code, the console output, an input request, the diagnostics, the exception and the values. `Logic/Terminal.fs` interprets ANSI colors, carriage return and backspace in console output. A long output shows its last `maxOutputLines` lines, as a terminal does. Each line after the first starts with its line break, so the view can drop its first line with the text up to the first break of a run. When more new lines arrive in one update than the view shows, the view starts again from the last lines and does not make the others. The box for the program's input takes the focus only when the focus is in the window already: code sent from an editor leaves the focus in the editor. `Palette.fs` uses the fonts and classification colors of the editor and follows theme changes. A theme change sets the colors of the palette brushes in place, so text that the window already shows changes too. WPF freezes a brush that a template gets through a resource (`fsi.*` in a `ControlTemplate`), and then nothing can change its color. So the `Color` of each palette brush has a binding to a source brush, and a theme change sets the source. WPF cannot freeze a brush that has a binding.
 
 ### Input editor
 
@@ -125,7 +127,7 @@ A cell that ends raises more than one event, but the panel asks for the values o
 - The chip follows a new run of the same block from the window: a run in place (`CellReplaced`), or a new cell with the same code and the same origin (Run again, or the link after a reset).
 - When the values are not in the session (`Cell.Generation` is not the session generation, or the session closed), the chip is dim and shows "earlier session".
 - A cancelled cell shows "stopped" when it started to run (`Cell.WasStarted`), else "not run". The cell bar uses the same words.
-- The chip is a link only while a transcript has its cell (`Sessions.ofCell`, at each hover and click).
+- The chip is a link only while a transcript has its cell (`Sessions.ofCell`, at each hover and click). It handles the press and the release of the mouse button, so a click does not move the caret. The window then scrolls to the cell and highlights it for a moment (`CellView.Flash`).
 
 ## Takeover of the built-in commands
 
@@ -290,7 +292,7 @@ The completion and the checks of an input box use the session in the properties 
 
 The sessions and their cells live longer than the windows and the editor views. A subscription from a short-lived object to a long-lived source keeps the short-lived object in memory. So each such subscription has an `IDisposable`, and its owner disposes it:
 
-- A cell view in the window: when the cell goes (Clear, delete, a run in place) and when the window closes (`InteractiveControl.Close`).
+- A cell view in the window (to its cell, its output and its `Origin`): when the cell goes (Clear, delete, a run in place) and when the window closes (`InteractiveControl.Close`).
 - An inline result and a cell bar run in an editor: when the result or the run goes, and when the view closes.
 - The settings, the session list and the text buffer: when the editor view closes.
 - The hover buttons of an output: the scroll handler on the transcript viewer is there only while the buttons show.

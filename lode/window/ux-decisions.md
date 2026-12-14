@@ -1,0 +1,20 @@
+# UX decisions of the owner
+
+Decisions about the behavior of the window and the editor parts, with the reasons. Keep them
+when you change the code nearby. [docs/guide/](../../docs/guide/) tells the behavior to users.
+
+- **Clear asks first** when the transcript has cells with code that are not saved (Save as Script
+  or Save as Notebook). Reason: Clear removes the cells, and they do not come back. In Notebook
+  mode the transcript is the notebook. Reset asked first already; Clear did not.
+- **The box for the program's input does not take the focus from an editor.** Code that reads
+  `Console.ReadLine` and comes from an editor leaves the focus in the editor; you click the box to
+  type. Code from the input box gives the focus to the box, because you work in the window then.
+  Reason: a send from an editor must not move the focus.
+- **Source links follow edits** while the file is open. Reason: after an edit above the code, the
+  link `Demo.fsx:5–7` went to the wrong lines.
+- **A long output shows its last lines**, as a terminal does. Reason: a long run shows its progress
+  in the newest lines.
+- **An inline result whose cell is gone stays** as text, without the link. Reason: its text still
+  tells what the code gave.
+- **Esc in the input box clears it.** Ctrl+Z gives the text back (the owner checked this), so Esc
+  asks nothing.
