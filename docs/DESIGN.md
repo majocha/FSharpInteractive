@@ -98,7 +98,7 @@ An `Origin` records the file and the lines of code that come from an editor.
 
 ### Transcript
 
-The transcript is a `FlowDocument` in a `FlowDocumentScrollViewer`. `CellView.fs` makes one section for each cell. A section contains the header, the colored code, the console output, an input request, the diagnostics, the exception and the values. `Logic/Terminal.fs` interprets ANSI colors, carriage return and backspace in console output. `Palette.fs` uses the fonts and classification colors of the editor and follows theme changes.
+The transcript is a `FlowDocument` in a `FlowDocumentScrollViewer`. `CellView.fs` makes one section for each cell. A section contains the header, the colored code, the console output, an input request, the diagnostics, the exception and the values. `Logic/Terminal.fs` interprets ANSI colors, carriage return and backspace in console output. `Palette.fs` uses the fonts and classification colors of the editor and follows theme changes. A theme change sets the colors of the palette brushes in place, so text that the window already shows changes too. WPF freezes a brush that a template gets through a resource (`fsi.*` in a `ControlTemplate`), and then nothing can change its color. So the `Color` of each palette brush has a binding to a source brush, and a theme change sets the source. WPF cannot freeze a brush that has a binding.
 
 ### Input editor
 
@@ -106,7 +106,7 @@ The input box (`Ui/InputEditor.fs`) is a real VS text view. It has its own conte
 
 - `InputClassifier`: colors from a small lexer (`Logic/Lexer.fs`) mapped to the standard classifications.
 - `InputSmartIndent`: indentation from `Logic/Submission.fs`.
-- Completion and Quick Info (`Editor/Completion.fs`): the session's own compiler answers. Thus it knows all declarations, references and `open`s of the session.
+- Completion and Quick Info (`Editor/Completion.fs`): the session's own compiler answers. Thus it knows all declarations, references and `open`s of the session. The host answers on one language service thread, in order. A request that the editor cancelled before its turn does not run (the host methods take the `CancellationToken` of StreamJsonRpc).
 - History (`Logic/History.fs`, 500 entries): Up and Down at the first or last line. Up with typed text finds older inputs that start with that text.
 
 By default (as in notebooks), Enter adds a line and Shift+Enter runs. Enter also runs when the code before the caret ends with `;;` and only white space follows (`Submission.endsWithRun`). With the setting "Enter runs complete input", Enter runs the input when `Logic/Submission.fs` finds it complete, and Shift+Enter adds a line. Ctrl+Enter always runs. The window uses the command UI context of the text editor, so the editor key bindings apply.
@@ -192,8 +192,8 @@ The settings use Unified Settings. `registration.json` declares them in the cate
 
 Logs:
 
-- `%LOCALAPPDATA%\FSharpInteractive\vsix.log`: the package. It records the host command line, state changes, settings, attach and breakpoint events, and exceptions. The file starts again when it is larger than 2 MB.
-- `%LOCALAPPDATA%\FSharpInteractive\host.log`: the host. The environment variable `FSHARP_INTERACTIVE_LOG` can set a different path.
+- `%LOCALAPPDATA%\FSharpInteractive\vsix.log`: the package. It records the host command line, state changes (not the change from Ready to Busy and back that each cell makes), settings, attach and breakpoint events, and exceptions. The file starts again when it is larger than 2 MB.
+- `%LOCALAPPDATA%\FSharpInteractive\host.log`: the host. The environment variable `FSHARP_INTERACTIVE_LOG` can set a different path. All host processes write to the file. The file starts again when it is larger than 1 MB.
 
 ## Testing
 

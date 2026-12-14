@@ -1,10 +1,12 @@
 /// Colors and fonts of the transcript. Code looks as it does in the editor: the same font, the same
-/// classification colors, the same background. The brushes are not frozen; a theme change updates
-/// them in place, so text already shown follows it.
+/// classification colors, the same background. A theme change updates the brushes in place, so
+/// text already shown follows it.
 module FSharp.Interactive.Ui.Palette
 
 open System
+open System.Collections.Generic
 open System.Windows
+open System.Windows.Data
 open System.Windows.Media
 
 open Microsoft.VisualStudio.Text.Classification
@@ -13,27 +15,43 @@ open FSharp.Interactive.Logic
 
 let private brush (color: Color) = SolidColorBrush(color)
 
+// The source of each palette brush.
+let private sources = Dictionary<SolidColorBrush, SolidColorBrush>()
+
+/// A palette brush: one that a theme change updates. WPF freezes a brush that a template gets
+/// through a resource (fsi.* in a ControlTemplate), and then a theme change cannot set its color.
+/// A brush whose Color has a binding cannot be frozen: its color comes from a source brush, and
+/// `setColor` changes the source.
+let private live (color: Color) =
+    let source = SolidColorBrush(color)
+    let b = SolidColorBrush(color)
+    BindingOperations.SetBinding(b, SolidColorBrush.ColorProperty, Binding("Color", Source = source, Mode = BindingMode.OneWay)) |> ignore
+    sources[b] <- source
+    b
+
+let private setColor (b: SolidColorBrush) (color: Color) = sources[b].Color <- color
+
 let private rgb (value: int) =
     Color.FromRgb(byte ((value >>> 16) &&& 255), byte ((value >>> 8) &&& 255), byte (value &&& 255))
 
-let Background = brush Colors.White
-let Foreground = brush Colors.Black
-let Keyword = brush Colors.Blue
-let String = brush Colors.Brown
-let Comment = brush Colors.Green
-let Number = brush Colors.Black
-let Operator = brush Colors.Black
-let Preprocessor = brush Colors.Gray
-let TypeName = brush Colors.Teal
-let Dim = brush Colors.Gray
-let Error = brush Colors.Red
-let Warning = brush Colors.DarkOrange
-let Success = brush Colors.Green
-let Accent = brush Colors.RoyalBlue
-let CellBorder = brush Colors.LightGray
-let HeaderBackground = brush Colors.WhiteSmoke
-let ChipBackground = brush Colors.Gainsboro
-let CodeBackground = brush Colors.WhiteSmoke
+let Background = live Colors.White
+let Foreground = live Colors.Black
+let Keyword = live Colors.Blue
+let String = live Colors.Brown
+let Comment = live Colors.Green
+let Number = live Colors.Black
+let Operator = live Colors.Black
+let Preprocessor = live Colors.Gray
+let TypeName = live Colors.Teal
+let Dim = live Colors.Gray
+let Error = live Colors.Red
+let Warning = live Colors.DarkOrange
+let Success = live Colors.Green
+let Accent = live Colors.RoyalBlue
+let CellBorder = live Colors.LightGray
+let HeaderBackground = live Colors.WhiteSmoke
+let ChipBackground = live Colors.Gainsboro
+let CodeBackground = live Colors.WhiteSmoke
 
 let mutable CodeFont = FontFamily "Cascadia Mono, Consolas"
 let mutable CodeSize = 13.0
@@ -84,24 +102,24 @@ let update (formatMap: IClassificationFormatMap) (editorFormatMap: IEditorFormat
                 | t -> Some(colorOf (formatMap.GetTextProperties t).ForegroundBrush fallback))
             |> Option.defaultValue fallback
 
-        Background.Color <- background
-        Foreground.Color <- foreground
-        Keyword.Color <- classified [ "keyword" ] (if IsDark then rgb 0x569CD6 else rgb 0x0000FF)
-        String.Color <- classified [ "string" ] (if IsDark then rgb 0xD69D85 else rgb 0xA31515)
-        Comment.Color <- classified [ "comment" ] (if IsDark then rgb 0x57A64A else rgb 0x008000)
-        Number.Color <- classified [ "number" ] foreground
-        Operator.Color <- classified [ "operator" ] foreground
-        Preprocessor.Color <- classified [ "preprocessor keyword" ] (if IsDark then rgb 0x9B9B9B else rgb 0x808080)
-        TypeName.Color <- classified [ "class name"; "type" ] (if IsDark then rgb 0x4EC9B0 else rgb 0x2B91AF)
-        Dim.Color <- blend foreground background 0.45
-        Error.Color <- (if IsDark then rgb 0xF48771 else rgb 0xC72E0F)
-        Warning.Color <- (if IsDark then rgb 0xCCA700 else rgb 0x9A6700)
-        Success.Color <- (if IsDark then rgb 0x89D185 else rgb 0x388A34)
-        Accent.Color <- (if IsDark then rgb 0x4FC1FF else rgb 0x0066BF)
-        CellBorder.Color <- blend background foreground 0.12
-        HeaderBackground.Color <- blend background foreground 0.04
-        CodeBackground.Color <- blend background foreground 0.035
-        ChipBackground.Color <- blend background foreground 0.10
+        setColor Background background
+        setColor Foreground foreground
+        setColor Keyword (classified [ "keyword" ] (if IsDark then rgb 0x569CD6 else rgb 0x0000FF))
+        setColor String (classified [ "string" ] (if IsDark then rgb 0xD69D85 else rgb 0xA31515))
+        setColor Comment (classified [ "comment" ] (if IsDark then rgb 0x57A64A else rgb 0x008000))
+        setColor Number (classified [ "number" ] foreground)
+        setColor Operator (classified [ "operator" ] foreground)
+        setColor Preprocessor (classified [ "preprocessor keyword" ] (if IsDark then rgb 0x9B9B9B else rgb 0x808080))
+        setColor TypeName (classified [ "class name"; "type" ] (if IsDark then rgb 0x4EC9B0 else rgb 0x2B91AF))
+        setColor Dim (blend foreground background 0.45)
+        setColor Error ((if IsDark then rgb 0xF48771 else rgb 0xC72E0F))
+        setColor Warning ((if IsDark then rgb 0xCCA700 else rgb 0x9A6700))
+        setColor Success ((if IsDark then rgb 0x89D185 else rgb 0x388A34))
+        setColor Accent ((if IsDark then rgb 0x4FC1FF else rgb 0x0066BF))
+        setColor CellBorder (blend background foreground 0.12)
+        setColor HeaderBackground (blend background foreground 0.04)
+        setColor CodeBackground (blend background foreground 0.035)
+        setColor ChipBackground (blend background foreground 0.10)
         changed.Trigger()
     with e ->
         FSharp.Interactive.Log.exn "palette" e

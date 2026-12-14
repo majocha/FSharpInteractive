@@ -151,7 +151,7 @@ type InteractiveToolWindow() as this =
                 | _ -> null
 
             let shown (fShow: int) =
-                Log.write $"window {(if isNull session then -1 else session.Id)}: show {fShow}"
+                let wasOpen = isOpen
 
                 if fShow = int __FRAMESHOW2.FRAMESHOW_BeforeWinHidden then closing <- true
                 elif fShow = int __FRAMESHOW.FRAMESHOW_Hidden && closing then isOpen <- false
@@ -159,6 +159,11 @@ type InteractiveToolWindow() as this =
                 elif fShow = int __FRAMESHOW.FRAMESHOW_WinShown then
                     isOpen <- true
                     closing <- false
+
+                // VS raises many frame events (each tab change raises two): only a change of the
+                // open state goes to the log.
+                if isOpen <> wasOpen || fShow = int __FRAMESHOW.FRAMESHOW_DestroyMultInst then
+                    Log.write $"window {(if isNull session then -1 else session.Id)}: show {fShow}, open {isOpen}"
 
                 // The user closed the window of a session other than the first: the session ends.
                 if fShow = int __FRAMESHOW.FRAMESHOW_DestroyMultInst && not ToolWindowIds.shuttingDown

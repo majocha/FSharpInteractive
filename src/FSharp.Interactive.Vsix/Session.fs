@@ -172,8 +172,13 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         ui.Post((fun _ -> try f () with e -> Log.exn "session" e), null)
 
     let setState s =
+        // Each cell goes from Ready to Busy and back: only the other changes go to the log.
+        match state, s with
+        | Ready, Busy
+        | Busy, Ready -> ()
+        | _ -> Log.write ("state " + string s)
+
         state <- s
-        Log.write ("state " + string s)
         stateChanged.Trigger s
 
     let notice kind text detail = noticeAdded.Trigger { Kind = kind; Text = text; Detail = detail; Link = None }

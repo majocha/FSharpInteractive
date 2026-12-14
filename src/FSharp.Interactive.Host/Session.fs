@@ -347,14 +347,20 @@ type private Worker(name: string, apartment: ApartmentState, stackSize: int) =
 
         thread.Start()
 
-    member _.Run(f: unit -> 'T) : Task<'T> =
+    /// Runs f after the jobs before it. A job whose token is cancelled when its turn comes does
+    /// not run: the window asked for something else in the meantime.
+    member _.Run(f: unit -> 'T, ?token: CancellationToken) : Task<'T> =
+        let token = defaultArg token CancellationToken.None
         let completion = TaskCompletionSource<'T>(TaskCreationOptions.RunContinuationsAsynchronously)
 
         jobs.Enqueue(fun () ->
-            try
-                completion.TrySetResult(f ()) |> ignore
-            with e ->
-                completion.TrySetException(stripReflection e) |> ignore)
+            if token.IsCancellationRequested then
+                completion.TrySetCanceled token |> ignore
+            else
+                try
+                    completion.TrySetResult(f ()) |> ignore
+                with e ->
+                    completion.TrySetException(stripReflection e) |> ignore)
 
         added.Set() |> ignore
 
@@ -507,11 +513,15 @@ type HostSession(arguments: string[], output: OutputChannel) =
         }
         |> ignore
 
-    /// Runs on the language service thread once the session exists.
-    let onService (f: unit -> 'T) =
-        service.Run(fun () ->
-            ready.Wait()
-            f ())
+    /// Runs on the language service thread once the session exists, unless the token is
+    /// cancelled before the job starts.
+    let onService (token: CancellationToken option) (f: unit -> 'T) =
+        service.Run(
+            (fun () ->
+                ready.Wait()
+                f ()),
+            defaultArg token CancellationToken.None
+        )
 
     let samePath (a: string) (b: string) =
         String.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)
@@ -685,8 +695,8 @@ type HostSession(arguments: string[], output: OutputChannel) =
 
                 { interrupted = true })
 
-    member _.Complete(position: TextPosition) : Task<CompletionList> =
-        onService (fun () ->
+    member _.Complete(position: TextPosition, ?token: CancellationToken) : Task<CompletionList> =
+        onService token (fun () ->
             let lineText = lineAt position.code position.line
             let before = lineText.Substring(0, min position.column lineText.Length)
 
@@ -724,8 +734,8 @@ type HostSession(arguments: string[], output: OutputChannel) =
                 let known = HashSet(items |> Seq.map _.label)
                 { listId = nextListId; items = Array.append items (keywords |> Array.filter (fun k -> not (known.Contains k.label))) })
 
-    member _.CompletionDetail(request: CompletionDetailRequest) : Task<QuickInfoResult> =
-        onService (fun () ->
+    member _.CompletionDetail(request: CompletionDetailRequest, ?token: CancellationToken) : Task<QuickInfoResult> =
+        onService token (fun () ->
             let tip signature documentation =
                 { signature = signature; documentation = documentation; startColumn = 0; endColumn = 0 }
 
@@ -745,8 +755,8 @@ type HostSession(arguments: string[], output: OutputChannel) =
                 else
                     tip "" "")
 
-    member _.QuickInfo(position: TextPosition) : Task<QuickInfoResult> =
-        onService (fun () ->
+    member _.QuickInfo(position: TextPosition, ?token: CancellationToken) : Task<QuickInfoResult> =
+        onService token (fun () ->
             let lineText = lineAt position.code position.line
 
             match QuickParse.GetCompleteIdentifierIsland false lineText position.column with
@@ -773,8 +783,8 @@ type HostSession(arguments: string[], output: OutputChannel) =
                         endColumn = endColumn
                     })
 
-    member _.Check(code: string) : Task<Diagnostic[]> =
-        onService (fun () ->
+    member _.Check(code: string, ?token: CancellationToken) : Task<Diagnostic[]> =
+        onService token (fun () ->
             let parse, check, _ = session.ParseAndCheckInteraction(normalize code)
             diagnostics (Seq.append parse.Diagnostics check.Diagnostics))
 

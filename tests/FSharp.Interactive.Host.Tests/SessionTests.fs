@@ -95,6 +95,16 @@ type SessionTests(fixture: SessionFixture) =
         Assert.False(String.IsNullOrWhiteSpace detail.documentation, "no documentation for List.map")
 
     [<Fact>]
+    member _.``a language service request that is cancelled before it starts does not run``() =
+        use cancelled = new CancellationTokenSource()
+        cancelled.Cancel()
+        let check = s.CheckWith("let x: int = \"text\"", cancelled.Token)
+        Assert.Throws<Tasks.TaskCanceledException>(fun () -> wait check |> ignore) |> ignore
+        // The next request runs.
+        let diagnostics = wait (s.Check "let x: int = \"text\"")
+        Assert.NotEmpty diagnostics
+
+    [<Fact>]
     member _.``quick info``() =
         let info = wait (s.QuickInfo { code = "List.map id [1]"; line = 0; column = 6 })
         Assert.Contains("map", info.signature)

@@ -3,6 +3,7 @@ module FSharp.Interactive.Host.Server
 
 open System
 open System.IO.Pipes
+open System.Threading
 open System.Threading.Tasks
 
 open StreamJsonRpc
@@ -11,7 +12,8 @@ open FSharp.Interactive.Protocol
 open FSharp.Interactive.Host.ConsoleCapture
 open FSharp.Interactive.Host.Session
 
-/// The methods the window can call. Public, because StreamJsonRpc invokes them by reflection.
+/// The methods the window can call. Public, because StreamJsonRpc invokes them by reflection. A
+/// CancellationToken parameter is cancelled when the window cancels its request.
 [<Sealed>]
 type RpcTarget internal (session: HostSession, shutdown: TaskCompletionSource<unit>) =
 
@@ -30,16 +32,17 @@ type RpcTarget internal (session: HostSession, shutdown: TaskCompletionSource<un
             FSharp.Compiler.Interactive.Settings.fsi.PrintWidth <- width
 
     [<JsonRpcMethod(Methods.Complete, UseSingleObjectParameterDeserialization = true)>]
-    member _.Complete(position: TextPosition) = session.Complete position
+    member _.Complete(position: TextPosition, token: CancellationToken) = session.Complete(position, token)
 
     [<JsonRpcMethod(Methods.CompletionDetail, UseSingleObjectParameterDeserialization = true)>]
-    member _.CompletionDetail(request: CompletionDetailRequest) = session.CompletionDetail request
+    member _.CompletionDetail(request: CompletionDetailRequest, token: CancellationToken) =
+        session.CompletionDetail(request, token)
 
     [<JsonRpcMethod(Methods.QuickInfo, UseSingleObjectParameterDeserialization = true)>]
-    member _.QuickInfo(position: TextPosition) = session.QuickInfo position
+    member _.QuickInfo(position: TextPosition, token: CancellationToken) = session.QuickInfo(position, token)
 
     [<JsonRpcMethod(Methods.Check, UseSingleObjectParameterDeserialization = true)>]
-    member _.Check(position: TextPosition) = session.Check position.code
+    member _.Check(position: TextPosition, token: CancellationToken) = session.Check(position.code, token)
 
     [<JsonRpcMethod(Methods.Expand, UseSingleObjectParameterDeserialization = true)>]
     member _.Expand(request: HandleRequest) = session.Expand request.handle
