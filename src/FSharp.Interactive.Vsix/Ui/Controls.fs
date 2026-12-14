@@ -311,13 +311,14 @@ let confirmReset (session: SessionManager) =
         match Echo.resetQuestion cells milliseconds with
         | None -> true
         | Some question ->
+            // No is the default button: Enter must not remove the values by accident.
             VsShellUtilities.ShowMessageBox(
                 ServiceProvider.GlobalProvider,
                 question,
                 "F# Interactive",
                 Microsoft.VisualStudio.Shell.Interop.OLEMSGICON.OLEMSGICON_QUERY,
                 Microsoft.VisualStudio.Shell.Interop.OLEMSGBUTTON.OLEMSGBUTTON_YESNO,
-                Microsoft.VisualStudio.Shell.Interop.OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST
+                Microsoft.VisualStudio.Shell.Interop.OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_SECOND
             ) = int VSConstants.MessageBoxResult.IDYES
 
 let text (value: string) (brush: Brush) =
