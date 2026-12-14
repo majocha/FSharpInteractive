@@ -360,4 +360,10 @@ MigrationBackup/
 .ionide/
 
 # Fody - auto-generated XML schema
-FodyWeavers.xsdsite/
+FodyWeavers.xsd
+
+# MkDocs output (mkdocs build)
+site/
+
+# Lode: notes of one session and handovers (lode/lode-map.md)
+lode/tmp/

@@ -1,0 +1,28 @@
+# Terminology
+
+- window - the F# Interactive (Modern) tool window in Visual Studio. One window for each session.
+- host - the process `FSharp.Interactive.Host` that runs the F# code, on .NET 10.
+- session - one host process and its transcript. `SessionManager` in the package, `HostSession` in the host.
+- generation - a counter of a session that increments at each start and Reset. The window ignores events of an old generation.
+- cell - one submission and its output, result and values (`Cell` in `Session.fs`).
+- run number - the `[N]` of a cell.
+- transcript - the list of cells in the window. Saved to `transcript.json` or `transcript-N.json`.
+- input box - the VS editor at the bottom of the window, for code (`Ui/InputEditor.fs`).
+- box for the program's input - the text box in a cell when the program reads `Console.In` ("The program reads input:").
+- find box - the text box of the find bar above the transcript.
+- Values panel - the tree of the session values (`Ui/ValueTree.fs`).
+- handle - an integer that identifies a value in the host registry, for expand and table requests.
+- echo - the text that F# Interactive prints for declarations (`val x: int = 1`). It is not console output.
+- origin - the file and lines that a cell came from (`Origin`).
+- inline result - the chip at the end of a sent block in an F# editor.
+- script cell - a part of an `.fsx` file that starts with `// %%`.
+- cell bar - the bar after each `// %%` line in the editor (`Editor/CellBar.fs`).
+- Notebook mode - a transcript mode where a cell runs again in its own place.
+- run in place - run a cell again in Notebook mode. The new cell replaces the old one.
+- stale - a cell that ran before a cell above it ran.
+- spare process - a host that starts before it is necessary, so Reset is fast ("Fast Reset").
+- Load into F# Interactive - load the build of a project and its packages into the session.
+- replace built-in - the setting that sends the built-in F# Interactive commands to this extension.
+- Exp instance - Visual Studio started with `/RootSuffix Exp`. The extension is deployed there for checks.
+- demo - the Exp instance with `tests\Scripts\Demo.fsx` open ([runbook.md](runbook.md)).
+- data folder - `%LOCALAPPDATA%\FSharpInteractive`, with a subfolder for each root suffix.

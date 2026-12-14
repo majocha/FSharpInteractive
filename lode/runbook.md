@@ -1,0 +1,66 @@
+# Runbook
+
+The commands that the owner uses again and again. When the owner says "as usual", look here first.
+Run each command from the repository root.
+
+## Start the demo
+
+"Start the demo" means: open the Exp instance of Visual Studio with `tests\Scripts\Demo.fsx`.
+
+1. If the code changed since the last deploy, close the Exp instance and deploy (see below).
+2. Make sure that no Exp instance runs. The owner can already have one open.
+3. Start devenv with the root suffix `Exp` and the demo script:
+
+```powershell
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$instance = @(& $vswhere -latest -prerelease -products '*' -version '18.0' -format json | ConvertFrom-Json)[0]
+$devenv = Join-Path $instance.installationPath 'Common7\IDE\devenv.exe'
+$running = Get-CimInstance Win32_Process -Filter "Name='devenv.exe'" | Where-Object { $_.CommandLine -match '(?i)/rootsuffix\s+"?Exp' }
+if ($running) { "Exp already runs: $($running.ProcessId)" }
+else { Start-Process $devenv -ArgumentList @('/RootSuffix', 'Exp', "`"$(Resolve-Path tests\Scripts\Demo.fsx)`"") }
+```
+
+The other scripts in `tests\Scripts` show one feature each, for example `Cells.fsx`,
+`Pictures.fsx`, `WinForms.fsx` and `JustMyCode.fsx`.
+
+## Build and test
+
+```powershell
+dotnet test tests\FSharp.Interactive.Host.Tests
+dotnet test tests\FSharp.Interactive.Logic.Tests
+dotnet build src\FSharp.Interactive.Vsix -c Debug --nologo -v minimal
+```
+
+- The VSIX build also builds the host and copies it into the VSIX.
+- The Logic tests cover `src\FSharp.Interactive.Vsix\Logic\*.fs`. These files have no VS
+  references, so the tests run without Visual Studio.
+- No unit test covers the WPF window (`Ui\*.fs`). Check a change of the window in the Exp instance.
+
+## Deploy to the Exp instance
+
+```powershell
+powershell -File eng\Deploy-Experimental.ps1
+```
+
+The script stops with an error when the Exp instance runs. Ask the owner before you close their
+Exp instance, because the instance can contain their work.
+
+## Check the window without the owner
+
+- `eng\Probe-Interactive.ps1` drives the window through DTE and saves screenshots to
+  `artifacts\screenshots`. Run it with Windows PowerShell 5.1. [DESIGN.md](../docs/DESIGN.md)
+  (section "Testing") lists the steps.
+- `eng\Smoke-Test.ps1 -Deploy` runs about 40 checks. It uses the real mouse and keyboard for about
+  three minutes, and it restarts the Exp instance. Ask the owner before you run it.
+
+## Logs
+
+- `%LOCALAPPDATA%\FSharpInteractive\vsix.log`: the package.
+- `%LOCALAPPDATA%\FSharpInteractive\host.log`: the host processes.
+- The Exp instance keeps its transcripts and history in `%LOCALAPPDATA%\FSharpInteractive\Exp`.
+
+## Web site and release
+
+- The site builds from `docs\` with MkDocs (`mkdocs serve` to try it). A broken link stops the CI
+  build of the site.
+- A release is the Release workflow in the GitHub Actions tab. The owner starts it.

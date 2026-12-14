@@ -1135,9 +1135,11 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                         finder.Redraw())
                 | _ -> ())
 
-        // Typing in the transcript types in the input box.
+        // Typing in the transcript types in the input box. A text box in the transcript (the box
+        // for the program's input) keeps its own typing.
         viewer.PreviewTextInput.Add(fun e ->
-            if not (String.IsNullOrEmpty e.Text) && not (Char.IsControl e.Text[0]) then
+            if not (e.OriginalSource :? TextBoxBase)
+               && not (String.IsNullOrEmpty e.Text) && not (Char.IsControl e.Text[0]) then
                 e.Handled <- true
                 input.Insert e.Text)
 
@@ -1246,8 +1248,16 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     member _.Input = input
     member _.Viewer = viewer
 
-    /// The keyboard focus is in the transcript (not in the input box).
-    member _.TranscriptHasFocus = viewer.IsKeyboardFocusWithin
+    /// The keyboard focus is in the transcript (not in the input box, and not in a cell's box for
+    /// the program's input).
+    member _.TranscriptHasFocus = viewer.IsKeyboardFocusWithin && not (views.Values |> Seq.exists _.InputHasFocus)
+
+    /// The keyboard focus is in a cell's box for the program's input.
+    member _.ProgramInputHasFocus = views.Values |> Seq.exists _.InputHasFocus
+
+    /// Enter or Esc in a cell's box for the program's input.
+    member _.ProgramInputKey(key: Key) =
+        views.Values |> Seq.tryFind _.InputHasFocus |> Option.iter (fun v -> v.InputKey key)
 
     /// Tab, Shift+Tab or Esc in the transcript (they come as editor commands: ToolWindow): the
     /// buttons of the cells. True when the key moved the focus.

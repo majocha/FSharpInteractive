@@ -397,6 +397,19 @@ type CellView(cell: Cell, services: Services) =
                         outputParagraph.Inlines.Add run
                         outputTail.Add run
 
+    /// Enter sends the line in the box for the program's input, Esc sends end of input. True
+    /// when the key did something.
+    let inputKey (key: Key) =
+        match key with
+        | _ when isNull inputBox -> false
+        | Key.Enter ->
+            services.ProvideInput cell inputBox.Text
+            true
+        | Key.Escape ->
+            services.ProvideInput cell null
+            true
+        | _ -> false
+
     let renderInput () =
         match cell.Input with
         | null ->
@@ -412,15 +425,7 @@ type CellView(cell: Cell, services: Services) =
             let box = TextBox(Style = Controls.style services.StyleOwner "InputBox", FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize, MinWidth = 200.0)
             box.ToolTip <- "Enter sends the line. Esc sends end of input."
 
-            box.PreviewKeyDown.Add(fun e ->
-                match e.Key with
-                | Key.Enter ->
-                    e.Handled <- true
-                    services.ProvideInput cell box.Text
-                | Key.Escape ->
-                    e.Handled <- true
-                    services.ProvideInput cell null
-                | _ -> ())
+            box.PreviewKeyDown.Add(fun e -> if inputKey e.Key then e.Handled <- true)
 
             panel.Children.Add label |> ignore
             panel.Children.Add box |> ignore
@@ -849,3 +854,10 @@ type CellView(cell: Cell, services: Services) =
     member _.FocusInput() =
         if not (isNull inputBox) then
             inputBox.Focus() |> ignore
+
+    /// The box for the program's input has the keyboard focus.
+    member _.InputHasFocus = not (isNull inputBox) && inputBox.IsKeyboardFocusWithin
+
+    /// Enter or Esc in the box for the program's input. They can come as editor commands, not as
+    /// keys: ToolWindow.
+    member _.InputKey(key: Key) = inputKey key |> ignore

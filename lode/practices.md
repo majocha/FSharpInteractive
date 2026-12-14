@@ -1,0 +1,43 @@
+# Practices
+
+## Writing
+
+- Write documentation, code comments and commit messages in Simplified Technical English (ASD-STE100).
+  The owner's style: short sentences, one term for each concept, present tense.
+- A comment tells why the code exists or which rule it keeps. It does not tell what the code does.
+- Each source file starts with a `///` comment that tells its purpose.
+
+## Commits
+
+- The owner works on `main`. Commit only when the owner asks.
+- A commit message has a summary line. Then a list of `- ` items tells what is true now, with the
+  reason when it is not clear. See `git log` for examples.
+- Do not add a `Co-Authored-By` line or other AI attribution.
+- Do not commit files from `lode/tmp/`, screenshots or reports.
+
+## Code
+
+- Put logic that needs no VS or WPF in `src/FSharp.Interactive.Vsix/Logic/`. Add each new Logic file
+  to the `.fsproj` of the package and of `tests/FSharp.Interactive.Logic.Tests`, and write tests
+  for it.
+- Prefer a match, an active pattern, recursion or a `Seq` function to a mutable loop with flags.
+- Code that runs for each key press or each cell (the lexer, the transcript) allocates only its result.
+- A subscription from a short-lived object to a long-lived source returns an `IDisposable`. Its
+  owner disposes it ([DESIGN.md](../docs/DESIGN.md), "Subscriptions and lifetimes").
+- The handlers of a finished cell run in `try`/`with`. A handler that throws must not keep the session busy.
+- In the host, user code that the window starts (expand, table, chart, variables) runs on its own
+  thread with a time limit.
+- The WPF styles are XAML strings in `Ui/Controls.fs`, parsed at run time. F# has no XAML compiler.
+
+## Checks
+
+- Run the two test projects after a change of the host or of `Logic/`.
+- Build the VSIX after a change of the package.
+- No unit test covers the window. After a change of `Ui/`, deploy to the Exp instance and check it,
+  or ask the owner to check it. Tell the owner what you did not check.
+
+## Documentation
+
+- A change that users see: update `README.md` and the page in `docs/guide/`.
+- A change of how the extension works: update `docs/DESIGN.md`.
+- Knowledge for the next agent session: update `lode/`.

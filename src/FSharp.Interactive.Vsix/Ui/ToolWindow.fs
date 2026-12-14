@@ -71,6 +71,8 @@ type internal WindowCommand =
     | CloseFind
     /// Tab, Shift+Tab and Esc in the transcript.
     | TranscriptKey of key: Key * shift: bool
+    /// Enter and Esc in a cell's box for the program's input.
+    | ProgramInputKey of key: Key
     | CopyTranscript
     | SelectAllTranscript
 
@@ -232,8 +234,8 @@ type InteractiveToolWindow() as this =
     /// - Find in the transcript: Ctrl+F (also in the input box), F3 and Shift+F3.
     /// - Tab, Shift+Tab and Esc in the transcript go through the buttons of the cells. Without
     ///   this, Visual Studio gives them to the input box, as editor commands.
-    /// - In the find box, Enter and Esc come as editor commands, because the window has the
-    ///   editor's keys.
+    /// - In the find box and in a cell's box for the program's input, Enter and Esc come as
+    ///   editor commands, because the window has the editor's keys.
     /// - Copy and Select All in the transcript, when the input box does not have the focus.
     member private this.Command(group: Guid, id: uint32) =
         if isNull control then
@@ -252,6 +254,8 @@ type InteractiveToolWindow() as this =
             | Std2K VSConstants.VSStd2KCmdID.RETURN when control.FindHasFocus ->
                 Some(WindowCommand.FindNext(not (Keyboard.Modifiers.HasFlag ModifierKeys.Shift)))
             | Std2K VSConstants.VSStd2KCmdID.CANCEL when control.FindHasFocus -> Some WindowCommand.CloseFind
+            | Std2K VSConstants.VSStd2KCmdID.RETURN when control.ProgramInputHasFocus -> Some(WindowCommand.ProgramInputKey Key.Enter)
+            | Std2K VSConstants.VSStd2KCmdID.CANCEL when control.ProgramInputHasFocus -> Some(WindowCommand.ProgramInputKey Key.Escape)
             | Std97 VSConstants.VSStd97CmdID.Copy when inTranscript && isNull this.InputTarget -> Some WindowCommand.CopyTranscript
             | Std97 VSConstants.VSStd97CmdID.SelectAll when inTranscript && isNull this.InputTarget ->
                 Some WindowCommand.SelectAllTranscript
@@ -284,6 +288,7 @@ type InteractiveToolWindow() as this =
                     // After the last button, Tab goes to the input box.
                     if not (control.TranscriptKey(key, shift)) && key = Key.Tab && not shift then
                         control.FocusInput()
+                | WindowCommand.ProgramInputKey key -> control.ProgramInputKey key
                 | WindowCommand.CopyTranscript -> ApplicationCommands.Copy.Execute(null, control.Viewer)
                 | WindowCommand.SelectAllTranscript -> ApplicationCommands.SelectAll.Execute(null, control.Viewer)
 
