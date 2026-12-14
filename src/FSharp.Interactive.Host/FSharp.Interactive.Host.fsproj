@@ -26,6 +26,8 @@
     <Compile Include="..\Shared\Protocol.fs" Link="Shared\Protocol.fs" />
     <Compile Include="Log.fs" />
     <Compile Include="ConsoleCapture.fs" />
+    <Compile Include="TextBuilding.fs" />
+    <Compile Include="TypePatterns.fs" />
     <Compile Include="TypeNames.fs" />
     <Compile Include="Values.fs" />
     <Compile Include="Desktop.fs" />

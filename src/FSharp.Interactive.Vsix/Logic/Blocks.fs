@@ -39,40 +39,34 @@ let find (lines: string[]) (caretLine: int) : (int * int) option =
         None
     else
         // Up to the line that starts the block.
-        let mutable first = caretLine
-
-        while first > 0 && not (isStart lines[first]) do
-            first <- first - 1
+        let rec up i =
+            if i > 0 && not (isStart lines[i]) then up (i - 1) else i
 
         // A declaration's attributes and comments start the block above it.
-        while first > 0 && not (isBlank lines[first - 1]) && isStart lines[first - 1] && isPrefix lines[first - 1] do
-            first <- first - 1
-
-        // Down to the line before the next block starts.
-        let mutable hasBody = not (isPrefix lines[first])
-        let mutable last = first
-        let mutable i = first + 1
-        let mutable stop = false
-
-        while not stop && i < lines.Length do
-            let line = lines[i]
-
-            if isBlank line then
-                i <- i + 1
-            elif isStart line && hasBody then
-                stop <- true
+        let rec prefixes i =
+            if i > 0 && not (isBlank lines[i - 1]) && isStart lines[i - 1] && isPrefix lines[i - 1] then
+                prefixes (i - 1)
             else
-                if not (isPrefix line) || not (isStart line) then hasBody <- true
-                last <- i
-                i <- i + 1
+                i
 
-        Some(first, last)
+        // Down to the line before the next block starts. A block that has only attributes and
+        // comments so far takes the next declaration as its body.
+        let rec down i last hasBody =
+            if i >= lines.Length then
+                last
+            else
+                let line = lines[i]
+
+                if isBlank line then down (i + 1) last hasBody
+                elif isStart line && hasBody then last
+                else down (i + 1) i (hasBody || not (isPrefix line) || not (isStart line))
+
+        let first = prefixes (up caretLine)
+        Some(first, down (first + 1) first (not (isPrefix lines[first])))
 
 /// The next line after `line` that is not empty, or `line` + 1 at the end of the text.
 let nextCodeLine (lines: string[]) (line: int) =
-    let mutable i = line + 1
+    let rec skip i =
+        if i < lines.Length && isBlank lines[i] then skip (i + 1) else i
 
-    while i < lines.Length && isBlank lines[i] do
-        i <- i + 1
-
-    min i (max 0 (lines.Length - 1))
+    min (skip (line + 1)) (max 0 (lines.Length - 1))

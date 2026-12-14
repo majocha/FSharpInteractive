@@ -63,6 +63,30 @@ type internal FrameNotify(next: IVsWindowFrameNotify3, shown: int -> unit) =
 
 /// The window of a session. Each session has its window: an instance of this tool window, with
 /// the session's id as its instance number. Visual Studio docks, tabs, floats and restores them.
+/// The commands that the window handles itself, before the input box and the package.
+[<RequireQualifiedAccess>]
+type internal WindowCommand =
+    | ShowFind
+    | FindNext of forward: bool
+    | CloseFind
+    /// Tab, Shift+Tab and Esc in the transcript.
+    | TranscriptKey of key: Key * shift: bool
+    | CopyTranscript
+    | SelectAllTranscript
+
+module internal CommandIds =
+    /// A command of the standard command set (Find, Copy and so on).
+    [<return: Struct>]
+    let (|Std97|_|) (struct (group: Guid, id: uint32)) =
+        if group = VSConstants.GUID_VSStandardCommandSet97 then ValueSome(enum<VSConstants.VSStd97CmdID> (int id)) else ValueNone
+
+    /// An editor command (Tab, Return, Cancel and so on).
+    [<return: Struct>]
+    let (|Std2K|_|) (struct (group: Guid, id: uint32)) =
+        if group = VSConstants.VSStd2K then ValueSome(enum<VSConstants.VSStd2KCmdID> (int id)) else ValueNone
+
+open CommandIds
+
 [<Guid(ToolWindowIds.WindowGuid)>]
 type InteractiveToolWindow() as this =
     inherit ToolWindowPane(null)
@@ -153,12 +177,14 @@ type InteractiveToolWindow() as this =
             let shown (fShow: int) =
                 let wasOpen = isOpen
 
-                if fShow = int __FRAMESHOW2.FRAMESHOW_BeforeWinHidden then closing <- true
-                elif fShow = int __FRAMESHOW.FRAMESHOW_Hidden && closing then isOpen <- false
-                elif fShow = int __FRAMESHOW.FRAMESHOW_WinClosed then isOpen <- false
-                elif fShow = int __FRAMESHOW.FRAMESHOW_WinShown then
+                match enum<__FRAMESHOW> fShow with
+                | _ when fShow = int __FRAMESHOW2.FRAMESHOW_BeforeWinHidden -> closing <- true
+                | __FRAMESHOW.FRAMESHOW_Hidden when closing -> isOpen <- false
+                | __FRAMESHOW.FRAMESHOW_WinClosed -> isOpen <- false
+                | __FRAMESHOW.FRAMESHOW_WinShown ->
                     isOpen <- true
                     closing <- false
+                | _ -> ()
 
                 // VS raises many frame events (each tab change raises two): only a change of the
                 // open state goes to the log.
@@ -201,85 +227,68 @@ type InteractiveToolWindow() as this =
         else
             null
 
-    /// Find in the transcript: Ctrl+F (also in the input box), F3, Shift+F3.
-    member private this.FindCommand(group: Guid, id: uint32) =
-        if isNull control || group <> VSConstants.GUID_VSStandardCommandSet97 then None
-        elif id = uint32 VSConstants.VSStd97CmdID.Find then Some "find"
-        elif id = uint32 VSConstants.VSStd97CmdID.FindNext && control.FindIsOpen then Some "next"
-        elif id = uint32 VSConstants.VSStd97CmdID.FindPrev && control.FindIsOpen then Some "previous"
-        else None
+    /// The command that the window handles itself, if any. The checks go in this order, and the
+    /// first match wins:
+    /// - Find in the transcript: Ctrl+F (also in the input box), F3 and Shift+F3.
+    /// - Tab, Shift+Tab and Esc in the transcript go through the buttons of the cells. Without
+    ///   this, Visual Studio gives them to the input box, as editor commands.
+    /// - In the find box, Enter and Esc come as editor commands, because the window has the
+    ///   editor's keys.
+    /// - Copy and Select All in the transcript, when the input box does not have the focus.
+    member private this.Command(group: Guid, id: uint32) =
+        if isNull control then
+            None
+        else
+            let inTranscript = control.TranscriptHasFocus
 
-    /// Tab, Shift+Tab and Esc in the transcript: they go through the buttons of the cells. Without
-    /// this, Visual Studio gives them to the input box, as editor commands.
-    member private this.TranscriptKeyCommand(group: Guid, id: uint32) =
-        if isNull control || not control.TranscriptHasFocus || group <> VSConstants.VSStd2K then None
-        elif id = uint32 VSConstants.VSStd2KCmdID.TAB then Some(Key.Tab, false)
-        elif id = uint32 VSConstants.VSStd2KCmdID.BACKTAB then Some(Key.Tab, true)
-        elif id = uint32 VSConstants.VSStd2KCmdID.CANCEL && control.CellButtonHasFocus then Some(Key.Escape, false)
-        else None
+            match struct (group, id) with
+            | Std97 VSConstants.VSStd97CmdID.Find -> Some WindowCommand.ShowFind
+            | Std97 VSConstants.VSStd97CmdID.FindNext when control.FindIsOpen -> Some(WindowCommand.FindNext true)
+            | Std97 VSConstants.VSStd97CmdID.FindPrev when control.FindIsOpen -> Some(WindowCommand.FindNext false)
+            | Std2K VSConstants.VSStd2KCmdID.TAB when inTranscript -> Some(WindowCommand.TranscriptKey(Key.Tab, false))
+            | Std2K VSConstants.VSStd2KCmdID.BACKTAB when inTranscript -> Some(WindowCommand.TranscriptKey(Key.Tab, true))
+            | Std2K VSConstants.VSStd2KCmdID.CANCEL when inTranscript && control.CellButtonHasFocus ->
+                Some(WindowCommand.TranscriptKey(Key.Escape, false))
+            | Std2K VSConstants.VSStd2KCmdID.RETURN when control.FindHasFocus ->
+                Some(WindowCommand.FindNext(not (Keyboard.Modifiers.HasFlag ModifierKeys.Shift)))
+            | Std2K VSConstants.VSStd2KCmdID.CANCEL when control.FindHasFocus -> Some WindowCommand.CloseFind
+            | Std97 VSConstants.VSStd97CmdID.Copy when inTranscript && isNull this.InputTarget -> Some WindowCommand.CopyTranscript
+            | Std97 VSConstants.VSStd97CmdID.SelectAll when inTranscript && isNull this.InputTarget ->
+                Some WindowCommand.SelectAllTranscript
+            | _ -> None
+
+    /// The target of the commands that the window does not handle: the input box when it has the
+    /// focus, else the package's commands.
+    member private this.NextTarget =
+        match this.InputTarget with
+        | null -> this.BaseTarget
+        | target -> target
 
     interface IOleCommandTarget with
         member this.QueryStatus(pguidCmdGroup: byref<Guid>, cCmds: uint32, prgCmds: OLECMD[], pCmdText: nativeint) =
-            if (this.FindCommand(pguidCmdGroup, prgCmds[0].cmdID)).IsSome
-               || (this.TranscriptKeyCommand(pguidCmdGroup, prgCmds[0].cmdID)).IsSome then
+            match this.Command(pguidCmdGroup, prgCmds[0].cmdID), this.NextTarget with
+            | Some _, _ ->
                 prgCmds[0].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
                 VSConstants.S_OK
-            else
-
-            match this.InputTarget with
-            | null ->
-                let transcript = not (isNull control) && control.TranscriptHasFocus
-
-                if transcript
-                   && pguidCmdGroup = VSConstants.GUID_VSStandardCommandSet97
-                   && (prgCmds[0].cmdID = uint32 VSConstants.VSStd97CmdID.Copy || prgCmds[0].cmdID = uint32 VSConstants.VSStd97CmdID.SelectAll) then
-                    prgCmds[0].cmdf <- uint32 (OLECMDF.OLECMDF_SUPPORTED ||| OLECMDF.OLECMDF_ENABLED)
-                    VSConstants.S_OK
-                else
-                    match this.BaseTarget with
-                    | null -> int Constants.OLECMDERR_E_NOTSUPPORTED
-                    | target -> target.QueryStatus(&pguidCmdGroup, cCmds, prgCmds, pCmdText)
-            | target -> target.QueryStatus(&pguidCmdGroup, cCmds, prgCmds, pCmdText)
+            | None, null -> int Constants.OLECMDERR_E_NOTSUPPORTED
+            | None, target -> target.QueryStatus(&pguidCmdGroup, cCmds, prgCmds, pCmdText)
 
         member this.Exec(pguidCmdGroup: byref<Guid>, nCmdID: uint32, nCmdexecopt: uint32, pvaIn: nativeint, pvaOut: nativeint) =
-            match this.FindCommand(pguidCmdGroup, nCmdID) with
-            | Some "find" ->
-                control.ShowFind()
-                VSConstants.S_OK
+            match this.Command(pguidCmdGroup, nCmdID) with
             | Some command ->
-                control.FindNext((command = "next"))
+                match command with
+                | WindowCommand.ShowFind -> control.ShowFind()
+                | WindowCommand.FindNext forward -> control.FindNext forward
+                | WindowCommand.CloseFind -> control.CloseFind()
+                | WindowCommand.TranscriptKey(key, shift) ->
+                    // After the last button, Tab goes to the input box.
+                    if not (control.TranscriptKey(key, shift)) && key = Key.Tab && not shift then
+                        control.FocusInput()
+                | WindowCommand.CopyTranscript -> ApplicationCommands.Copy.Execute(null, control.Viewer)
+                | WindowCommand.SelectAllTranscript -> ApplicationCommands.SelectAll.Execute(null, control.Viewer)
+
                 VSConstants.S_OK
             | None ->
-
-            match this.TranscriptKeyCommand(pguidCmdGroup, nCmdID) with
-            | Some(key, shift) ->
-                // After the last button, Tab goes to the input box.
-                if not (control.TranscriptKey(key, shift)) && key = Key.Tab && not shift then
-                    control.FocusInput()
-
-                VSConstants.S_OK
-            | None ->
-
-            // In the find box, Enter and Esc come as editor commands (the window has the editor's keys).
-            if not (isNull control) && control.FindHasFocus && pguidCmdGroup = VSConstants.VSStd2K
-               && (nCmdID = uint32 VSConstants.VSStd2KCmdID.RETURN || nCmdID = uint32 VSConstants.VSStd2KCmdID.CANCEL) then
-                if nCmdID = uint32 VSConstants.VSStd2KCmdID.CANCEL then control.CloseFind()
-                else control.FindNext(not (Keyboard.Modifiers.HasFlag ModifierKeys.Shift))
-                VSConstants.S_OK
-            else
-
-            match this.InputTarget with
-            | null ->
-                let transcript = not (isNull control) && control.TranscriptHasFocus
-
-                if transcript && pguidCmdGroup = VSConstants.GUID_VSStandardCommandSet97 && nCmdID = uint32 VSConstants.VSStd97CmdID.Copy then
-                    ApplicationCommands.Copy.Execute(null, control.Viewer)
-                    VSConstants.S_OK
-                elif transcript && pguidCmdGroup = VSConstants.GUID_VSStandardCommandSet97 && nCmdID = uint32 VSConstants.VSStd97CmdID.SelectAll then
-                    ApplicationCommands.SelectAll.Execute(null, control.Viewer)
-                    VSConstants.S_OK
-                else
-                    match this.BaseTarget with
-                    | null -> int Constants.OLECMDERR_E_NOTSUPPORTED
-                    | target -> target.Exec(&pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut)
-            | target -> target.Exec(&pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut)
+                match this.NextTarget with
+                | null -> int Constants.OLECMDERR_E_NOTSUPPORTED
+                | target -> target.Exec(&pguidCmdGroup, nCmdID, nCmdexecopt, pvaIn, pvaOut)

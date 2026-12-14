@@ -5,6 +5,7 @@ module internal FSharp.Interactive.Host.TypeNames
 open System
 open System.Text.RegularExpressions
 open Microsoft.FSharp.Reflection
+open FSharp.Interactive.Host.TypePatterns
 
 let private abbreviations =
     dict
@@ -40,50 +41,60 @@ let private stripArity (name: string) =
     | -1 -> name
     | i -> name.Substring(0, i)
 
-let isAnonymousRecord (t: Type) =
-    t.Name.StartsWith("<>f__AnonymousType", StringComparison.Ordinal)
+[<return: Struct>]
+let private (|Abbreviation|_|) (t: Type) =
+    match abbreviations.TryGetValue t with
+    | true, name -> ValueSome name
+    | _ -> ValueNone
+
+/// Generic types that F# writes with the argument first: int list.
+let private postfixNames =
+    dict [ typedefof<list<_>>, "list"; typedefof<option<_>>, "option"; typedefof<voption<_>>, "voption"; typedefof<ref<_>>, "ref" ]
+
+/// Generic types that F# writes with its own name: seq<int>, not IEnumerable<int>.
+let private fsharpNames =
+    dict
+        [
+            typedefof<seq<_>>, "seq"
+            typedefof<Set<_>>, "Set"
+            typedefof<Map<_, _>>, "Map"
+            typedefof<ResizeArray<_>>, "ResizeArray"
+            typedefof<Nullable<_>>, "Nullable"
+        ]
 
 let rec format (t: Type) : string =
     match t with
     | null -> "obj"
-    | t when abbreviations.ContainsKey t -> abbreviations[t]
-    | t when t.IsArray ->
+    | Abbreviation name -> name
+    | ArrayType ->
         let rank = t.GetArrayRank()
         let commas = String(',', rank - 1)
         $"{operand (t.GetElementType())}[{commas}]"
     | t when t.IsByRef -> $"byref<{format (t.GetElementType())}>"
     | t when t.IsPointer -> $"nativeptr<{format (t.GetElementType())}>"
     | t when t.IsGenericParameter -> $"'{t.Name}"
-    | t when FSharpType.IsTuple t ->
+    | TupleType ->
         let items = FSharpType.GetTupleElements t |> Array.map operand |> String.concat " * "
         if t.IsValueType then $"struct ({items})" else items
-    | t when FSharpType.IsFunction t ->
+    | FunctionType ->
         let domain, range = FSharpType.GetFunctionElements t
-        let left = operand domain
-        $"{left} -> {format range}"
-    | t when isAnonymousRecord t && FSharpType.IsRecord(t, true) ->
+        $"{operand domain} -> {format range}"
+    | AnonymousRecordType ->
         let fields =
             FSharpType.GetRecordFields(t, true)
             |> Array.map (fun f -> $"{f.Name}: {format f.PropertyType}")
             |> String.concat "; "
 
         $"{{| {fields} |}}"
-    | t when t.IsGenericType ->
-        let definition = t.GetGenericTypeDefinition()
-        let args = t.GetGenericArguments()
-
-        match definition with
-        | d when d = typedefof<list<_>> -> $"{operand args[0]} list"
-        | d when d = typedefof<option<_>> -> $"{operand args[0]} option"
-        | d when d = typedefof<voption<_>> -> $"{operand args[0]} voption"
-        | d when d = typedefof<ref<_>> -> $"{operand args[0]} ref"
-        | d when d = typedefof<seq<_>> -> $"seq<{format args[0]}>"
-        | d when d = typedefof<Set<_>> -> $"Set<{format args[0]}>"
-        | d when d = typedefof<Map<_, _>> -> $"Map<{format args[0]}, {format args[1]}>"
-        | d when d = typedefof<ResizeArray<_>> -> $"ResizeArray<{format args[0]}>"
-        | d when d = typedefof<Nullable<_>> -> $"Nullable<{format args[0]}>"
+    | Generic(definition, args) ->
+        match postfixNames.TryGetValue definition, args with
+        | (true, name), [| arg |] -> $"{operand arg} {name}"
         | _ ->
-            let name = baseName t
+            let name =
+                match fsharpNames.TryGetValue definition with
+                | true, name -> name
+                | _ -> baseName t
+
             let shown = args |> Array.map format |> String.concat ", "
             $"{name}<{shown}>"
     | t -> baseName t

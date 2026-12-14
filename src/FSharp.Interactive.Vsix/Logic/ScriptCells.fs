@@ -58,19 +58,20 @@ let cells (lines: string[]) : ScriptCell list =
         []
     else
         let starts = (if fst markers.Head > 0 then [ -1, "" ] else []) @ markers |> Array.ofList
+        let isBlank i = String.IsNullOrWhiteSpace lines[i]
+
+        // The first and the last line in first..last that are not empty.
+        let rec down first last =
+            if first <= last && isBlank first then down (first + 1) last else first
+
+        let rec up first last =
+            if last >= first && isBlank last then up first (last - 1) else last
 
         [ for k in 0 .. starts.Length - 1 do
               let marker, title = starts[k]
               let next = if k + 1 < starts.Length then fst starts[k + 1] else lines.Length
-              let mutable first = marker + 1
-              let mutable last = next - 1
-
-              while first <= last && String.IsNullOrWhiteSpace lines[first] do
-                  first <- first + 1
-
-              while last >= first && String.IsNullOrWhiteSpace lines[last] do
-                  last <- last - 1
-
+              let first = down (marker + 1) (next - 1)
+              let last = up first (next - 1)
               let cell = { Marker = marker; First = first; Last = last; Title = title }
 
               if marker >= 0 || hasCode lines cell then

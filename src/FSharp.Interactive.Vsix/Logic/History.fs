@@ -37,31 +37,22 @@ type History(capacity: int) =
             draft <- if isNull current then "" else current
             position <- entries.Count
 
-        let mutable i = position - 1
-
-        while i >= 0 && not (matches entries[i] && entries[i] <> current) do
-            i <- i - 1
-
-        if i >= 0 then
+        match Seq.tryFind (fun i -> matches entries[i] && entries[i] <> current) (seq { position - 1 .. -1 .. 0 }) with
+        | Some i ->
             position <- i
             Some entries[i]
-        else
-            None
+        | None -> None
 
     /// The newer entry; past the newest, the text from before navigation started.
     member _.Next() : string option =
         if position < 0 then
             None
         else
-            let mutable i = position + 1
-
-            while i < entries.Count && not (matches entries[i]) do
-                i <- i + 1
-
-            if i < entries.Count then
+            match Seq.tryFind (fun i -> matches entries[i]) (seq { position + 1 .. entries.Count - 1 }) with
+            | Some i ->
                 position <- i
                 Some entries[i]
-            else
+            | None ->
                 position <- -1
                 Some draft
 

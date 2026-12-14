@@ -8,14 +8,13 @@ let matches (limit: int) (query: string) (text: string) =
     if String.IsNullOrEmpty query || String.IsNullOrEmpty text then
         [||]
     else
-        let found = ResizeArray()
-        let mutable i = text.IndexOf(query, StringComparison.OrdinalIgnoreCase)
+        let next from =
+            if from >= text.Length then -1 else text.IndexOf(query, from, StringComparison.OrdinalIgnoreCase)
 
-        while i >= 0 && found.Count < limit do
-            found.Add i
-            i <- if i + query.Length < text.Length then text.IndexOf(query, i + query.Length, StringComparison.OrdinalIgnoreCase) else -1
-
-        found.ToArray()
+        0
+        |> Seq.unfold (fun from -> match next from with -1 -> None | i -> Some(i, i + query.Length))
+        |> Seq.truncate limit
+        |> Array.ofSeq
 
 /// The piece that contains `offset`: the last piece whose start is at or before it. `starts` is sorted.
 /// Returns the piece's index and the offset in the piece; -1 when there is no such piece.

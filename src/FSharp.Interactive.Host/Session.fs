@@ -137,7 +137,7 @@ module private XmlDocs =
 
         let rec walk (node: XNode) =
             match node with
-            | :? XText as t -> sb.Append(t.Value) |> ignore
+            | :? XText as t -> sb.Add(t.Value)
             | :? XElement as e ->
                 match e.Name.LocalName with
                 | "see"
@@ -155,15 +155,15 @@ module private XmlDocs =
                         else
                             String.Concat(e.Nodes() |> Seq.map string)
 
-                    sb.Append(shown) |> ignore
+                    sb.Add(shown)
                 | "paramref"
-                | "typeparamref" -> sb.Append(e.Attribute(XName.Get "name") |> Option.ofObj |> Option.map _.Value |> Option.defaultValue "") |> ignore
+                | "typeparamref" -> sb.Add(e.Attribute(XName.Get "name") |> Option.ofObj |> Option.map _.Value |> Option.defaultValue "")
                 | "para"
                 | "br" ->
-                    sb.Append("\n") |> ignore
+                    sb.Add("\n")
                     for n in e.Nodes() do
                         walk n
-                    sb.Append("\n") |> ignore
+                    sb.Add("\n")
                 | _ ->
                     for n in e.Nodes() do
                         walk n

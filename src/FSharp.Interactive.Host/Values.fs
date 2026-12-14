@@ -13,6 +13,7 @@ open System.Text
 open Microsoft.FSharp.Reflection
 
 open FSharp.Interactive.Protocol
+open FSharp.Interactive.Host.TypePatterns
 
 /// The rest of a collection, after the rows already shown.
 type private Remaining = { Items: IEnumerable; Start: int; ElementType: Type }
@@ -96,32 +97,28 @@ let private isSimple (t: Type) =
     || typeof<MemberInfo>.IsAssignableFrom t
     || typeof<Delegate>.IsAssignableFrom t
 
-let private genericDefinition (t: Type) =
-    if t.IsGenericType then t.GetGenericTypeDefinition() else null
+let private isKeyValuePair = isGenericOf typedefof<KeyValuePair<_, _>>
 
-let private isList (t: Type) = genericDefinition t = typedefof<list<_>>
-let private isOption (t: Type) = genericDefinition t = typedefof<option<_>>
-let private isMap (t: Type) = genericDefinition t = typedefof<Map<_, _>>
-let private isSet (t: Type) = genericDefinition t = typedefof<Set<_>>
-let private isLazy (t: Type) = genericDefinition t = typedefof<Lazy<_>>
+let private (|SimpleType|_|) (t: Type) = isSimple t
 
-let private isKeyValuePair (t: Type) =
-    genericDefinition t = typedefof<KeyValuePair<_, _>>
-
-/// The union type itself for a value of one of its case subclasses.
-let private unionType (t: Type) =
-    if FSharpType.IsUnion(t, true) then
-        ValueSome t
-    else
-        match t.BaseType with
-        | null -> ValueNone
-        | b when b <> typeof<obj> && FSharpType.IsUnion(b, true) -> ValueSome b
+/// A dictionary entry: a DictionaryEntry or a boxed KeyValuePair<_, _>. Gives the key and the
+/// value, each with its type.
+[<return: Struct>]
+let private (|Entry|_|) (item: obj) =
+    match item with
+    | :? DictionaryEntry as entry -> ValueSome(struct (entry.Key, typeof<obj>, entry.Value, typeof<obj>))
+    | null -> ValueNone
+    | pair ->
+        match pair.GetType() with
+        | KeyValuePairType as t ->
+            let args = t.GetGenericArguments()
+            ValueSome(struct (t.GetProperty("Key").GetValue pair, args[0], t.GetProperty("Value").GetValue pair, args[1]))
         | _ -> ValueNone
 
 /// The T of IEnumerable<T>, if the type has exactly that view of itself.
 let elementType (t: Type) =
     let ofInterface (i: Type) =
-        if i.IsGenericType && i.GetGenericTypeDefinition() = typedefof<IEnumerable<_>> then
+        if isGenericOf typedefof<IEnumerable<_>> i then
             ValueSome(i.GetGenericArguments()[0])
         else
             ValueNone
@@ -141,7 +138,7 @@ let effectiveType (value: obj) (declared: Type) =
     | v ->
         let runtime = v.GetType()
 
-        match unionType runtime with
+        match unionOf runtime with
         | ValueSome u when not (isNull declared) && declared.IsAssignableFrom u -> u
         | ValueSome u -> u
         | ValueNone when not (isNull declared) && FSharpType.IsFunction declared -> declared
@@ -174,32 +171,35 @@ type private Shape =
     | Lazy
     | Object
 
-let private shapeOf (value: obj) (t: Type) =
+/// The shape of an object that F# has no syntax for: by the collection interfaces it has.
+let private objectShape (value: obj) (t: Type) =
     match value with
-    | null when t = typeof<unit> -> Shape.Unit
-    | null when not (isNull t) && isOption t -> Shape.Union t
-    | null -> Shape.Null
-    | _ ->
-        match t with
-        | t when t = typeof<string> -> Shape.String
-        | t when t = typeof<unit> -> Shape.Unit
-        | t when isSimple t -> Shape.Simple
-        | t when FSharpType.IsFunction t -> Shape.Function
-        | t when typeof<exn>.IsAssignableFrom t -> Shape.Exception
-        | t when TypeNames.isAnonymousRecord t && FSharpType.IsRecord(t, true) -> Shape.AnonymousRecord
-        | t when FSharpType.IsRecord(t, true) -> Shape.Record
-        | t when isList t -> Shape.FSharpList
-        | t when FSharpType.IsTuple t -> Shape.Tuple
-        | t when (unionType t).IsSome -> Shape.Union (unionType t).Value
-        | t when t.IsArray -> Shape.Array
-        | t when isMap t -> Shape.Map
-        | t when isSet t -> Shape.Set
-        | t when isLazy t -> Shape.Lazy
-        | _ when (value :? IDictionary) -> Shape.Dictionary
-        | _ when (value :? ICollection) -> Shape.Collection
-        | t when t.GetInterfaces() |> Array.exists (fun i -> genericDefinition i = typedefof<IReadOnlyCollection<_>>) -> Shape.Collection
-        | _ when (value :? IEnumerable) -> Shape.Sequence
-        | _ -> Shape.Object
+    | :? IDictionary -> Shape.Dictionary
+    | :? ICollection -> Shape.Collection
+    | _ when t.GetInterfaces() |> Array.exists (isGenericOf typedefof<IReadOnlyCollection<_>>) -> Shape.Collection
+    | :? IEnumerable -> Shape.Sequence
+    | _ -> Shape.Object
+
+let private shapeOf (value: obj) (t: Type) =
+    match value, t with
+    | null, UnitType -> Shape.Unit
+    | null, OptionType -> Shape.Union t
+    | null, _ -> Shape.Null
+    | _, StringType -> Shape.String
+    | _, UnitType -> Shape.Unit
+    | _, SimpleType -> Shape.Simple
+    | _, FunctionType -> Shape.Function
+    | _, ExceptionType -> Shape.Exception
+    | _, AnonymousRecordType -> Shape.AnonymousRecord
+    | _, RecordType -> Shape.Record
+    | _, ListType -> Shape.FSharpList
+    | _, TupleType -> Shape.Tuple
+    | _, UnionType u -> Shape.Union u
+    | _, ArrayType -> Shape.Array
+    | _, MapType -> Shape.Map
+    | _, SetType -> Shape.Set
+    | _, LazyType -> Shape.Lazy
+    | _ -> objectShape value t
 
 let private kindName shape =
     match shape with
@@ -209,7 +209,7 @@ let private kindName shape =
     | Shape.String -> "string"
     | Shape.Record
     | Shape.AnonymousRecord -> "record"
-    | Shape.Union u when isOption u -> "option"
+    | Shape.Union OptionType -> "option"
     | Shape.Union _ -> "union"
     | Shape.Tuple -> "tuple"
     | Shape.FSharpList -> "list"
@@ -269,7 +269,7 @@ let private tabularElement (e: Type) =
     && (FSharpType.IsRecord(e, true)
         || FSharpType.IsTuple e
         || isKeyValuePair e
-        || ((unionType e).IsNone && readableProperties(e).Length > 0))
+        || ((unionOf e).IsNone && readableProperties(e).Length > 0))
 
 //-------------------------------------------------------------------------------------------------
 // Previews
@@ -283,15 +283,15 @@ let private escapeString (s: string) (limit: int) =
 
     for c in shown do
         match c with
-        | '"' -> sb.Append "\\\"" |> ignore
-        | '\\' -> sb.Append "\\\\" |> ignore
-        | '\n' -> sb.Append "\\n" |> ignore
-        | '\r' -> sb.Append "\\r" |> ignore
-        | '\t' -> sb.Append "\\t" |> ignore
-        | c when Char.IsControl c -> sb.Append($"\\u{int c:x4}") |> ignore
-        | c -> sb.Append c |> ignore
+        | '"' -> sb.Add "\\\""
+        | '\\' -> sb.Add "\\\\"
+        | '\n' -> sb.Add "\\n"
+        | '\r' -> sb.Add "\\r"
+        | '\t' -> sb.Add "\\t"
+        | c when Char.IsControl c -> sb.Add($"\\u{int c:x4}")
+        | c -> sb.Add c
 
-    if s.Length > limit then sb.Append "…" |> ignore
+    if s.Length > limit then sb.Add "…"
     sb.Append('"').ToString()
 
 let private floatText (x: float) =
@@ -366,64 +366,64 @@ let rec private write (sb: StringBuilder) (depth: int) (value: obj) (declared: T
     let full () = sb.Length > 240
 
     let items (opening: string) (closing: string) (collection: IEnumerable) (each: obj -> unit) =
-        sb.Append opening |> ignore
+        sb.Add opening
 
         if depth > 2 then
-            sb.Append "…" |> ignore
+            sb.Add "…"
         else
             let shown, more = firstItems collection 8
 
             shown
             |> Seq.iteri (fun i item ->
                 if not (full ()) then
-                    if i > 0 then sb.Append "; " |> ignore
+                    if i > 0 then sb.Add "; "
                     each item)
 
-            if more || full () then sb.Append(if shown.Count > 0 then "; …" else "…") |> ignore
+            if more || full () then sb.Add(if shown.Count > 0 then "; …" else "…")
 
-        sb.Append closing |> ignore
+        sb.Add closing
 
     let element = elementType t
 
     match shapeOf value t with
-    | _ when full () -> sb.Append "…" |> ignore
-    | Shape.Null -> sb.Append "null" |> ignore
-    | Shape.Unit -> sb.Append "()" |> ignore
-    | Shape.String -> sb.Append(escapeString (value :?> string) 120) |> ignore
-    | Shape.Simple -> sb.Append(simpleText value) |> ignore
-    | Shape.Function -> sb.Append "<fun>" |> ignore
+    | _ when full () -> sb.Add "…"
+    | Shape.Null -> sb.Add "null"
+    | Shape.Unit -> sb.Add "()"
+    | Shape.String -> sb.Add(escapeString (value :?> string) 120)
+    | Shape.Simple -> sb.Add(simpleText value)
+    | Shape.Function -> sb.Add "<fun>"
     | Shape.Exception ->
         let e = value :?> exn
-        sb.Append($"{TypeNames.format (e.GetType())}: {singleLine e.Message}") |> ignore
+        sb.Add($"{TypeNames.format (e.GetType())}: {singleLine e.Message}")
     | Shape.Record
     | Shape.AnonymousRecord as shape ->
         let opening, closing = if shape = Shape.Record then "{ ", " }" else "{| ", " |}"
 
         if depth > 2 then
-            sb.Append(opening.Trim() + " … " + closing.Trim()) |> ignore
+            sb.Add(opening.Trim() + " … " + closing.Trim())
         else
-            sb.Append opening |> ignore
+            sb.Add opening
 
             Array.zip (FSharpType.GetRecordFields(t, true)) (FSharpValue.GetRecordFields(value, true))
             |> Array.iteri (fun i (field, v) ->
                 if not (full ()) then
-                    if i > 0 then sb.Append "; " |> ignore
-                    sb.Append(field.Name).Append(" = ") |> ignore
+                    if i > 0 then sb.Add "; "
+                    sb.Add(field.Name + " = ")
                     write sb (depth + 1) v field.PropertyType)
 
-            sb.Append closing |> ignore
+            sb.Add closing
     | Shape.Union u ->
         match value with
-        | null -> sb.Append "None" |> ignore
+        | null -> sb.Add "None"
         | _ ->
             let case, fields = FSharpValue.GetUnionFields(value, u, true)
-            sb.Append case.Name |> ignore
+            sb.Add case.Name
             let types = case.GetFields()
 
             match fields with
             | [||] -> ()
             // A recursive union (`S (S (S Z))`) can nest deeper than the stack allows.
-            | _ when depth > 2 -> sb.Append " …" |> ignore
+            | _ when depth > 2 -> sb.Add " …"
             | [| single |] ->
                 // `Some (Circle 1.0)`, `Some (1, 2)`, but `Some 1` and `Some [1; 2]`.
                 // Write the field into sb itself, so that the length budget counts it, then
@@ -435,28 +435,28 @@ let rec private write (sb: StringBuilder) (depth: int) (value: obj) (declared: T
 
                 let bracketed = text.Length > 0 && "[{(\"'<".IndexOf text[0] >= 0
                 let needsParens = not bracketed && text.Contains " "
-                sb.Append(' ') |> ignore
-                if needsParens then sb.Append('(').Append(text).Append(')') |> ignore else sb.Append text |> ignore
+                sb.Add(' ')
+                sb.Add(if needsParens then $"({text})" else text)
             | many ->
-                sb.Append " (" |> ignore
+                sb.Add " ("
 
                 many
                 |> Array.iteri (fun i v ->
-                    if i > 0 then sb.Append ", " |> ignore
+                    if i > 0 then sb.Add ", "
                     write sb (depth + 1) v types[i].PropertyType)
 
-                sb.Append ')' |> ignore
+                sb.Add ')'
     | Shape.Tuple ->
-        if t.IsValueType then sb.Append "struct " |> ignore
-        sb.Append '(' |> ignore
+        if t.IsValueType then sb.Add "struct "
+        sb.Add '('
         let types = FSharpType.GetTupleElements t
 
         FSharpValue.GetTupleFields value
         |> Array.iteri (fun i v ->
-            if i > 0 then sb.Append ", " |> ignore
+            if i > 0 then sb.Add ", "
             write sb (depth + 1) v types[i])
 
-        sb.Append ')' |> ignore
+        sb.Add ')'
     | Shape.FSharpList -> items "[" "]" (value :?> IEnumerable) (fun item -> write sb (depth + 1) item element)
     | Shape.Array -> items "[|" "|]" (value :?> IEnumerable) (fun item -> write sb (depth + 1) item (t.GetElementType()))
     | Shape.Set -> items "set [" "]" (value :?> IEnumerable) (fun item -> write sb (depth + 1) item element)
@@ -466,56 +466,49 @@ let rec private write (sb: StringBuilder) (depth: int) (value: obj) (declared: T
 
         items opening "]" (value :?> IEnumerable) (fun item ->
             match item with
-            | :? DictionaryEntry as entry ->
-                sb.Append '(' |> ignore
-                write sb (depth + 1) entry.Key typeof<obj>
-                sb.Append ", " |> ignore
-                write sb (depth + 1) entry.Value typeof<obj>
-                sb.Append ')' |> ignore
-            | pair when not (isNull pair) && isKeyValuePair (pair.GetType()) ->
-                let pt = pair.GetType()
-                sb.Append '(' |> ignore
-                write sb (depth + 1) (pt.GetProperty("Key").GetValue pair) (pt.GetGenericArguments()[0])
-                sb.Append ", " |> ignore
-                write sb (depth + 1) (pt.GetProperty("Value").GetValue pair) (pt.GetGenericArguments()[1])
-                sb.Append ')' |> ignore
+            | Entry(key, keyType, v, valueType) ->
+                sb.Add '('
+                write sb (depth + 1) key keyType
+                sb.Add ", "
+                write sb (depth + 1) v valueType
+                sb.Add ')'
             | other -> write sb (depth + 1) other typeof<obj>)
     | Shape.Collection -> items "seq [" "]" (value :?> IEnumerable) (fun item -> write sb (depth + 1) item element)
-    | Shape.Sequence -> sb.Append "seq [ … ]" |> ignore
+    | Shape.Sequence -> sb.Add "seq [ … ]"
     | Shape.Lazy ->
         let created = t.GetProperty("IsValueCreated").GetValue value :?> bool
 
         if created then
-            sb.Append "lazy (" |> ignore
+            sb.Add "lazy ("
             write sb (depth + 1) (t.GetProperty("Value").GetValue value) (t.GetGenericArguments()[0])
-            sb.Append ')' |> ignore
+            sb.Add ')'
         else
-            sb.Append "<unevaluated>" |> ignore
+            sb.Add "<unevaluated>"
     | Shape.Object ->
         if overridesToString t then
             match safeGet (fun () -> box (value.ToString())) with
-            | Ok text -> sb.Append(singleLine (text :?> string)) |> ignore
-            | Error message -> sb.Append message |> ignore
+            | Ok text -> sb.Add(singleLine (text :?> string))
+            | Error message -> sb.Add message
         else
             let props = readableProperties t
-            sb.Append(TypeNames.format t) |> ignore
+            sb.Add(TypeNames.format t)
 
             if props.Length > 0 && depth <= 1 then
-                sb.Append " { " |> ignore
+                sb.Add " { "
 
                 props
                 |> Array.truncate 6
                 |> Array.iteri (fun i p ->
                     if not (full ()) then
-                        if i > 0 then sb.Append "; " |> ignore
-                        sb.Append(p.Name).Append(" = ") |> ignore
+                        if i > 0 then sb.Add "; "
+                        sb.Add(p.Name + " = ")
 
                         match safeGet (fun () -> p.GetValue value) with
                         | Ok v -> write sb (depth + 1) v p.PropertyType
-                        | Error message -> sb.Append message |> ignore)
+                        | Error message -> sb.Add message)
 
-                if props.Length > 6 then sb.Append "; …" |> ignore
-                sb.Append " }" |> ignore
+                if props.Length > 6 then sb.Add "; …"
+                sb.Add " }"
 
 let preview (value: obj) (declared: Type) =
     let sb = StringBuilder()
@@ -523,7 +516,7 @@ let preview (value: obj) (declared: Type) =
     try
         write sb 0 value declared
     with e ->
-        sb.Append($" <{e.GetType().Name}: {e.Message}>") |> ignore
+        sb.Add($" <{e.GetType().Name}: {e.Message}>")
 
     let text = sb.ToString()
     if text.Length > 300 then text.Substring(0, 300) + "…" else text
@@ -651,8 +644,8 @@ let codeAndType (value: obj) (declared: Type) : string * bool =
                                 lines.Add(current.ToString())
                                 current.Clear() |> ignore
 
-                            if current.Length > 0 then current.Append "; " |> ignore
-                            current.Append part |> ignore
+                            if current.Length > 0 then current.Add "; "
+                            current.Add part
 
                         lines.Add(current.ToString())
                         List.ofSeq lines
@@ -720,14 +713,14 @@ let codeAndType (value: obj) (declared: Type) : string * bool =
             items (value :?> IEnumerable) (fun item -> inner item (t.GetElementType())) |> block "[|" "|]"
         | Shape.Set -> items (value :?> IEnumerable) (fun item -> inner item element) |> block "set [" "]"
         | Shape.Map -> items (value :?> IEnumerable) pair |> block "Map [" "]"
-        | Shape.Dictionary when genericDefinition t = typedefof<Dictionary<_, _>> ->
+        | Shape.Dictionary when isGenericOf typedefof<Dictionary<_, _>> t ->
             "System.Collections.Generic.Dictionary(" + (items (value :?> IEnumerable) pair |> block "dict [" "]") + ")"
         // The dictionary that `dict` makes: an F# type that is not public.
         | Shape.Dictionary when t.Assembly = typeof<list<int>>.Assembly ->
             items (value :?> IEnumerable) pair |> block "dict [" "]"
-        | Shape.Collection when genericDefinition t = typedefof<List<_>> ->
+        | Shape.Collection when isGenericOf typedefof<List<_>> t ->
             items (value :?> IEnumerable) (fun item -> inner item element) |> block "ResizeArray [" "]"
-        | Shape.Collection when genericDefinition t = typedefof<HashSet<_>> ->
+        | Shape.Collection when isGenericOf typedefof<HashSet<_>> t ->
             items (value :?> IEnumerable) (fun item -> inner item element)
             |> block "System.Collections.Generic.HashSet [" "]"
         | Shape.Lazy when (t.GetProperty("IsValueCreated").GetValue value :?> bool) ->
@@ -875,11 +868,7 @@ let private itemRows (registry: Registry) (items: IEnumerable) (start: int) (ele
 
 let private pairLabel (index: int) (item: obj) =
     match item with
-    | :? DictionaryEntry as entry -> $"[{preview entry.Key typeof<obj>}]", entry.Value, typeof<obj>
-    | pair when not (isNull pair) && isKeyValuePair (pair.GetType()) ->
-        let pt = pair.GetType()
-        let key = pt.GetProperty("Key").GetValue pair
-        $"[{preview key (pt.GetGenericArguments()[0])}]", pt.GetProperty("Value").GetValue pair, pt.GetGenericArguments()[1]
+    | Entry(key, keyType, v, valueType) -> $"[{preview key keyType}]", v, valueType
     | other -> $"[{index}]", other, typeof<obj>
 
 let private memberRows (registry: Registry) (value: obj) (t: Type) =
@@ -1020,16 +1009,16 @@ let table (value: obj) (t: Type) (maxRows: int) : TableResult =
 
     let columns, cells =
         match sample with
-        | e when FSharpType.IsRecord(e, true) ->
+        | RecordType as e ->
             let fields = FSharpType.GetRecordFields(e, true)
             fields |> Array.map _.Name, (fun (item: obj) -> Array.map2 (fun (f: PropertyInfo) v -> cellText v f.PropertyType) fields (FSharpValue.GetRecordFields(item, true)))
-        | e when FSharpType.IsTuple e ->
+        | TupleType as e ->
             let types = FSharpType.GetTupleElements e
             types |> Array.mapi (fun i _ -> $"Item{i + 1}"), (fun item -> Array.map2 (fun v et -> cellText v et) (FSharpValue.GetTupleFields item) types)
-        | e when isKeyValuePair e ->
+        | KeyValuePairType as e ->
             let args = e.GetGenericArguments()
             [| "Key"; "Value" |], (fun item -> [| cellText (e.GetProperty("Key").GetValue item) args[0]; cellText (e.GetProperty("Value").GetValue item) args[1] |])
-        | e when not (isSimple e) && e <> typeof<string> && (unionType e).IsNone && readableProperties(e).Length > 0 ->
+        | e when not (isSimple e) && e <> typeof<string> && (unionOf e).IsNone && readableProperties(e).Length > 0 ->
             let props = readableProperties e |> Array.truncate 40
             props |> Array.map _.Name, (fun item ->
                 props |> Array.map (fun p ->
@@ -1076,16 +1065,16 @@ let chart (value: obj) (t: Type) (maxPoints: int) : ChartResult =
     let items, _ = firstItems (value :?> IEnumerable) maxPoints
 
     let point: obj -> float * float =
-        if FSharpType.IsTuple element then
+        match element with
+        | TupleType ->
             fun item ->
                 let fields = FSharpValue.GetTupleFields item
                 toFloat fields[0], toFloat fields[1]
-        elif isKeyValuePair element then
+        | KeyValuePairType ->
             let key = element.GetProperty "Key"
             let v = element.GetProperty "Value"
             fun item -> toFloat (key.GetValue item), toFloat (v.GetValue item)
-        else
-            fun item -> nan, toFloat item
+        | _ -> fun item -> nan, toFloat item
 
     let points = items |> Seq.map point |> Array.ofSeq
     let indexed = numericTypes.Contains element
