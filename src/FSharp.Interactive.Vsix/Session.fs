@@ -898,6 +898,11 @@ module Sessions =
 
     let tryGet (id: int) = all |> Seq.tryFind (fun s -> s.Id = id)
 
+    /// The session whose transcript has the cell. None after Clear, Delete, a run in place or the
+    /// close of its session removed the cell.
+    let ofCell (cell: Cell) =
+        all |> Seq.tryFind (fun s -> s.Cells |> Seq.exists (fun c -> obj.ReferenceEquals(c, cell)))
+
     /// The session with the id; makes it when it does not exist. Null before the package starts.
     let get (id: int) =
         match tryGet id with

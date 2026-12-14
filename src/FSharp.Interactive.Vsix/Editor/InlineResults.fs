@@ -126,16 +126,24 @@ type InlineResults(view: IWpfTextView) =
                 Background = Palette.ChipBackground,
                 CornerRadius = CornerRadius 3.0,
                 Padding = Thickness(6.0, 0.0, 6.0, 0.0),
-                Opacity = 0.9,
-                Cursor = Input.Cursors.Hand
+                Opacity = 0.9
             )
 
         if not (String.IsNullOrWhiteSpace tooltip) then
             border.ToolTip <- TextBlock(Text = tooltip, FontFamily = Palette.CodeFont, MaxWidth = 900.0, TextWrapping = TextWrapping.Wrap)
 
+        // The chip is a link only while a transcript has its cell. The check is at each hover,
+        // because Clear, Delete or a run in place removes the cell and does not render the chip
+        // again. Do not set `Cursor`: its class handler handles QueryCursor before this one.
+        border.QueryCursor.Add(fun e ->
+            if (Sessions.ofCell cell).IsSome then
+                e.Cursor <- Input.Cursors.Hand
+                e.Handled <- true)
+
         border.MouseLeftButtonUp.Add(fun e ->
-            e.Handled <- true
-            onClick cell)
+            if (Sessions.ofCell cell).IsSome then
+                e.Handled <- true
+                onClick cell)
 
         border
 

@@ -1244,14 +1244,12 @@ let initialize (owner: AsyncPackage) (service: OleMenuCommandService) =
     // The window of the session that ran the cell, not of the active session.
     InlineResults.OnClick <-
         fun cell ->
-            let session =
-                Sessions.list ()
-                |> List.tryFind (fun s -> s.Cells |> Seq.exists (fun c -> obj.ReferenceEquals(c, cell)))
-                |> Option.defaultWith Sessions.active
-
-            match showSession session true with
-            | Some window when not (isNull window.Control) -> window.Control.Reveal cell
-            | _ -> ()
+            match Sessions.ofCell cell with
+            | None -> ()
+            | Some session ->
+                match showSession session true with
+                | Some window when not (isNull window.Control) -> window.Control.Reveal cell
+                | _ -> ()
 
 
     CellBar.OnRun <-

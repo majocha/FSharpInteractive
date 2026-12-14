@@ -28,6 +28,10 @@
 - In the host, user code that the window starts (expand, table, chart, variables) runs on its own
   thread with a time limit.
 - The WPF styles are XAML strings in `Ui/Controls.fs`, parsed at run time. F# has no XAML compiler.
+- A link from an editor to a cell (the inline result) finds the cell with `Sessions.ofCell` at
+  hover and at click. Clear, Delete and a run in place remove a cell, and the editor gets no event.
+  For a cursor that changes, handle `QueryCursor` and do not set `Cursor`: the class handler of
+  `Cursor` handles the event first.
 
 ## Checks
 

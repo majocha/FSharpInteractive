@@ -28,6 +28,8 @@ selection". See [Settings](settings.md).
 
 After a run, the result shows at the end of the code in the editor, for example `total: int = 55`. An
 error or an exception shows there too. Point at the result to read all of it. Click it to show its cell in the window of its session.
+When the cell is not in the transcript (after Clear, Delete or a run in place), the result stays,
+but you cannot click it.
 
 When you change the code, its result goes away.
 
