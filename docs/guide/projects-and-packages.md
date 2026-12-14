@@ -44,6 +44,21 @@ example, `#i "nuget: ./packages"` in a script uses the `packages` folder next to
 
 When `#r "nuget:"` fails because a feed needs a sign-in, the cell tells you how to sign in.
 
+### Paket
+
+Paket is a dependency manager that the session loads with the `--compilertool` option.
+
+1. In the folder of the script, run `dotnet new tool-manifest` and `dotnet tool install paket`.
+2. Get the `FSharp.DependencyManager.Paket` package, for example with `dotnet restore` of a project that has
+   a `PackageDownload` of it.
+3. In the setting **More F# Interactive options**, add
+   `--compilertool:<packages>\fsharp.dependencymanager.paket\<version>\lib\netstandard2.0`.
+   `<packages>` is the NuGet packages folder, for example `%USERPROFILE%\.nuget\packages`.
+4. Click Reset.
+
+Then `#r "paket: nuget Newtonsoft.Json"` references a package through Paket. For more information, see
+[Paket and F# Interactive](https://fsprojects.github.io/Paket/fsi-integration.html).
+
 ## Scripts and assemblies
 
 | Directive | Effect |

@@ -156,3 +156,23 @@ let summary (max: int) (text: string) =
             if i >= 0 then t.Substring(0, i).TrimEnd() + " …" else t
 
         if line.Length > max then line.Substring(0, max - 1) + "…" else line
+
+let private identifier = Regex(@"^[\p{L}_][\p{L}\p{Nd}_']*$", RegexOptions.Compiled)
+
+/// "Copy as F#" of a value: a `let` binding that you can paste into code. A value text of more than
+/// one line goes on the lines after `=`, indented. A value without a name (an element of a
+/// collection, "[0]") gives its text only.
+let letBinding (name: string) (typeName: string) (text: string) =
+    let text = (if isNull text then "" else text).Replace("\r\n", "\n").TrimEnd()
+
+    if String.IsNullOrEmpty name || name.StartsWith "[" then
+        text.Replace("\n", Environment.NewLine)
+    else
+        let name = if identifier.IsMatch name then name else $"``{name}``"
+        let head = if String.IsNullOrWhiteSpace typeName then $"let {name} =" else $"let {name}: {typeName} ="
+
+        if text.Contains "\n" then
+            let lines = text.Split('\n') |> Array.map (fun l -> if l.Length = 0 then l else "    " + l)
+            head + Environment.NewLine + String.Join(Environment.NewLine, lines)
+        else
+            head + " " + text

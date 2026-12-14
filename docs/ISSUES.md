@@ -30,13 +30,13 @@ F# Interactive window that uses the JSON-RPC server mode of `dotnet fsi`
 | WinForms scripts | [#13473](https://github.com/dotnet/fsharp/issues/13473), [#9417](https://github.com/dotnet/fsharp/issues/9417) | WinForms is referenced; windows stay open and answer between cells (the session thread dispatches messages) |
 | Project references and their order (FS0074) | [#3600](https://github.com/dotnet/fsharp/issues/3600), [#9414](https://github.com/dotnet/fsharp/issues/9414), [#15641](https://github.com/dotnet/fsharp/issues/15641) | Loads the referenced projects first, with their packages; says when a loaded project builds again |
 | A library built with a newer FSharp.Core fails | [#17307](https://github.com/dotnet/fsharp/issues/17307), [#15492](https://github.com/dotnet/fsharp/issues/15492), [#20038](https://github.com/dotnet/fsharp/issues/20038) | Load into F# Interactive warns, with the two versions |
+| Paket and other dependency managers (`--compilertool`) | [#12895](https://github.com/dotnet/fsharp/issues/12895) | The setting "More F# Interactive options" gives `--compilertool:<folder>`. Tested with FSharp.DependencyManager.Paket 12.0.2: `#r "paket: nuget Newtonsoft.Json"` works |
 
 ## To do
 
 | Idea | Issues | Where | Size |
 | --- | --- | --- | --- |
 | `#r "nuget:"` with authenticated feeds (credential providers). The restore runs `dotnet msbuild -restore` without prompts; a 401 or 403 now gets a hint on how to sign in. Needs a test with a private feed | [#11392](https://github.com/dotnet/fsharp/issues/11392), [#12874](https://github.com/dotnet/fsharp/issues/12874), [#10609](https://github.com/dotnet/fsharp/issues/10609) | host | medium |
-| Paket and other dependency managers (`--compilertool`) | [#12895](https://github.com/dotnet/fsharp/issues/12895) | The option "Session arguments" can give `--compilertool:<folder>`; not tested with Paket | small |
 
 ## Only the compiler can fix these
 

@@ -60,6 +60,21 @@ let rec private textView (v: DependencyObject) : FrameworkElement =
 
     found
 
+/// The end of the selection (or the point of the last click) in `viewer`'s coordinates, below its
+/// line, when it is in view. A menu that the keyboard opens goes there.
+let selectionPoint (viewer: FlowDocumentScrollViewer) =
+    match viewer.Selection, textView viewer with
+    | null, _
+    | _, null -> None
+    | selection, scope ->
+        let r = selection.End.GetCharacterRect LogicalDirection.Backward
+
+        if r.IsEmpty then
+            None
+        else
+            let p = scope.TransformToAncestor(viewer).Transform r.BottomLeft
+            if p.X >= 0.0 && p.Y >= 0.0 && p.X <= viewer.ActualWidth && p.Y <= viewer.ActualHeight then Some p else None
+
 let private brush (alpha: byte) =
     let b = SolidColorBrush(Color.FromArgb(alpha, 0xF2uy, 0xA6uy, 0x0Duy))
     b.Freeze()

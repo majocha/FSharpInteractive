@@ -778,7 +778,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             let what = if lost.Length = 1 then "the cell" else $"the {lost.Length} cells"
 
             let link =
-                { Text = $"Run {what} again"
+                { Text = $"Run {what} again ({Echo.elapsed (lost |> Array.sumBy _.ElapsedMilliseconds)})"
                   Tip = "Run again, in order, the cells whose values the reset removed. They stop at the first cell that fails."
                   Run =
                     fun () ->

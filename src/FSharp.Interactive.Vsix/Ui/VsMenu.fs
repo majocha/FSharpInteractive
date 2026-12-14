@@ -122,8 +122,9 @@ let showBelow (menu: int) (owner: FrameworkElement) (items: Item list) =
 let mutable private lastOpening: obj = null
 
 /// The menu of `owner` for a right-click, Shift+F10 and the Menu key. `items` makes the items
-/// when the menu opens.
-let attach (menu: int) (owner: FrameworkElement) (items: unit -> Item list) =
+/// when the menu opens. `keyboardAt` gives the point (in `owner`) for Shift+F10 and the Menu key,
+/// for example the end of the selection. With None, the menu opens at the top-left corner.
+let attachAt (menu: int) (owner: FrameworkElement) (keyboardAt: unit -> Point option) (items: unit -> Item list) =
     // WPF raises ContextMenuOpening only for an element that has a ContextMenu. This one never
     // shows: the handler stops it.
     owner.ContextMenu <- ContextMenu()
@@ -136,10 +137,19 @@ let attach (menu: int) (owner: FrameworkElement) (items: unit -> Item list) =
             e.Handled <- true
             // From the keyboard, the cursor position is -1. CursorLeft is relative to the element
             // that raised the event, which can be a child: the mouse position is relative to `owner`.
-            let at = if e.CursorLeft < 0.0 then Point(0.0, 0.0) else Mouse.GetPosition owner
+            let at =
+                if e.CursorLeft < 0.0 then
+                    keyboardAt () |> Option.defaultValue (Point(0.0, 0.0))
+                else
+                    Mouse.GetPosition owner
             let items = items ()
             // After WPF ends the right-click: the menu has its own message loop.
             owner.Dispatcher.BeginInvoke(Action(fun () -> show menu owner at items)) |> ignore
 
     // Also when a control in the element (the text of the transcript) handled the event first.
     owner.AddHandler(FrameworkElement.ContextMenuOpeningEvent, ContextMenuEventHandler(fun _ e -> opening e), true)
+
+/// The menu of `owner` for a right-click, Shift+F10 and the Menu key. From the keyboard, it opens
+/// at the top-left corner of `owner`.
+let attach (menu: int) (owner: FrameworkElement) (items: unit -> Item list) =
+    attachAt menu owner (fun () -> None) items

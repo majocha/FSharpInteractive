@@ -141,3 +141,17 @@ let ``stack frames with a file`` () =
 let ``split leaves out the empty lines between items`` () =
     let echo = "--> Referenced 'A.dll'\n\nmodule FSI_0002.Bd8f75c70c7008ae93033a751e726062339dd8fff273b15418be95572621b1e0\n\n--> Referenced 'B.dll'\n"
     Assert.Equal<string list>([ "--> Referenced 'A.dll'"; "--> Referenced 'B.dll'" ], split echo |> List.map _.Text)
+
+[<Fact>]
+let ``letBinding makes code that you can paste`` () =
+    let nl = Environment.NewLine
+    Assert.Equal("let answer: int = 42", letBinding "answer" "int" "42")
+    Assert.Equal("let xs = [1; 2; 3]", letBinding "xs" "" "[1; 2; 3]")
+    Assert.Equal("let ``my value``: string = \"a\"", letBinding "my value" "string" "\"a\"")
+    // More than one line: the value goes under the binding, indented.
+    Assert.Equal(
+        $"let ada: Person ={nl}    {{ Name = \"Ada\"{nl}      Age = 36 }}",
+        letBinding "ada" "Person" "{ Name = \"Ada\"\r\n  Age = 36 }"
+    )
+    // An element of a collection has no name.
+    Assert.Equal("{ Name = \"Ada\" }", letBinding "[0]" "Person" "{ Name = \"Ada\" }")

@@ -18,6 +18,7 @@
     shot:NAME     save a screenshot to artifacts\screenshots\NAME.png
     focus         show F# Interactive and put the focus in its input
     texts:FILTER  print the transcript text and text elements (UI Automation; works with the screen off)
+    names:TEXT    print the type and name of each control whose name contains TEXT (for example a link)
     opensln:PATH  open a solution and wait for its projects
     load:NAME     run Load into F# Interactive on the project NAME
     eval:CODE     run CODE through FSharpInteractive.Evaluate (no commas)
@@ -296,8 +297,10 @@ if (-not $vs) {
     # The package loads in the background after the shell starts: wait for it, or the first
     # commands go to the built-in F# Interactive.
     Wait-Until {
-        (Test-Path $log) -and ((Get-Item $log).Length -gt $logStart) -and
-            ((Get-Content $log -Raw).Substring([int]$logStart) -match 'package initialized')
+        # $logStart counts bytes, and the log has characters of more than one byte: read bytes.
+        $bytes = if (Test-Path $log) { [IO.File]::ReadAllBytes($log) } else { @() }
+        ($bytes.Length -gt $logStart) -and
+            ([Text.Encoding]::UTF8.GetString($bytes, [int]$logStart, $bytes.Length - [int]$logStart) -match 'package initialized')
     } 120 'the package'
 }
 Wait-Until { (Get-Process -Id $vsPid).MainWindowHandle -ne [IntPtr]::Zero } 120 'the main window'
@@ -310,9 +313,12 @@ Write-Host "VS $($instance.installationVersion) (pid $vsPid)"
 $document = $null
 function Get-Document {
     if (-not $script:document) {
+        # OpenFile can return null for a file that is open already. Not ActiveDocument: a tool window
+        # (F# Interactive) can be the active window.
         $window = $dte.ItemOperations.OpenFile($Script)
-        $script:document = $dte.ActiveDocument
-        $window.Activate()
+        $script:document = @($dte.Documents | Where-Object { $_.FullName -ieq $Script }) | Select-Object -First 1
+        if ($script:document) { $script:document.Activate() }
+        elseif ($window) { $window.Activate(); $script:document = $dte.ActiveDocument }
     }
     $script:document
 }
@@ -440,8 +446,9 @@ function Get-Menu {
 }
 
 function Get-Dialog {
-    # A modal window of VS. A message box is a child of the main window in UI Automation. A file
-    # dialog is a top-level window.
+    # A modal window of VS with content. A message box of VS is a child of the main window in UI
+    # Automation. A Win32 dialog (a file dialog, "Inconsistent Line Endings") is a top-level window,
+    # and the main window then has an empty modal child: the probe skips it.
     $deadline = (Get-Date).AddSeconds(10)
     $windowType = New-Condition $AE::ControlTypeProperty $ControlType::Window
     do {
@@ -450,7 +457,10 @@ function Get-Dialog {
             @([Shot]::Others([uint32]$vsPid, $hwnd) | ForEach-Object { try { $AE::FromHandle($_) } catch { } })
         foreach ($c in $candidates) {
             $pattern = $null
-            if ($c.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref] $pattern) -and $pattern.Current.IsModal) { return $c }
+            try {
+                if ($c.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref] $pattern) -and $pattern.Current.IsModal -and
+                    $c.FindFirst($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { return $c }
+            } catch { }
         }
         Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $deadline)
@@ -565,6 +575,18 @@ foreach ($step in $Steps) {
                 }
             }
             foreach ($line in $all) { if (-not $filter -or $line -like "*$filter*") { Out-Line "| $line" } }
+        }
+        '^names:(.+)$' {
+            # The controls whose name contains the text, with their type: for example a link in the
+            # transcript, which is not in the text of `texts:`.
+            $filter = $Matches[1]
+            foreach ($h in @([Shot]::Others([uint32]$vsPid, $hwnd)) + @($hwnd)) {
+                try { $rootElement = [System.Windows.Automation.AutomationElement]::FromHandle($h) } catch { continue }
+                foreach ($e in $rootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                    $name = $e.Current.Name
+                    if ($name -like "*$filter*") { Out-Line ("{0}: {1}" -f $e.Current.ControlType.ProgrammaticName.Replace('ControlType.', ''), $name) }
+                }
+            }
         }
         '^opensln:(.+)$' {
             $dte.Solution.Open($Matches[1])
@@ -746,15 +768,25 @@ foreach ($step in $Steps) {
             $dialog = Get-Dialog
             if (-not $dialog) { Out-Line 'no dialog'; break }
             Out-Line "dialog: $($dialog.Current.Name)"
-            foreach ($t in $dialog.FindAll($Scope::Descendants, (New-Condition $AE::ControlTypeProperty $ControlType::Text))) {
-                if ($t.Current.Name) { Out-Line $t.Current.Name }
-            }
-            $buttons = @($dialog.FindAll($Scope::Descendants, (New-Condition $AE::ControlTypeProperty $ControlType::Button)))
+            # The controls of a Win32 dialog show as panes, without the Text or Button type.
+            $all = @($dialog.FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+            $texts = @($all | Where-Object { $_.Current.ControlType -eq $ControlType::Text })
+            if (-not $texts.Count) { $texts = @($all | Where-Object { $_.Current.ControlType -eq $ControlType::Pane }) }
+            foreach ($t in $texts) { if ($t.Current.Name) { Out-Line $t.Current.Name } }
+            $buttons = @($all | Where-Object { $_.Current.ControlType -eq $ControlType::Button -and $_.Current.Name -and -not $_.Current.IsOffscreen })
             Out-Line ('buttons: ' + (($buttons | ForEach-Object { $_.Current.Name + $(if ($_.Current.HasKeyboardFocus) { ' (focus)' } else { '' }) }) -join ', '))
             if ($buttonName) {
-                $button = $buttons | Where-Object { $_.Current.Name -eq $buttonName } | Select-Object -First 1
+                $button = @($buttons | Where-Object { $_.Current.Name -eq $buttonName }) + @($all | Where-Object { $_.Current.Name -eq $buttonName }) | Select-Object -First 1
                 if (-not $button) { throw "The dialog has no button '$buttonName'." }
-                $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $pattern = $null
+                if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $pattern)) { $pattern.Invoke() }
+                else {
+                    # No Invoke pattern (a Win32 button): the real mouse.
+                    $r = $button.Current.BoundingRectangle
+                    [Shot]::ScreenMouse([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+                    Start-Sleep -Milliseconds 200
+                    [Shot]::Down(); Start-Sleep -Milliseconds 100; [Shot]::Up()
+                }
                 Start-Sleep -Milliseconds 500
             }
         }

@@ -52,8 +52,8 @@ Lists, records and objects expand in place. Click the arrow before a value to op
 The **Values** panel shows all the values of the session. Click **Refresh** to read them again. The panel
 also refreshes after each run.
 
-Right-click a value to copy its value, its name, or its name, type and value. **Insert the name into the
-input** puts the name of the value into the input box.
+Right-click a value to copy its value or its name. **Copy as F#** copies a `let` binding, for example
+`let answer: int = 42`. **Insert the name into the input** puts the name of the value into the input box.
 
 ## Pictures
 

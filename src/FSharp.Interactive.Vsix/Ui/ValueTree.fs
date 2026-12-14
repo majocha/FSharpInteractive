@@ -27,7 +27,7 @@ let private menuItems (services: Services) (info: ValueInfo) () =
 
     [ VsMenu.item VsMenu.Ids.CopyValue (fun () -> Controls.copyToClipboard info.text)
       VsMenu.item VsMenu.Ids.CopyName (fun () -> Controls.copyToClipboard info.name)
-      VsMenu.item VsMenu.Ids.CopyAsFSharp (fun () -> Controls.copyToClipboard $"{info.name}: {info.typeName} = {info.text}")
+      VsMenu.item VsMenu.Ids.CopyAsFSharp (fun () -> Controls.copyToClipboard (Logic.Echo.letBinding info.name info.typeName info.text))
       VsMenu.item VsMenu.Ids.InsertName (fun () -> services.Insert info.name) |> VsMenu.visible named ]
 
 let rec private row (services: Services) (parent: Panel) (info: ValueInfo) : FrameworkElement =

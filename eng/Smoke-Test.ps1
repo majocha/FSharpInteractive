@@ -73,7 +73,8 @@ $steps = @(
     # The menu of a value.
     'click:Values=on', 'wait:2', 'rclick:smoke: int = 20', 'menu:smoke-value-menu'
     'expect:Copy value [V]', 'expect:Copy name [N]', 'expect:Copy as F# [F]', 'expect:Insert the name into the input [I]'
-    'keys:n', 'wait:1', 'clipboard', 'expect#1:smoke', 'click:Values=off'
+    'keys:n', 'wait:1', 'clipboard', 'expect#1:smoke'
+    'rclick:smoke: int = 20', 'keys:f', 'wait:1', 'clipboard', 'expect#1:let smoke: int = 20', 'click:Values=off'
 
     # A picture and its menu.
     "eval:System.IO.File.ReadAllBytes @`"$chart`"", 'idle', 'wait:2', 'rclick:Picture', 'menu:smoke-picture-menu'
@@ -85,7 +86,7 @@ $steps = @(
     'wait:1', 'eval:q10 + smoke', 'idle', 'texts:val it', 'expect:val it: int = 30'
 
     # Yes resets. The link runs the cells again and makes the values again.
-    'mclick:Reset', 'dialog:Yes', 'wait:3', 'idle'
+    'mclick:Reset', 'dialog:Yes', 'wait:3', 'idle', 'names:cells again', 'expect:s)'
     'click:cells again', 'wait:3', 'idle', 'eval:q9 * smoke', 'idle', 'texts:val it', 'expect:val it: int = 180'
 
     # Notebook mode: the cell menu, and the link runs the cells again in their places.

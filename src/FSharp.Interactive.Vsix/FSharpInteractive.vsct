@@ -494,6 +494,8 @@
       </Button>
       <Button guid="guidFSharpInteractiveCmdSet" id="CopyName" priority="0x0101" type="Button">
         <Parent guid="guidFSharpInteractiveCmdSet" id="ValueCopyGroup"/>
+        <Icon guid="ImageCatalogGuid" id="LocalVariable"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
         <CommandFlag>NoCustomize</CommandFlag>
         <CommandFlag>NoKeyCustomize</CommandFlag>
         <Strings>
@@ -502,6 +504,8 @@
       </Button>
       <Button guid="guidFSharpInteractiveCmdSet" id="CopyAsFSharp" priority="0x0102" type="Button">
         <Parent guid="guidFSharpInteractiveCmdSet" id="ValueCopyGroup"/>
+        <Icon guid="ImageCatalogGuid" id="FSScript"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
         <CommandFlag>NoCustomize</CommandFlag>
         <CommandFlag>NoKeyCustomize</CommandFlag>
         <Strings>
@@ -510,6 +514,8 @@
       </Button>
       <Button guid="guidFSharpInteractiveCmdSet" id="InsertName" priority="0x0100" type="Button">
         <Parent guid="guidFSharpInteractiveCmdSet" id="ValueInsertGroup"/>
+        <Icon guid="ImageCatalogGuid" id="Paste"/>
+        <CommandFlag>IconIsMoniker</CommandFlag>
         <CommandFlag>DynamicVisibility</CommandFlag>
         <CommandFlag>NoCustomize</CommandFlag>
         <CommandFlag>NoKeyCustomize</CommandFlag>

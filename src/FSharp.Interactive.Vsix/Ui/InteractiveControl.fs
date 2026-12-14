@@ -856,7 +856,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         this.Content <- root
         this.Focusable <- false
         transcriptHost.Child <- viewer
-        VsMenu.attach VsMenu.Ids.TranscriptMenu viewer transcriptItems
+        VsMenu.attachAt VsMenu.Ids.TranscriptMenu viewer (fun () -> TranscriptFind.selectionPoint viewer) transcriptItems
 
         // A step of a pipeline (`|> List.sum`) continues the last result.
         input <-
