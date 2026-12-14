@@ -815,7 +815,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
         item "Save the session as a script…" KnownMonikers.FSScript saveAsScript
         item "Save the session as a notebook…" KnownMonikers.EditNotebook saveAsNotebook
-        item "Copy the transcript" KnownMonikers.CopyItem copyTranscript
+        item "Copy the transcript" KnownMonikers.Copy copyTranscript
         menu.Items.Add(Separator()) |> ignore
         item "Reset with debugging on" KnownMonikers.Restart (fun () -> if Controls.confirmReset session then session.Reset(true))
         menu.Items.Add(Separator()) |> ignore
@@ -846,7 +846,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         findItem.InputGestureText <- "Ctrl+F"
         findItem.Click.Add(fun _ -> this.ShowFind())
         menu.Items.Add findItem |> ignore
-        let copyAll = Controls.menuItem "Copy the transcript" KnownMonikers.CopyItem
+        let copyAll = Controls.menuItem "Copy the transcript" KnownMonikers.Copy
         copyAll.Click.Add(fun _ -> copyTranscript ())
         menu.Items.Add copyAll |> ignore
         let clear = Controls.menuItem "Clear" KnownMonikers.ClearWindowContent
