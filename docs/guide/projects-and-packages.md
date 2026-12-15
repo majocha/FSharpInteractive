@@ -5,8 +5,9 @@
 1. Right-click a project in Solution Explorer.
 2. Click **Load into F# Interactive**.
 
-The window builds the project. You can continue to work in Visual Studio during the build. When the
-build is complete, the window runs a cell with these lines:
+The window builds the project with the active configuration, as the **Build** command does. The
+status bar and the Build pane of the Output window show the build. You can continue to work in Visual
+Studio during the build. When the build is complete, the window runs a cell with these lines:
 
 - `#r "nuget: ..."` for each package of the project.
 - `#r` for a copy of the build output.

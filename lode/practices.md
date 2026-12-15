@@ -36,6 +36,10 @@
 - To check the order of the solution events, read `vsix.log`: "waiting for the solution or folder
   to open", "solution closed", "solution changed". The start window is off in the Exp instance, so
   a test there cannot show a solution that opens from the start window.
+- A build that the user must see starts with
+  `IVsSolutionBuildManager2.StartSimpleUpdateProjectConfiguration` and `fSuppressUI = 0`. Reason:
+  DTE's `SolutionBuild.BuildProject` builds without UI. The status bar stays "Ready", and the Output
+  window gets no Build pane. The DTE `BuildEvents` and `LastBuildInfo` work for both.
 - The handlers of a finished cell run in `try`/`with`. A handler that throws must not keep the session busy.
 - In the host, user code that the window starts (expand, table, chart, variables) runs on its own
   thread with a time limit.

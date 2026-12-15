@@ -849,9 +849,27 @@ let loadProject (session: SessionManager) (name: string) =
 
             // Visual Studio must stay usable during the build: the build does not wait, and the
             // load continues when the build event says that the build ended.
+            // The solution build manager with its UI on shows the build as the Build command does: in
+            // the status bar and in the Build pane of the Output window. DTE's BuildProject shows
+            // neither.
             let started =
                 try
-                    build.BuildProject(build.ActiveConfiguration.Name, p.UniqueName, false)
+                    let solution = Package.GetGlobalService(typeof<SVsSolution>) :?> IVsSolution
+                    let manager = Package.GetGlobalService(typeof<SVsSolutionBuildManager>) :?> IVsSolutionBuildManager2
+                    let mutable hierarchy: IVsHierarchy = null
+                    ErrorHandler.ThrowOnFailure(solution.GetProjectOfUniqueName(p.UniqueName, &hierarchy)) |> ignore
+
+                    manager.StartSimpleUpdateProjectConfiguration(
+                        hierarchy,
+                        null,
+                        null,
+                        uint32 VSSOLNBUILDUPDATEFLAGS.SBF_OPERATION_BUILD,
+                        0u, // No answers given: the user's options decide (for example, save before build).
+                        0
+                    )
+                    |> ErrorHandler.ThrowOnFailure
+                    |> ignore
+
                     true
                 with e ->
                     Log.exn "load project build" e
