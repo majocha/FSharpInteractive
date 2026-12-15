@@ -27,7 +27,9 @@ Each run of code makes a cell. A cell shows:
   go to the code. While the file is open, the link follows your edits: when you add lines above the code,
   the link shows the new lines.
 - The time that the code took.
-- The code, with F# colors.
+- The code, with F# colors. When the cell ends, the names get the colors that the editor gives them: functions,
+  types, modules, properties and the other names. The F# compiler of the session finds what each name is,
+  before the code runs.
 - The console output. ANSI colors, `\r` progress lines and clear screen (`ESC[2J`) work. A long output
   shows its last lines, as a terminal does. A line above them tells how many lines are before them, with a
   link that opens all of the output in an editor.

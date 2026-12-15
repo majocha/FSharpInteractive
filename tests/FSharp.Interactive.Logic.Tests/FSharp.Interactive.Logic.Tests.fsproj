@@ -10,6 +10,7 @@
     <!-- The pure logic of the VSIX, linked: it has no Visual Studio dependencies. -->
     <Compile Include="..\..\src\Shared\Protocol.fs" Link="Shared\Protocol.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Lexer.fs" Link="Logic\Lexer.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Coloring.fs" Link="Logic\Coloring.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Submission.fs" Link="Logic\Submission.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Blocks.fs" Link="Logic\Blocks.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Terminal.fs" Link="Logic\Terminal.fs" />
@@ -27,6 +28,7 @@
 
   <ItemGroup>
     <Compile Include="LexerTests.fs" />
+    <Compile Include="ColoringTests.fs" />
     <Compile Include="SubmissionTests.fs" />
     <Compile Include="BlocksTests.fs" />
     <Compile Include="TerminalTests.fs" />

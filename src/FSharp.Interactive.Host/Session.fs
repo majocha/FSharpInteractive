@@ -5,6 +5,7 @@
 ///   F# Interactive console does (its own interrupt only works inside its console loop).
 /// - Completion, Quick Info and diagnostics run on a second thread, against the session's current
 ///   state, so they answer while a submission runs.
+/// - The compiler's colors of a submission come from a third thread, while the submission runs.
 /// - Expanding values runs on a thread of its own per request, with a time limit: it reads values
 ///   the program already made, but a lazy seq or a property getter can run forever.
 module internal FSharp.Interactive.Host.Session
@@ -41,6 +42,13 @@ let private normalize (code: string) = code.Replace("\r\n", "\n").Replace('\r', 
 
 let private packageSource =
     Regex(@"^(?<head>[ \t]*#i[ \t]+""nuget:[ \t]*)(?<source>[^""]+)(?<tail>"".*)$", RegexOptions.Multiline)
+
+let private packageDirective =
+    Regex(@"^[ \t]*#(r|reference|i)[ \t]+@?""(nuget|paket):.*$", RegexOptions.Multiline ||| RegexOptions.IgnoreCase)
+
+/// The code without its package directives, which become empty lines. A check of `#r "nuget: ..."`
+/// resolves the packages again, and that takes seconds.
+let withoutPackageDirectives (code: string) = packageDirective.Replace(code, "")
 
 /// `#i "nuget: ./packages"` with a relative folder: the dependency manager wants a URI or a full
 /// path, so the folder becomes a full path from the given folder (the script's). Lines stay as they are.
@@ -366,6 +374,17 @@ type private Worker(name: string, apartment: ApartmentState, stackSize: int) =
 
         completion.Task
 
+/// Longer code gets no compiler colors: its check would delay the result, and its colors would
+/// make the result and the saved transcript large.
+let maxColoredCode = 50_000
+
+/// How long a submission waits for the check of its colors to start, in milliseconds. The check
+/// starts at once, unless the check of earlier code still runs.
+let private colorStartWait = 100
+
+/// How long the result waits for the colors after the run, in milliseconds.
+let private colorEndWait = 2000
+
 /// How long the window waits for a value's rows, table, chart or the variables list.
 let userCodeTimeout = 5000
 
@@ -426,6 +445,9 @@ let private splitStartupFiles (args: string[]) =
 type HostSession(arguments: string[], output: OutputChannel) =
     let evaluation = Worker("FSI evaluation", ApartmentState.STA, 64 * 1024 * 1024)
     let service = Worker("FSI language service", ApartmentState.MTA, 16 * 1024 * 1024)
+    // The colors of a submission, while it runs. Not the language service thread: a completion
+    // there can come first, and the check must start before the code runs.
+    let colorer = Worker("FSI colors", ApartmentState.MTA, 16 * 1024 * 1024)
     let registry = Values.Registry()
     let echo = new EchoWriter()
     let echoErrors = new EchoWriter()
@@ -526,6 +548,63 @@ type HostSession(arguments: string[], output: OutputChannel) =
     let samePath (a: string) (b: string) =
         String.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)
 
+    let colorsOf (code: string) =
+        try
+            let watch = Stopwatch.StartNew()
+            let _, check, _ = session.ParseAndCheckInteraction(withoutPackageDirectives (normalize code))
+
+            if watch.ElapsedMilliseconds > 500L then
+                Log.write $"colors: the check took {watch.ElapsedMilliseconds} ms"
+
+            check.GetSemanticClassification None
+            |> Array.choose (fun item ->
+                let r = item.Range
+
+                match item.Type with
+                // Plain names keep the color of the text.
+                | SemanticClassificationType.Plaintext
+                | SemanticClassificationType.Value -> None
+                | kind when r.StartLine = r.EndLine && r.EndColumn > r.StartColumn ->
+                    Some { line = r.StartLine; startColumn = r.StartColumn; endColumn = r.EndColumn; kind = string kind }
+                | _ -> None)
+        with e ->
+            Log.exn "colors" e
+            null
+
+    /// Starts the check for the compiler's colors of code that is about to run, and returns when
+    /// the check has started. The colors must come from the session as it is before the run: after
+    /// the run, the check would see the names that the code itself declares. The check reads the
+    /// session's state when it starts, and the session changes its state only after the code ran,
+    /// so the code runs while the check goes on.
+    let startColors (code: string) : Task<ColorSpan[]> =
+        if code.Length > maxColoredCode then
+            Task.FromResult null
+        else
+            // 0: waits, 1: started, 2: too late (the check of earlier code still ran).
+            let turn = ref 0
+            let started = new ManualResetEventSlim()
+
+            let colors =
+                colorer.Run(fun () ->
+                    if Interlocked.CompareExchange(&turn.contents, 1, 0) = 0 then
+                        started.Set()
+                        colorsOf code
+                    else
+                        null)
+
+            if not (started.Wait colorStartWait) && Interlocked.CompareExchange(&turn.contents, 2, 0) = 0 then
+                Log.write "colors: the check of earlier code still runs; this code gets no colors"
+
+            colors
+
+    /// The colors when the check ends soon after the run; else null.
+    let colorsAfterRun (colors: Task<ColorSpan[]>) =
+        try
+            if colors.Wait colorEndWait then colors.Result else null
+        with e ->
+            Log.exn "colors" e
+            null
+
     let execute (request: ExecuteRequest) =
         let watch = Stopwatch.StartNew()
         echo.Take() |> ignore
@@ -556,6 +635,7 @@ type HostSession(arguments: string[], output: OutputChannel) =
             )
 
         let scriptName = if hasSource then request.sourcePath else InputFileName
+        let colors = startColors request.code
         let cancellation = new CancellationTokenSource()
 
         lock interruptGate (fun () ->
@@ -623,6 +703,7 @@ type HostSession(arguments: string[], output: OutputChannel) =
             elapsedMilliseconds = watch.Elapsed.TotalMilliseconds
             workingDirectory = Directory.GetCurrentDirectory()
             outputSequence = output.Sequence
+            colors = colorsAfterRun colors
         }
 
     let lines (code: string) = (normalize code).Split('\n')

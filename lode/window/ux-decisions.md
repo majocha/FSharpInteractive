@@ -19,5 +19,9 @@ when you change the code nearby. [docs/guide/](../../docs/guide/) tells the beha
 - **The session follows the solution or the folder** that opens or closes, and keeps its values. It
   does not restart. Reason: the line under the input box showed the user's profile after a folder
   opened, and a restart would remove the values.
+- **The code of a cell has the compiler's colors, and they do not delay the run.** The colors
+  check runs at the same time as the code, and the colors come with the result. Reason: the
+  transcript showed fewer colors than the editor, and a check before the run added about 30 ms
+  to each run.
 - **Esc in the input box clears it.** Ctrl+Z gives the text back (the owner checked this), so Esc
   asks nothing.

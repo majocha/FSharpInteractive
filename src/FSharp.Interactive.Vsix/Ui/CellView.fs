@@ -122,6 +122,10 @@ type CellView(cell: Cell, services: Services) =
     let mutable stale = false
     let mutable editing = false
     let mutable originLink: Button = null
+    // The code paragraph: all its lines show, it has the compiler's colors, and how to draw it again.
+    let mutable codeExpanded = false
+    let mutable codeColored = false
+    let mutable drawCode = ignore
 
     let staleBadge =
         Border(
@@ -260,21 +264,32 @@ type CellView(cell: Cell, services: Services) =
                 FontSize = Palette.CodeSize
             )
 
-        let showAll () =
-            p.Inlines.Clear()
-            p.Inlines.AddRange(Controls.codeInlines (cell.Code.Replace("\r\n", "\n")))
-
         let total = lineCount cell.Code
 
-        if total > codeLinesBeforeCollapse then
-            p.Inlines.AddRange(Controls.codeInlines (firstLines cell.Code codeLinesShown))
-            p.Inlines.Add(LineBreak())
-            let more = Button(Content = $"… {total - codeLinesShown} more lines", Style = Controls.style services.StyleOwner "Link", FontSize = 11.0)
-            more.Click.Add(fun _ -> showAll ())
-            p.Inlines.Add(InlineUIContainer(more, BaselineAlignment = BaselineAlignment.Center))
-        else
-            showAll ()
+        let rec draw () =
+            let colors =
+                match cell.Result with
+                | Some r -> r.colors
+                | None -> null
 
+            codeColored <- not (isNull colors)
+            p.Inlines.Clear()
+
+            if codeExpanded || total <= codeLinesBeforeCollapse then
+                p.Inlines.AddRange(Controls.coloredCodeInlines (cell.Code.Replace("\r\n", "\n")) colors)
+            else
+                p.Inlines.AddRange(Controls.coloredCodeInlines (firstLines cell.Code codeLinesShown) colors)
+                p.Inlines.Add(LineBreak())
+                let more = Button(Content = $"… {total - codeLinesShown} more lines", Style = Controls.style services.StyleOwner "Link", FontSize = 11.0)
+
+                more.Click.Add(fun _ ->
+                    codeExpanded <- true
+                    draw ())
+
+                p.Inlines.Add(InlineUIContainer(more, BaselineAlignment = BaselineAlignment.Center))
+
+        draw ()
+        drawCode <- draw
         p
 
     let runOf (segment: Terminal.Segment) (text: string) =
@@ -765,6 +780,10 @@ type CellView(cell: Cell, services: Services) =
         match cell.Result with
         | None -> ()
         | Some r ->
+            // The compiler's colors of the code come with the result.
+            if not codeColored && not (isNull r.colors) then
+                drawCode ()
+
             let diagnostics = if isNull r.diagnostics then [||] else r.diagnostics
 
             for d in diagnostics |> Array.sortBy (fun d -> if d.severity = Severity.Error then 0 else 1) do

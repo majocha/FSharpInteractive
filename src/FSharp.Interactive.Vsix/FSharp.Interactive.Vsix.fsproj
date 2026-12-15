@@ -34,6 +34,7 @@
   <ItemGroup>
     <Compile Include="..\Shared\Protocol.fs" Link="Shared\Protocol.fs" />
     <Compile Include="Logic\Lexer.fs" />
+    <Compile Include="Logic\Coloring.fs" />
     <Compile Include="Logic\Submission.fs" />
     <Compile Include="Logic\Blocks.fs" />
     <Compile Include="Logic\Terminal.fs" />

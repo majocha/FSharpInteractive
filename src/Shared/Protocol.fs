@@ -167,6 +167,20 @@ type ValueInfo =
         codeNeedsType: bool
     }
 
+/// A name in the code and what the compiler knows it to be, for its color.
+[<CLIMutable>]
+type ColorSpan =
+    {
+        /// 1-based line in the submitted code.
+        line: int
+        /// 0-based start and end column on the line.
+        startColumn: int
+        endColumn: int
+        /// The name of the compiler's SemanticClassificationType, for example "Function" or
+        /// "ReferenceType".
+        kind: string
+    }
+
 [<CLIMutable>]
 type ExecuteResult =
     {
@@ -185,6 +199,9 @@ type ExecuteResult =
         /// The sequence number of the last output notification sent before this result: the
         /// window shows the result after all output up to it.
         outputSequence: int64
+        /// The compiler's colors of the code, from a check in the session as it was before the
+        /// code ran. Null when there are none (a transcript of an earlier version, very long code).
+        colors: ColorSpan[]
     }
 
 [<CLIMutable>]

@@ -53,6 +53,15 @@ let HeaderBackground = live Colors.WhiteSmoke
 let ChipBackground = live Colors.Gainsboro
 let CodeBackground = live Colors.WhiteSmoke
 
+// The brush of each compiler kind (Logic/Coloring.fs).
+let private kindBrushes =
+    let brushes = Dictionary<string, SolidColorBrush>(StringComparer.Ordinal)
+
+    for kind in Coloring.kinds do
+        brushes[kind] <- live Colors.Black
+
+    brushes
+
 let mutable CodeFont = FontFamily "Cascadia Mono, Consolas"
 let mutable CodeSize = 13.0
 let mutable IsDark = false
@@ -111,6 +120,10 @@ let update (formatMap: IClassificationFormatMap) (editorFormatMap: IEditorFormat
         setColor Operator (classified [ "operator" ] foreground)
         setColor Preprocessor (classified [ "preprocessor keyword" ] (if IsDark then rgb 0x9B9B9B else rgb 0x808080))
         setColor TypeName (classified [ "class name"; "type" ] (if IsDark then rgb 0x4EC9B0 else rgb 0x2B91AF))
+
+        for KeyValue(kind, b) in kindBrushes do
+            setColor b (classified (Coloring.classifications kind) foreground)
+
         setColor Dim (blend foreground background 0.45)
         setColor Error ((if IsDark then rgb 0xF48771 else rgb 0xC72E0F))
         setColor Warning ((if IsDark then rgb 0xCCA700 else rgb 0x9A6700))
@@ -135,6 +148,12 @@ let tokenBrush (kind: Lexer.TokenKind) : Brush =
     | Lexer.TokenKind.Preprocessor -> Preprocessor
     | Lexer.TokenKind.TypeVariable -> TypeName
     | _ -> Foreground
+
+/// The brush for a compiler kind (a SemanticClassificationType name); null for a kind without a color.
+let kindBrush (kind: string) : Brush =
+    match kindBrushes.TryGetValue kind with
+    | true, b -> b
+    | _ -> null
 
 /// The brush for an ANSI color; null for the default.
 let terminalBrush (color: Terminal.Color) : Brush =

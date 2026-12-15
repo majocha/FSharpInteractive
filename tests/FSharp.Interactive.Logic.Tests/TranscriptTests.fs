@@ -20,6 +20,7 @@ let private result: ExecuteResult =
         elapsedMilliseconds = 12.5
         workingDirectory = @"C:\work"
         outputSequence = 3L
+        colors = [| { line = 1; startColumn = 4; endColumn = 6; kind = "ReferenceType" } |]
     }
 
 let private cell number code : SavedCell =
@@ -62,6 +63,8 @@ let ``a transcript goes through JSON unchanged`` () =
     Assert.Equal("hello\n", b.output.[0].text.Substring 4)
     Assert.Equal(result.echo, b.result.echo)
     Assert.Equal(7, b.result.values.[0].handle)
+    Assert.Equal("ReferenceType", b.result.colors.[0].kind)
+    Assert.Equal(6, b.result.colors.[0].endColumn)
     Assert.True(Double.IsNaN b.charts[7].ys.[1])
     Assert.Null(b.charts[7].xs)
     Assert.Equal("[0]", b.children[7].[0].name)

@@ -34,7 +34,7 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 
 ## Features
 
-- A transcript of cells: colored code, the file and lines that each cell comes from, the time,
+- A transcript of cells: code with the colors of the editor, also for functions, types and modules, the file and lines that each cell comes from, the time,
   the console output (ANSI colors, `\r` progress lines, and clear screen `ESC[2J`), errors with links to the
   code, and exceptions with their stack trace. Below an exception, each line of your files in the stack trace
   is a link. The link to the file and lines follows your edits while the file is open.

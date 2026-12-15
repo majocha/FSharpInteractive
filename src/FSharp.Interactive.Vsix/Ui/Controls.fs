@@ -279,29 +279,26 @@ let text (value: string) (brush: Brush) =
     if not (isNull brush) then t.Foreground <- brush
     t
 
-/// Runs for F# code, colored as the editor colors it.
-let codeInlines (code: string) : Inline list =
-    let tokens = Lexer.tokenize code
-    let result = Collections.Generic.List<Inline>()
-    let mutable position = 0
+/// Runs for F# code, colored as the editor colors it: the lexer's colors, and the compiler's colors
+/// of the names in `colors` (null for none).
+let coloredCodeInlines (code: string) (colors: FSharp.Interactive.Protocol.ColorSpan[]) : Inline list =
+    [
+        for part in Coloring.parts code (Lexer.tokenize code) colors do
+            let run = Run(code.Substring(part.Start, part.Length))
 
-    for t in tokens do
-        if t.Start > position then
-            result.Add(Run(code.Substring(position, t.Start - position)))
+            match part.Kind, part.Token with
+            | null, Lexer.TokenKind.Identifier -> ()
+            | null, token -> run.Foreground <- Palette.tokenBrush token
+            | kind, _ ->
+                match Palette.kindBrush kind with
+                | null -> ()
+                | b -> run.Foreground <- b
 
-        let run = Run(code.Substring(t.Start, t.Length))
+            run :> Inline
+    ]
 
-        match t.Kind with
-        | Lexer.TokenKind.Identifier -> ()
-        | kind -> run.Foreground <- Palette.tokenBrush kind
-
-        result.Add run
-        position <- t.End
-
-    if position < code.Length then
-        result.Add(Run(code.Substring position))
-
-    List.ofSeq result
+/// Runs for F# code, colored by the lexer.
+let codeInlines (code: string) : Inline list = coloredCodeInlines code null
 
 let copyToClipboard (value: string) =
     try

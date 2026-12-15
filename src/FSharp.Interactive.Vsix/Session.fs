@@ -248,6 +248,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                     elapsedMilliseconds = (if cell.State = Running then (DateTime.Now - cell.Started).TotalMilliseconds else 0.0)
                     workingDirectory = workingDirectory
                     outputSequence = 0L
+                    colors = null
                 }
 
         finish cell Failed
@@ -568,6 +569,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                         elapsedMilliseconds = 0.0
                         workingDirectory = workingDirectory
                         outputSequence = 0L
+                        colors = null
                     }
 
             match Submission.localDirective cell.Code with

@@ -30,7 +30,7 @@ flowchart LR
 | --- | --- |
 | `Program.fs` | Command line, pipe server start, exit when devenv exits |
 | `Server.fs` | The JSON-RPC methods |
-| `Session.fs` | `HostSession`: evaluation thread (STA), language service thread, interrupt |
+| `Session.fs` | `HostSession`: evaluation thread (STA), language service thread, colors thread, interrupt |
 | `ConsoleCapture.fs` | `Console.Out`, `Console.Error` and `Console.In` to and from the window |
 | `Values.fs` | Value previews, expand rows, tables, the handle registry, "Copy as F#" code |
 | `TypeNames.fs`, `TypePatterns.fs` | F# names and active patterns for `System.Type` |
@@ -51,7 +51,7 @@ object. The FSharp.Compiler.Service package does not include it. Do not change i
 | `Settings.fs`, `registration.json` | Tools > Options settings |
 | `TranscriptStore.fs` | Save and load the transcript files |
 | `FSharpInteractive.vsct` | Commands, menus and context menus |
-| `Logic/*.fs` | Logic without VS or WPF. The Logic tests compile these files |
+| `Logic/*.fs` | Logic without VS or WPF, for example the lexer and the code colors (`Coloring.fs`). The Logic tests compile these files |
 | `Editor/*.fs` | MEF parts for editors: input box content type, completion, inline results, cell bars, source links that follow edits (`SourceLinks.fs`) |
 | `Ui/ToolWindow.fs` | The tool window pane: command routing for the window ([keyboard-routing.md](window/keyboard-routing.md)) |
 | `Ui/InteractiveControl.fs` | The window content: toolbar, transcript viewer, Values panel, input box, find bar |

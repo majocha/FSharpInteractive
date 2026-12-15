@@ -41,6 +41,31 @@ type SessionTests(fixture: SessionFixture) =
         Assert.Equal<string[]>([| "X"; "Name" |], rows |> Array.map _.name)
 
     [<Fact>]
+    member _.``the result has the compiler's colors of the code``() =
+        let r = s.Run "let colorF x = x + 1\nlet colorY = colorF 2\nprintfn \"%d\" colorY"
+        Assert.True(r.success, sprintf "%A" r.diagnostics)
+        let has line startColumn kind =
+            r.colors |> Array.exists (fun c -> c.line = line && c.startColumn = startColumn && c.kind = kind)
+        Assert.True(has 1 4 "Function", sprintf "%A" r.colors)
+        Assert.True(has 2 13 "Function", sprintf "%A" r.colors)
+        Assert.True(has 3 9 "Printf", sprintf "%A" r.colors)
+        // A plain value keeps the color of the text.
+        Assert.False(r.colors |> Array.exists (fun c -> c.kind = "Value"))
+
+    [<Fact>]
+    member _.``the check for colors does not resolve packages again``() =
+        let code = "#r \"nuget: A\"\n  #i @\"nuget: ./p\"\n#r \"lib.dll\"\nlet x = 1"
+        Assert.Equal("\n\n#r \"lib.dll\"\nlet x = 1", FSharp.Interactive.Host.Session.withoutPackageDirectives code)
+
+    [<Fact>]
+    member _.``colors come from the session as it was before the code ran``() =
+        s.Run "let colorM x = x" |> ignore
+        // After the run, colorM is an int. In the code, the first colorM is still the function.
+        let r = s.Run "let colorA = colorM 1\nlet colorM = 5"
+        Assert.True(r.success, sprintf "%A" r.diagnostics)
+        Assert.Contains(r.colors, fun c -> c.line = 1 && c.startColumn = 13 && c.kind = "Function")
+
+    [<Fact>]
     member _.``a compile error is a diagnostic, not an exception``() =
         let r = s.Run "let y = undefinedThing + 1"
         Assert.False r.success
