@@ -50,6 +50,10 @@ Exp instance, because the instance can contain their work.
 - `eng\Probe-Interactive.ps1` drives the window through DTE and saves screenshots to
   `artifacts\screenshots`. Run it with Windows PowerShell 5.1. [DESIGN.md](../docs/DESIGN.md)
   (section "Testing") lists the steps.
+- Give `-Steps` as one string with commas (`-Steps 'texts:,shot:a'`). PowerShell 7 makes an array
+  of `'a','b'`, and the probe then reads `,` as `-Width`.
+- The probe uses an Exp instance that runs. To check a start with a folder or a solution, start
+  devenv yourself (`/RootSuffix Exp <folder>`), then run the probe with `texts:` and `names:`.
 - The probe step `clear` clicks the Clear button and answers Yes to its question. Clear asks when the
   transcript has cells that are not saved, so a script that clears needs no `dialog` step.
 - The probe cannot read the mouse cursor. To check a cursor (for example the hand on an inline

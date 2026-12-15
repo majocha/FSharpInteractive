@@ -63,6 +63,38 @@ type InteractivePackage() =
         with _ ->
             null, null, false
 
+    /// Visual Studio opens a solution or a folder now. At the start of Visual Studio, this is true
+    /// before the windows come back, and the solution's file and folder are not known yet.
+    let solutionOpening () =
+        try
+            match Package.GetGlobalService(typeof<SVsSolution>) with
+            | :? IVsSolution as solution ->
+                let mutable opening = null
+
+                ErrorHandler.Succeeded(solution.GetProperty(int __VSPROPID.VSPROPID_IsSolutionOpening, &opening))
+                && (match opening with :? bool as b -> b | _ -> false)
+            | _ -> false
+        with _ ->
+            false
+
+    /// The sessions wait for the solution or the folder that opens (Sessions.whenOpen). An open
+    /// that stops gives no event: a timer looks for its end too. The property must be false at two
+    /// ticks, because the open event comes a moment after it changes.
+    let waitForOpen () =
+        Sessions.waitForOpen ()
+        Log.write "waiting for the solution or folder to open"
+        let timer = System.Windows.Threading.DispatcherTimer(Interval = TimeSpan.FromSeconds 1.0)
+        let mutable ticks = 0
+
+        timer.Tick.Add(fun _ ->
+            ticks <- (if solutionOpening () then 0 else ticks + 1)
+
+            if ticks >= 2 then
+                timer.Stop()
+                Sessions.opened ())
+
+        timer.Start()
+
     /// The solution file, and in Open Folder mode the folder: the place of the transcripts.
     let solutionPlace () =
         match solutionInfo () with
@@ -73,7 +105,10 @@ type InteractivePackage() =
     /// user's profile.
     let solutionDirectory () =
         match solutionInfo () with
-        | directory, _, _ when not (String.IsNullOrEmpty directory) -> directory
+        | directory, _, _ when not (String.IsNullOrEmpty directory) ->
+            // The solution service gives "C:\folder\": the window shows the folder as the host does.
+            let trimmed = directory.TrimEnd('\\', '/')
+            if trimmed.EndsWith ":" then trimmed + "\\" else trimmed
         | _ -> Environment.GetFolderPath Environment.SpecialFolder.UserProfile
 
     override this.InitializeAsync(cancellationToken: CancellationToken, _progress: IProgress<ServiceProgressData>) : Task =
@@ -109,6 +144,9 @@ type InteractivePackage() =
                 session
 
             Sessions.initialize create
+
+            if solutionOpening () then
+                waitForOpen ()
             Sessions.Changed.Add(fun () -> TranscriptStore.SessionsChanged())
 
             try
@@ -126,13 +164,23 @@ type InteractivePackage() =
             Sessions.activate (Sessions.get 0)
 
             try
+                // A transcript that waits for the open loads in SolutionChanged. The sessions go to
+                // the new folder, and the ones that wait for the open start there.
+                let changed () =
+                    TranscriptStore.SolutionChanged()
+
+                    for session in Sessions.list () do
+                        session.FollowSolution()
+
+                    Sessions.opened ()
+
                 Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeCloseSolution.Add(fun _ -> TranscriptStore.SaveAll())
-                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseSolution.Add(fun _ -> TranscriptStore.SolutionChanged())
-                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenSolution.Add(fun _ -> TranscriptStore.SolutionChanged())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseSolution.Add(fun _ -> changed ())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenSolution.Add(fun _ -> changed ())
                 // Open Folder: a folder has its own transcripts (Transcript.fileForSession).
                 Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeCloseFolder.Add(fun _ -> TranscriptStore.SaveAll())
-                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseFolder.Add(fun _ -> TranscriptStore.SolutionChanged())
-                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenFolder.Add(fun _ -> TranscriptStore.SolutionChanged())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseFolder.Add(fun _ -> changed ())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenFolder.Add(fun _ -> changed ())
             with e ->
                 Log.exn "solution events" e
 

@@ -106,6 +106,7 @@ type TranscriptStore(session: SessionManager, solution: unit -> string * string)
     let mutable scheduled = false
     let mutable restoredFrom = DateTime.MinValue
     let mutable forgotten = false
+    let mutable loaded = false
     // Each snapshot has a number, and a file gets only a newer snapshot than the one it has. A
     // write on another thread can wait for the lock after a later SaveNow.
     let mutable snapshots = 0
@@ -170,6 +171,8 @@ type TranscriptStore(session: SessionManager, solution: unit -> string * string)
 
     member _.Session = session
 
+    member _.Loaded = loaded
+
     /// When the restored cells were saved.
     member _.RestoredFrom = restoredFrom
 
@@ -206,6 +209,8 @@ type TranscriptStore(session: SessionManager, solution: unit -> string * string)
             lock writeLock (fun () -> try File.Delete path with e -> Log.exn "delete transcript" e)
 
     member _.Load() =
+        loaded <- true
+
         if enabled () then
             if isNull path then
                 path <- fileNow ()
@@ -259,7 +264,8 @@ type TranscriptStore(session: SessionManager, solution: unit -> string * string)
         let store = TranscriptStore(session, solution)
         stores.Add store
         session.TranscriptChanged.Add(fun () -> store.ScheduleSave())
-        store.Load()
+        // The solution that opens can have loaded the transcript already (SolutionChanged).
+        Sessions.whenOpen (fun () -> if not store.Loaded then store.Load())
         store
 
     /// A session was renamed or a script went to another session: the files say so.

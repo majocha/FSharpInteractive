@@ -156,7 +156,13 @@ type InteractiveToolWindow() as this =
                     Sessions.activate session)
 
             content.Child <- control
-            session.Start()
+
+            // The session starts in the folder of the solution: it waits for the solution that opens.
+            let opened = session
+            Sessions.whenOpen (fun () ->
+                match Sessions.tryGet opened.Id with
+                | Some s when obj.ReferenceEquals(s, opened) -> opened.Start()
+                | _ -> ())
         with e ->
             Log.exn "tool window" e
             content.Child <- System.Windows.Controls.TextBlock(Text = $"F# Interactive could not open: {e.Message}", Margin = System.Windows.Thickness 8.0)

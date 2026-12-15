@@ -51,6 +51,10 @@ To give one session its own options, or to have more than one session, see
 The working folder of the session is the folder of the script that the code came from. For code from the
 input box, it is the folder of the last script. The line under the input box shows the folder.
 
+A session starts in the folder of the solution, or of the folder that you opened with Open Folder. Without
+a solution or a folder, it starts in your user profile. When you open or close a solution or a folder, the
+session goes to the new folder and keeps its values. The next code from the input box runs there.
+
 ## Console input
 
 When code reads from the console (for example `Console.ReadLine()`), the cell shows an input field. Type

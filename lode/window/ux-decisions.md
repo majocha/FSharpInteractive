@@ -16,5 +16,8 @@ when you change the code nearby. [docs/guide/](../../docs/guide/) tells the beha
   in the newest lines.
 - **An inline result whose cell is gone stays** as text, without the link. Reason: its text still
   tells what the code gave.
+- **The session follows the solution or the folder** that opens or closes, and keeps its values. It
+  does not restart. Reason: the line under the input box showed the user's profile after a folder
+  opened, and a restart would remove the values.
 - **Esc in the input box clears it.** Ctrl+Z gives the text back (the owner checked this), so Esc
   asks nothing.

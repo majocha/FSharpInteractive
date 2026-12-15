@@ -620,7 +620,8 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
                     if gen = generation && obj.ReferenceEquals(running, cell) then
                         running <- null
-                        workingDirectory <- result.workingDirectory
+                        // A folder that waits for the next code from the input box is where that code runs.
+                        workingDirectory <- (if isNull pendingDirectory then result.workingDirectory else pendingDirectory)
                         cell.Result <- Some result
                         finish cell (if result.success then Succeeded elif result.cancelled then Cancelled else Failed)
                         setState Ready
@@ -663,6 +664,25 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     member this.Start() =
         if state = Stopped then
             this.StartCore()
+
+    /// A solution or a folder opened or closed: the session goes to its folder (InitialDirectory),
+    /// and keeps its values. The process changes its folder with the next code from the input box,
+    /// as for a spare; code from a script goes to the script's folder in any case.
+    member this.FollowSolution() =
+        let same (a: string) (b: string) =
+            not (isNull a) && not (isNull b)
+            && String.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+
+        match (try this.InitialDirectory.Invoke() with _ -> null) with
+        | null -> ()
+        | directory when same directory workingDirectory -> ()
+        | directory ->
+            workingDirectory <- directory
+
+            if connection.IsSome then
+                pendingDirectory <- directory
+
+            stateChanged.Trigger state
 
     member private this.Kick() =
         match state with
@@ -917,6 +937,31 @@ module Sessions =
 
     /// Called by the package: makes a new session with an id.
     let initialize (create: int -> SessionManager) = factory <- create
+
+    let private afterOpen = List<unit -> unit>()
+    let mutable private opening = false
+
+    /// Called by the package when Visual Studio starts with a solution or a folder that is not
+    /// open yet. The window comes before them: without the wait, it showed the transcript without
+    /// a solution, and its session started in the user's profile.
+    let waitForOpen () = opening <- true
+
+    /// Runs the action now, or after the solution or the folder that opens.
+    let whenOpen (action: unit -> unit) =
+        if opening then afterOpen.Add action else action ()
+
+    /// The solution or the folder is open, or its open stopped: the actions that wait run.
+    let opened () =
+        if opening then
+            opening <- false
+            let actions = List.ofSeq afterOpen
+            afterOpen.Clear()
+
+            for action in actions do
+                try
+                    action ()
+                with e ->
+                    Log.exn "after open" e
 
     let list () = all |> Seq.sortBy _.Id |> List.ofSeq
 
