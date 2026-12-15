@@ -490,13 +490,13 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                     try
                         let! conn = starting
 
+                        // pendingDirectory stays: a new process starts in `directory`, so the move
+                        // does nothing, and a FollowSolution during the start is not lost.
                         if conn.Exited.IsCompleted then
-                            pendingDirectory <- null
                             return! fresh ()
                         else
                             return conn
                     with _ ->
-                        pendingDirectory <- null
                         return! fresh ()
                 }
             | Some _ when String.IsNullOrWhiteSpace options ->
@@ -667,7 +667,8 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
     /// A solution or a folder opened or closed: the session goes to its folder (InitialDirectory),
     /// and keeps its values. The process changes its folder with the next code from the input box,
-    /// as for a spare; code from a script goes to the script's folder in any case.
+    /// as for a spare; code from a script goes to the script's folder in any case. The host changes
+    /// its folder only before a submission, so code that runs now keeps its folder.
     member this.FollowSolution() =
         let same (a: string) (b: string) =
             not (isNull a) && not (isNull b)
@@ -679,7 +680,9 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         | directory ->
             workingDirectory <- directory
 
-            if connection.IsSome then
+            // Starting: the process can be a spare in another folder, and Initialize must not show
+            // the folder where the process started.
+            if state <> Stopped then
                 pendingDirectory <- directory
 
             stateChanged.Trigger state
