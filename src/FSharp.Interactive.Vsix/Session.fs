@@ -946,10 +946,13 @@ module Sessions =
     let private afterOpen = List<unit -> unit>()
     let mutable private opening = false
 
-    /// Called by the package when Visual Studio starts with a solution or a folder that is not
-    /// open yet. The window comes before them: without the wait, it showed the transcript without
-    /// a solution, and its session started in the user's profile.
+    /// Called by the package when a solution or a folder starts to open, also at the start of
+    /// Visual Studio, where the windows come before the solution. Without the wait, a window showed
+    /// the transcript of the old place, and a new session started in the old folder.
     let waitForOpen () = opening <- true
+
+    /// Work waits for a solution or a folder that opens.
+    let waiting () = opening
 
     /// Runs the action now, or after the solution or the folder that opens.
     let whenOpen (action: unit -> unit) =

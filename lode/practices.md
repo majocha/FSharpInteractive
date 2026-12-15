@@ -28,9 +28,14 @@
 - A subscription from a short-lived object to a long-lived source returns an `IDisposable`. Its
   owner disposes it ([DESIGN.md](../docs/DESIGN.md), "Subscriptions and lifetimes").
 - At the start of Visual Studio, the package and the restored windows come before the solution or
-  the folder. Code that needs the solution's place (the transcript file, the session's folder) runs
-  in `Sessions.whenOpen`. Reason: before, the window showed the transcript without a solution, and
-  the session started in the user's profile ([DESIGN.md](../docs/DESIGN.md), "More than one session").
+  the folder. A switch closes the old solution before `VSPROPID_IsSolutionOpening` is true, and
+  Open Folder has no event before the open. Code that needs the solution's place (the transcript
+  file, the session's folder) runs in `Sessions.whenOpen`. Reason: before, the window showed the
+  transcript without a solution, with its errors, while a solution opened, and the session started
+  in the user's profile ([DESIGN.md](../docs/DESIGN.md), "More than one session").
+- To check the order of the solution events, read `vsix.log`: "waiting for the solution or folder
+  to open", "solution closed", "solution changed". The start window is off in the Exp instance, so
+  a test there cannot show a solution that opens from the start window.
 - The handlers of a finished cell run in `try`/`with`. A handler that throws must not keep the session busy.
 - In the host, user code that the window starts (expand, table, chart, variables) runs on its own
   thread with a time limit.

@@ -254,9 +254,27 @@ type TranscriptStore(session: SessionManager, solution: unit -> string * string)
         for store in List.ofSeq stores do
             store.Reload()
 
+    /// A solution or a folder starts to open: saves the transcripts, and takes them from the
+    /// windows until it is open (SolutionChanged). A cell that runs stays.
+    static member UnloadAll() =
+        TranscriptStore.SaveAll()
+
+        for store in List.ofSeq stores do
+            store.Unload()
+
+    member private this.Unload() =
+        path <- null
+        loaded <- false
+        session.Clear()
+
     member private this.Reload() =
         path <- fileNow ()
-        session.Clear()
+
+        // After UnloadAll, the cells are the ones that ran during the open: they stay, after the
+        // restored cells, and go to the file of the new place.
+        if loaded then
+            session.Clear()
+
         this.Load()
 
     /// Starts to keep the transcript of the session: loads the saved one and saves on each change.

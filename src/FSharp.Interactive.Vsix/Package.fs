@@ -77,23 +77,42 @@ type InteractivePackage() =
         with _ ->
             false
 
-    /// The sessions wait for the solution or the folder that opens (Sessions.whenOpen). An open
-    /// that stops gives no event: a timer looks for its end too. The property must be false at two
-    /// ticks, because the open event comes a moment after it changes.
-    let waitForOpen () =
-        Sessions.waitForOpen ()
-        Log.write "waiting for the solution or folder to open"
-        let timer = System.Windows.Threading.DispatcherTimer(Interval = TimeSpan.FromSeconds 1.0)
-        let mutable ticks = 0
+    /// The solution or the folder changed: the transcripts of the new place load, the sessions go
+    /// to its folder, and the work that waited for the open runs.
+    let changed () =
+        Log.write "solution changed"
+        TranscriptStore.SolutionChanged()
 
-        timer.Tick.Add(fun _ ->
-            ticks <- (if solutionOpening () then 0 else ticks + 1)
+        for session in Sessions.list () do
+            session.FollowSolution()
 
-            if ticks >= 2 then
-                timer.Stop()
-                Sessions.opened ())
+        Sessions.opened ()
 
-        timer.Start()
+    /// A solution or a folder starts to open: the windows show no transcript until it is open, and
+    /// the work that needs its place waits (Sessions.whenOpen). Without this, the transcript of the
+    /// old place (often the one without a solution, with its errors) showed while the solution
+    /// loaded. An open that stops gives no event: a timer looks for its end too. The property must
+    /// be false at two ticks, because the open event comes a moment after it changes.
+    /// Code that runs during the wait stays in the transcript of the new place.
+    let beginOpen () =
+        if not (Sessions.waiting ()) then
+            Log.write "waiting for the solution or folder to open"
+            Sessions.waitForOpen ()
+            TranscriptStore.UnloadAll()
+            let timer = System.Windows.Threading.DispatcherTimer(Interval = TimeSpan.FromSeconds 0.5)
+            let mutable ticks = 0
+
+            timer.Tick.Add(fun _ ->
+                if not (Sessions.waiting ()) then
+                    timer.Stop()
+                else
+                    ticks <- (if solutionOpening () then 0 else ticks + 1)
+
+                    if ticks >= 2 then
+                        timer.Stop()
+                        changed ())
+
+            timer.Start()
 
     /// The solution file, and in Open Folder mode the folder: the place of the transcripts.
     let solutionPlace () =
@@ -146,7 +165,7 @@ type InteractivePackage() =
             Sessions.initialize create
 
             if solutionOpening () then
-                waitForOpen ()
+                beginOpen ()
             Sessions.Changed.Add(fun () -> TranscriptStore.SessionsChanged())
 
             try
@@ -164,22 +183,20 @@ type InteractivePackage() =
             Sessions.activate (Sessions.get 0)
 
             try
-                // A transcript that waits for the open loads in SolutionChanged. The sessions go to
-                // the new folder, and the ones that wait for the open start there.
-                let changed () =
-                    TranscriptStore.SolutionChanged()
+                // A close can be the first part of an open of another solution or folder, and
+                // IsSolutionOpening is still false then. So a close waits too: without an open,
+                // the transcripts without a solution load after the timer.
+                let closed () =
+                    Log.write "solution closed"
+                    beginOpen ()
 
-                    for session in Sessions.list () do
-                        session.FollowSolution()
-
-                    Sessions.opened ()
-
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeOpenSolution.Add(fun _ -> beginOpen ())
                 Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeCloseSolution.Add(fun _ -> TranscriptStore.SaveAll())
-                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseSolution.Add(fun _ -> changed ())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseSolution.Add(fun _ -> closed ())
                 Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenSolution.Add(fun _ -> changed ())
                 // Open Folder: a folder has its own transcripts (Transcript.fileForSession).
                 Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnBeforeCloseFolder.Add(fun _ -> TranscriptStore.SaveAll())
-                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseFolder.Add(fun _ -> changed ())
+                Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterCloseFolder.Add(fun _ -> closed ())
                 Microsoft.VisualStudio.Shell.Events.SolutionEvents.OnAfterOpenFolder.Add(fun _ -> changed ())
             with e ->
                 Log.exn "solution events" e
