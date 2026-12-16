@@ -32,6 +32,9 @@ module Methods =
     let QuickInfo = "fsi/quickInfo"
 
     [<Literal>]
+    let SignatureHelp = "fsi/signatureHelp"
+
+    [<Literal>]
     let Check = "fsi/check"
 
     [<Literal>]
@@ -255,6 +258,40 @@ type QuickInfoResult =
         /// 0-based start and end column of the identifier on the line.
         startColumn: int
         endColumn: int
+    }
+
+/// A parameter in the label of a signature.
+[<CLIMutable>]
+type SignatureParameter =
+    {
+        name: string
+        /// The place of the parameter in the label.
+        start: int
+        length: int
+    }
+
+/// One signature: a method overload, or an F# function with its curried parameters.
+[<CLIMutable>]
+type SignatureItem =
+    {
+        /// The signature as F# text, for example "String.Join(separator: string, values: obj array) : string".
+        label: string
+        documentation: string
+        parameters: SignatureParameter[]
+    }
+
+/// The signatures of the method or function that the caret is in the arguments of.
+[<CLIMutable>]
+type SignatureHelpResult =
+    {
+        signatures: SignatureItem[]
+        /// The signature that fits the arguments best, and the parameter at the caret.
+        activeSignature: int
+        activeParameter: int
+        /// 0-based line and column where the arguments start: the signature help closes when the
+        /// caret goes before it.
+        line: int
+        column: int
     }
 
 [<CLIMutable>]

@@ -54,6 +54,8 @@ Exp instance, because the instance can contain their work.
   of `'a','b'`, and the probe then reads `,` as `-Width`.
 - The probe uses an Exp instance that runs. To check a start with a folder or a solution, start
   devenv yourself (`/RootSuffix Exp <folder>`), then run the probe with `texts:` and `names:`.
+- A step cannot contain a comma: the probe splits `-Steps` at commas. So `type:` cannot type a
+  comma. Use a test of the host for code with commas.
 - The probe step `clear` clicks the Clear button and answers Yes to its question. Clear asks when the
   transcript has cells that are not saved, so a script that clears needs no `dialog` step.
 - The probe cannot read the mouse cursor. To check a cursor (for example the hand on an inline

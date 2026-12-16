@@ -27,6 +27,7 @@ type TestSession(arguments: string[]) =
     member _.Complete(position: TextPosition) = session.Complete position
     member _.CompletionDetail(request: CompletionDetailRequest) = session.CompletionDetail request
     member _.QuickInfo(position: TextPosition) = session.QuickInfo position
+    member _.SignatureHelp(position: TextPosition) = session.SignatureHelp position
     member _.Check(code: string) = session.Check code
     member _.CheckWith(code: string, token: Threading.CancellationToken) = session.Check(code, token)
     member _.Variables() = session.Variables()

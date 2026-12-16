@@ -316,3 +316,55 @@ type LanguageVersionTests() =
         let current = TestSession()
         let passed = current.Run code
         Assert.True(passed.success, sprintf "%A" passed)
+
+type SignatureHelpTests(fixture: SessionFixture) =
+    let s = fixture.Get
+
+    /// Signature help with the caret at the end of the code.
+    let help (code: string) =
+        let lines = code.Split('\n')
+        wait (s.SignatureHelp { code = code; line = lines.Length - 1; column = lines[lines.Length - 1].Length })
+
+    /// The label of the active signature, and the text of its active parameter.
+    let active (code: string) =
+        let r = help code
+        Assert.False(isNull (box r), $"no signature help for {code}")
+        let g = r.signatures[r.activeSignature]
+        let p = g.parameters[r.activeParameter]
+        g.label, g.label.Substring(p.start, p.length)
+
+    interface IClassFixture<SessionFixture>
+
+    [<Fact>]
+    member _.``a method call gives its overloads and the argument at the caret``() =
+        let r = help "System.String.Join(\", \", "
+        Assert.True(r.signatures.Length > 3)
+        Assert.Equal(1, r.activeParameter)
+        Assert.All(r.signatures, fun g -> Assert.StartsWith("Join(", g.label))
+        // The arguments start after the parenthesis.
+        Assert.Equal(19, r.column)
+
+    [<Fact>]
+    member _.``a method call without arguments and without a closing parenthesis``() =
+        let label, parameter = active "System.Math.Max("
+        Assert.StartsWith("Max(val1: ", label)
+        Assert.StartsWith("val1: ", parameter)
+        Assert.DoesNotContain(": :", label)
+
+    [<Fact>]
+    member _.``a function application gives its curried parameters``() =
+        Assert.Equal(("map (mapping: 'T -> 'U) (list: 'T list) : 'U list", "(mapping: 'T -> 'U)"), active "List.map ")
+        Assert.Equal("(list: 'T list)", snd (active "List.map id "))
+        // In the argument, the caret is still at that argument.
+        Assert.Equal("(mapping: 'T -> 'U)", snd (active "List.map id"))
+
+    [<Fact>]
+    member _.``a function of the session``() =
+        s.Run "let addTwo a b = a + b" |> ignore
+        Assert.Equal(("addTwo (a: int) (b: int) : int", "(b: int)"), active "addTwo 1 ")
+
+    [<Fact>]
+    member _.``no signature help outside arguments``() =
+        Assert.Null(box (help "let x = 1 "))
+        // All the parameters have an argument.
+        Assert.Null(box (help "List.map id [ 1 ] "))

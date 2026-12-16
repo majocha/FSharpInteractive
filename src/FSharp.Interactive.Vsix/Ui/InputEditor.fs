@@ -73,6 +73,7 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
     let contentTypes = componentModel.GetService<IContentTypeRegistryService>()
     let completion = componentModel.GetService<IAsyncCompletionBroker>()
     let quickInfo = componentModel.GetService<IAsyncQuickInfoBroker>()
+    let signatureHelp = componentModel.GetService<ISignatureHelpBroker>()
     let oleProvider = Package.GetGlobalService(typeof<Microsoft.VisualStudio.OLE.Interop.IServiceProvider>) :?> Microsoft.VisualStudio.OLE.Interop.IServiceProvider
 
     let history = History(500)
@@ -329,13 +330,15 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
         | _ -> clearErrors ()
 
     let caretLine () = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber
-    let isPopupOpen () = completion.IsCompletionActive view || quickInfo.IsQuickInfoActive view
+    let isPopupOpen () =
+        completion.IsCompletionActive view || quickInfo.IsQuickInfoActive view || signatureHelp.IsSignatureHelpActive view
 
     let submit (force: bool) =
         let code = Submission.stripDoubleSemicolon (text ())
 
         if not (String.IsNullOrWhiteSpace code) then
             remember code
+            signatureHelp.DismissAllSessions view
 
             setText "" true
             onSubmit code
@@ -391,6 +394,14 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
                 // Ctrl+Enter and Ctrl+Shift+Enter
                 submit true
                 true
+            // Up and Down show the other overloads, Esc closes the signature help.
+            | VSConstants.VSStd2KCmdID.UP when signatureHelp.IsSignatureHelpActive view && not (completion.IsCompletionActive view) ->
+                SignatureHelp.selectOther signatureHelp view -1
+            | VSConstants.VSStd2KCmdID.DOWN when signatureHelp.IsSignatureHelpActive view && not (completion.IsCompletionActive view) ->
+                SignatureHelp.selectOther signatureHelp view 1
+            | VSConstants.VSStd2KCmdID.CANCEL when signatureHelp.IsSignatureHelpActive view && not (completion.IsCompletionActive view) ->
+                signatureHelp.DismissAllSessions view
+                true
             | VSConstants.VSStd2KCmdID.UP when not (isPopupOpen ()) && caretLine () = 0 && view.Selection.IsEmpty ->
                 match history.Previous(text ()) with
                 | Some entry -> setText entry true
@@ -442,6 +453,13 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
                             | _ -> ())
                     )
                     |> ignore
+            | _ -> ()
+
+            // A typed character that starts or ends an argument asks for signature help. After the
+            // change, so that the caret is after the character.
+            match e.Changes |> Seq.tryExactlyOne with
+            | Some change when not settingText && change.OldLength = 0 && SignatureHelp.isTrigger change.NewText ->
+                view.VisualElement.Dispatcher.BeginInvoke(Action(fun () -> SignatureHelp.request signatureHelp view)) |> ignore
             | _ -> ()
 
             if e.After.Length = 0 then

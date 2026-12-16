@@ -374,6 +374,157 @@ type private Worker(name: string, apartment: ApartmentState, stackSize: int) =
 
         completion.Task
 
+/// Signature help: the parameters of the call at the caret, as labels with the place of each
+/// parameter in them.
+module private Signatures =
+
+    /// A label from its parts: the text before the parameters, the parameters with their
+    /// separators, and the text after them.
+    let private label (prefix: string) (parameters: (string * string * string) list) (suffix: string) =
+        let sb = Text.StringBuilder(prefix)
+
+        let placed =
+            [|
+                for before, name, text in parameters do
+                    sb.Append(before: string) |> ignore
+                    let start = sb.Length
+                    sb.Append(text: string) |> ignore
+                    { name = name; start = start; length = text.Length }
+            |]
+
+        sb.Append(suffix: string) |> ignore
+        sb.ToString(), placed
+
+    /// A method call with parentheses: all overloads. The active parameter is the number of
+    /// arguments that end before the caret.
+    let ofMethods
+        (check: FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults)
+        (lineAt: int -> string)
+        (locations: ParameterLocations)
+        (caret: Position)
+        =
+        let finish = locations.LongIdEndLocation
+        let group = check.GetMethods(finish.Line, finish.Column, lineAt (finish.Line - 1), Some locations.LongId)
+
+        if group.Methods.Length = 0 then
+            Unchecked.defaultof<SignatureHelpResult>
+        else
+            let active =
+                locations.TupleEndLocations
+                |> Array.filter (fun e -> Position.posLt e caret)
+                |> Array.length
+                // The last end is the end of all the arguments.
+                |> min (max 0 (locations.TupleEndLocations.Length - 1))
+
+            let signatures =
+                group.Methods
+                |> Array.map (fun m ->
+                    let parameters =
+                        m.Parameters
+                        |> Array.mapi (fun i p ->
+                            (if i = 0 then "" else ", "), p.ParameterName, (richText p.Display).Replace("[<System.ParamArray>] ", "[<ParamArray>] "))
+                        |> List.ofArray
+
+                    // The compiler's text starts with ": ".
+                    let returns = (richText m.ReturnTypeText).TrimStart(':', ' ')
+                    let text, placed = label (group.MethodName + "(") parameters (if returns = "" then ")" else $") : {returns}")
+                    { label = text; documentation = documentation m.XmlDoc; parameters = placed }, m)
+
+            // The first overload with enough parameters for the arguments.
+            let best =
+                signatures
+                |> Array.tryFindIndex (fun (_, m) -> m.HasParamArrayArg || m.Parameters.Length > active)
+                |> Option.defaultValue 0
+
+            let start = locations.OpenParenLocation
+
+            {
+                signatures = signatures |> Array.map fst
+                activeSignature = best
+                activeParameter = active
+                line = start.Line - 1
+                column = start.Column + 1
+            }
+
+    /// An F# function application without parentheses, for example `List.map f `: the curried
+    /// parameters of the function. The active parameter is the number of arguments that end
+    /// before the caret.
+    let ofFunction
+        (parse: FSharp.Compiler.CodeAnalysis.FSharpParseFileResults)
+        (check: FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults)
+        (lineAt: int -> string)
+        (caret: Position)
+        =
+        // The function, and the arguments that the code already has. Without arguments
+        // (`List.map `), the name before the caret.
+        let applied =
+            match parse.TryRangeOfFunctionOrMethodBeingApplied caret with
+            | Some range ->
+                // The parser finds the arguments from the start of the function's name.
+                let arguments =
+                    parse.GetAllArgumentsForFunctionApplicationAtPosition range.Start
+                    |> Option.defaultValue []
+
+                Some(range, arguments |> List.filter (fun r -> Position.posLt r.End caret) |> List.length)
+            | None ->
+                let text = lineAt (caret.Line - 1)
+                let before = text.Substring(0, min caret.Column text.Length)
+
+                if before.Length > 0 && Char.IsWhiteSpace before[before.Length - 1] then
+                    let trimmed = before.TrimEnd()
+
+                    match QuickParse.GetCompleteIdentifierIsland false text (trimmed.Length - 1) with
+                    | Some(island, endColumn, _) when endColumn = trimmed.Length && island.Length > 0 ->
+                        let range = Range.mkRange "" (Position.mkPos caret.Line (endColumn - island.Length)) (Position.mkPos caret.Line endColumn)
+                        Some(range, 0)
+                    | _ -> None
+                else
+                    None
+
+        match applied with
+        | None -> Unchecked.defaultof<SignatureHelpResult>
+        | Some(range, active) ->
+            let lineText = lineAt (range.EndLine - 1)
+            let name = lineText.Substring(range.StartColumn, max 0 (min lineText.Length range.EndColumn - range.StartColumn))
+            let names = name.Split('.') |> Array.map (fun n -> n.Trim('`')) |> Array.filter (String.IsNullOrEmpty >> not) |> List.ofArray
+
+            match check.GetSymbolUseAtLocation(range.EndLine, range.EndColumn, lineText, names) with
+            | Some use' when use'.IsFromUse ->
+                match use'.Symbol with
+                | :? FSharpMemberOrFunctionOrValue as f when not f.IsMember && f.CurriedParameterGroups.Count > 0 && active < f.CurriedParameterGroups.Count ->
+                    let format (t: FSharpType) = t.Format use'.DisplayContext
+
+                    let groupText (group: IList<FSharpParameter>) =
+                        let one (p: FSharpParameter) =
+                            match p.Name with
+                            | Some n -> $"{n}: {format p.Type}"
+                            | None -> format p.Type
+
+                        match List.ofSeq group with
+                        | [ p ] when p.Type.HasTypeDefinition && p.Type.TypeDefinition.DisplayName = "unit" && p.Name.IsNone -> "()"
+                        | [ p ] -> $"({one p})"
+                        | ps -> "(" + String.Join(", ", ps |> List.map one) + ")"
+
+                    let groupName (group: IList<FSharpParameter>) =
+                        group |> Seq.choose _.Name |> String.concat ", "
+
+                    let parameters =
+                        f.CurriedParameterGroups
+                        |> Seq.map (fun g -> " ", groupName g, groupText g)
+                        |> List.ofSeq
+
+                    let text, placed = label f.DisplayName parameters $" : {format f.ReturnParameter.Type}"
+
+                    {
+                        signatures = [| { label = text; documentation = documentation f.XmlDoc; parameters = placed } |]
+                        activeSignature = 0
+                        activeParameter = active
+                        line = range.EndLine - 1
+                        column = range.EndColumn
+                    }
+                | _ -> Unchecked.defaultof<SignatureHelpResult>
+            | _ -> Unchecked.defaultof<SignatureHelpResult>
+
 /// Longer code gets no compiler colors: its check would delay the result, and its colors would
 /// make the result and the saved transcript large.
 let maxColoredCode = 50_000
@@ -867,6 +1018,39 @@ type HostSession(arguments: string[], output: OutputChannel) =
                         startColumn = max 0 (endColumn - (island.Split('.') |> Array.last).Length)
                         endColumn = endColumn
                     })
+
+    /// The signatures of the method or function whose arguments the caret is in. A method call with
+    /// parentheses gives its overloads; an F# function application gives its curried parameters.
+    /// Null when the caret is not in arguments.
+    member _.SignatureHelp(position: TextPosition, ?token: CancellationToken) : Task<SignatureHelpResult> =
+        onService token (fun () ->
+            let caret = Position.mkPos (position.line + 1) position.column
+
+            let methods (code: string) =
+                let parse, check, _ = session.ParseAndCheckInteraction(normalize code)
+
+                match parse.FindParameterLocations caret with
+                | Some locations when not locations.LongId.IsEmpty && Position.posGt caret locations.OpenParenLocation ->
+                    Some(Signatures.ofMethods check (lineAt code) locations caret)
+                | _ -> None
+
+            // `String.Join(` with no argument and no closing parenthesis is not a call for the
+            // parser yet: with a ")" at the caret, it is.
+            let withParen () =
+                let all = lines position.code
+
+                if position.line < all.Length && position.column <= all[position.line].Length then
+                    let line = all[position.line]
+                    all[position.line] <- line.Substring(0, position.column) + ")" + line.Substring position.column
+                    methods (String.Join("\n", all))
+                else
+                    None
+
+            match methods position.code |> Option.orElseWith withParen with
+            | Some result -> result
+            | None ->
+                let parse, check, _ = session.ParseAndCheckInteraction(normalize position.code)
+                Signatures.ofFunction parse check (lineAt position.code) caret)
 
     /// The input box's errors and the colors of its names, from one check.
     member _.Check(code: string, ?token: CancellationToken) : Task<CheckResult> =

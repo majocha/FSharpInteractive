@@ -7,6 +7,17 @@ The colors are the colors of the F# editor, also for functions, types and module
 the names of the code that ran before, so a function from an earlier cell has the function color. The
 names get their colors about half a second after you stop typing.
 
+## Signature help
+
+When you type the arguments of a method or a function, a box shows its parameters. The parameter at
+the caret is bold.
+
+- A method call: type `(` or `,`, for example `System.Math.Max(`. The box shows all the overloads.
+  Up and Down show the other overloads.
+- An F# function: type a space after the function or after an argument, for example `List.map `.
+  Functions from earlier cells work too.
+- Esc closes the box. The next Esc clears the input.
+
 ## Run the input
 
 By default, the keys work as in notebooks:

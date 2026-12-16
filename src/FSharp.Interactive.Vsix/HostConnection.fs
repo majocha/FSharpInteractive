@@ -109,6 +109,9 @@ type Connection internal (proc: Process, rpc: JsonRpc, stderr: StringBuilder, ex
     member _.QuickInfo(position: TextPosition, token: CancellationToken) =
         rpc.InvokeWithParameterObjectAsync<QuickInfoResult>(Methods.QuickInfo, position, token)
 
+    member _.SignatureHelp(position: TextPosition, token: CancellationToken) =
+        rpc.InvokeWithParameterObjectAsync<SignatureHelpResult>(Methods.SignatureHelp, position, token)
+
     member _.Check(position: TextPosition, token: CancellationToken) =
         rpc.InvokeWithParameterObjectAsync<CheckResult>(Methods.Check, position, token)
 

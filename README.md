@@ -96,6 +96,7 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
   so you can change it before you run it. Files from Solution Explorer work too.
 - An input box that is a real editor: F# colors, completion, Quick Info, smart indent and history (Up and Down).
   The colors of names (functions, types, modules) come from the session, so they know the code that ran before.
+  Signature help shows the parameters of a method (with its overloads) or of an F# function while you type its arguments.
   As in notebooks, Enter adds a line and Shift+Enter runs the input. Enter after a final `;;` also runs it.
   Ctrl+Enter always runs. To have Enter run complete input and Shift+Enter add a line (as in the F#
   Interactive console), set "Enter runs complete input" in Tools > Options > F# Interactive. The box grows with the code up to half

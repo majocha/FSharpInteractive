@@ -41,6 +41,9 @@ type RpcTarget internal (session: HostSession, shutdown: TaskCompletionSource<un
     [<JsonRpcMethod(Methods.QuickInfo, UseSingleObjectParameterDeserialization = true)>]
     member _.QuickInfo(position: TextPosition, token: CancellationToken) = session.QuickInfo(position, token)
 
+    [<JsonRpcMethod(Methods.SignatureHelp, UseSingleObjectParameterDeserialization = true)>]
+    member _.SignatureHelp(position: TextPosition, token: CancellationToken) = session.SignatureHelp(position, token)
+
     [<JsonRpcMethod(Methods.Check, UseSingleObjectParameterDeserialization = true)>]
     member _.Check(position: TextPosition, token: CancellationToken) = session.Check(position.code, token)
 

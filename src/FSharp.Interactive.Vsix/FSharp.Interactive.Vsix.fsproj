@@ -56,6 +56,7 @@
     <Compile Include="TranscriptStore.fs" />
     <Compile Include="Editor\ContentType.fs" />
     <Compile Include="Editor\Completion.fs" />
+    <Compile Include="Editor\SignatureHelp.fs" />
     <Compile Include="Editor\InputErrors.fs" />
     <Compile Include="Ui\Palette.fs" />
     <Compile Include="Ui\Controls.fs" />
