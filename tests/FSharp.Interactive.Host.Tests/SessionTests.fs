@@ -126,8 +126,8 @@ type SessionTests(fixture: SessionFixture) =
         let check = s.CheckWith("let x: int = \"text\"", cancelled.Token)
         Assert.Throws<Tasks.TaskCanceledException>(fun () -> wait check |> ignore) |> ignore
         // The next request runs.
-        let diagnostics = wait (s.Check "let x: int = \"text\"")
-        Assert.NotEmpty diagnostics
+        let result = wait (s.Check "let x: int = \"text\"")
+        Assert.NotEmpty result.diagnostics
 
     [<Fact>]
     member _.``quick info``() =
@@ -138,15 +138,27 @@ type SessionTests(fixture: SessionFixture) =
 
     [<Fact>]
     member _.``check reports type errors as you type``() =
-        let ds = wait (s.Check "let x: int = \"s\"")
+        let ds = (wait (s.Check "let x: int = \"s\"")).diagnostics
         Assert.Contains(ds, fun d -> d.code = 1)
 
     [<Fact>]
     member _.``check knows the session's bindings``() =
         s.Run "let checkedBinding = 41" |> ignore
-        Assert.Empty(wait (s.Check "checkedBinding + 1"))
-        let ds = wait (s.Check "checkedBinding + \"a\"")
+        Assert.Empty((wait (s.Check "checkedBinding + 1")).diagnostics)
+        let ds = (wait (s.Check "checkedBinding + \"a\"")).diagnostics
         Assert.Contains(ds, fun d -> d.severity = "error" && d.startLine = 1)
+
+    [<Fact>]
+    member _.``check gives the colors of the input's names``() =
+        s.Run "let coloredFunction x = x + 1" |> ignore
+        let result = wait (s.Check "coloredFunction 1 |> printfn \"%d\"\nList.map")
+        let kindAt line column = result.colors |> Array.tryFind (fun c -> c.line = line && c.startColumn = column) |> Option.map _.kind
+        // A function of the session, a printf format, a module and its function.
+        Assert.Equal(Some "Function", kindAt 1 0)
+        Assert.Contains(result.colors, fun c -> c.line = 1 && c.kind = "Printf")
+        Assert.Contains(result.colors, fun c -> c.line = 2 && c.startColumn = 0 && c.endColumn = 4 && c.kind = "Module")
+        // The span of `map` is 5-8 or, after other checks in the session, 0-8 (Coloring.offsets).
+        Assert.Contains(result.colors, fun c -> c.line = 2 && c.endColumn = 8 && c.kind = "Function")
 
     [<Fact>]
     member _.``variables list the bindings``() =

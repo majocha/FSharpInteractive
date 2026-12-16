@@ -59,3 +59,32 @@ let ``each kind with a color has classifications`` () =
 
     Assert.Empty(Coloring.classifications "Value")
     Assert.Equal<string list>([ "FSharp.Function"; "method name" ], Coloring.classifications "Function")
+
+[<Fact>]
+let ``the input box gives the names as offsets, also names that overlap after an edit`` () =
+    let code = "List.map f"
+    let text (p: Coloring.Part) = code.Substring(p.Start, p.Length), (if isNull p.Kind then string p.Token else p.Kind)
+
+    let result =
+        Coloring.partsOf code.Length (tokenize code) [| struct (0, 4, "Module"); struct (2, 6, "Function"); struct (9, 12, "Function") |]
+        |> Array.map text
+        |> List.ofArray
+
+    // The second name starts in the first one: its rest has its color. The last name ends after the text.
+    Assert.Equal<(string * string) list>(
+        [ "List", "Module"; ".m", "Function"; "ap", "Identifier"; " ", "Identifier"; "f", "Function" ],
+        result
+    )
+
+[<Fact>]
+let ``offsets of names count the lines of CRLF text`` () =
+    let code = "let a = 1\r\nf a"
+    Assert.Equal<struct (int * int * string)[]>([| struct (11, 12, "Function") |], Coloring.offsets code [| span 2 0 1 "Function" |])
+
+[<Fact>]
+let ``a function with the span of its full name keeps the color of its last part`` () =
+    // FCS can give List.map the span 0-8, over the span 0-4 of the module.
+    Assert.Equal<(string * string) list>(
+        [ "List", "Module"; ".", "Operator"; "map", "Function" ],
+        parts "List.map" [| span 1 0 8 "Function"; span 1 0 4 "Module" |]
+    )

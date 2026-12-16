@@ -31,10 +31,65 @@ module internal Definitions =
     [<BaseDefinition("code")>]
     let InputContentType: ContentTypeDefinition = null
 
-/// Colors for the input box: the editor's own keyword, string, comment... classifications.
-type internal InputClassifier(buffer: ITextBuffer, standard: IStandardClassificationService) =
+/// The compiler's colors of the names in the input box, from the session's check of the input
+/// (Ui/InputEditor.fs sets them). They follow the edits until the next check. A name whose text
+/// changed loses its color: it can be another name now.
+[<Sealed>]
+type InputNames(buffer: ITextBuffer) =
+    let changed = Event<unit>()
+    let mutable names: (ITrackingSpan * string * string) list = []
+
+    static member For(buffer: ITextBuffer) =
+        buffer.Properties.GetOrCreateSingletonProperty(typeof<InputNames>, fun () -> InputNames buffer)
+
+    /// Replaces the names: (start, end, compiler kind) in the snapshot, in order, without overlaps.
+    member _.Set(snapshot: ITextSnapshot, items: struct (int * int * string)[]) =
+        let had = not names.IsEmpty
+
+        names <-
+            [ for struct (start, finish, kind) in items do
+                  if start >= 0 && finish <= snapshot.Length && finish > start then
+                      let span = Span.FromBounds(start, finish)
+                      snapshot.CreateTrackingSpan(span, SpanTrackingMode.EdgeExclusive), snapshot.GetText span, kind ]
+
+        if had || not names.IsEmpty then
+            changed.Trigger()
+
+    member this.Clear() = this.Set(buffer.CurrentSnapshot, [||])
+
+    member _.Changed = changed.Publish
+
+    /// The names in this snapshot as (start, end, kind), in order.
+    member _.In(snapshot: ITextSnapshot) : struct (int * int * string)[] =
+        [|
+            for tracking, text, kind in names do
+                let span = tracking.GetSpan snapshot
+
+                if span.Length = text.Length && span.GetText() = text then
+                    struct (span.Start.Position, span.End.Position, kind)
+        |]
+
+/// Colors for the input box: the editor's own keyword, string, comment... classifications, and the
+/// compiler's colors of names over them (Logic/Coloring.fs), as in the transcript.
+type internal InputClassifier(buffer: ITextBuffer, standard: IStandardClassificationService, registry: IClassificationTypeRegistryService) =
     let changed = Event<EventHandler<ClassificationChangedEventArgs>, ClassificationChangedEventArgs>()
     let mutable cache: (ITextSnapshot * Lexer.Token[]) option = None
+    let mutable partsCache: (ITextSnapshot * Coloring.Part[]) option = None
+    let names = InputNames.For buffer
+    let kinds = Dictionary<string, IClassificationType>()
+
+    /// The first classification of a compiler kind that Visual Studio has; null for none.
+    let kindClassification (kind: string) =
+        match kinds.TryGetValue kind with
+        | true, c -> c
+        | _ ->
+            let c =
+                Coloring.classifications kind
+                |> List.tryPick (fun name -> match registry.GetClassificationType name with null -> None | c -> Some c)
+                |> Option.toObj
+
+            kinds[kind] <- c
+            c
 
     let classification (kind: Lexer.TokenKind) =
         match kind with
@@ -56,11 +111,25 @@ type internal InputClassifier(buffer: ITextBuffer, standard: IStandardClassifica
             cache <- Some(snapshot, t)
             t
 
+    let parts (snapshot: ITextSnapshot) =
+        match partsCache with
+        | Some(s, p) when obj.ReferenceEquals(s, snapshot) -> p
+        | _ ->
+            let p = Coloring.partsOf snapshot.Length (tokens snapshot) (names.In snapshot)
+            partsCache <- Some(snapshot, p)
+            p
+
+    let all () =
+        let snapshot = buffer.CurrentSnapshot
+        changed.Trigger(null, ClassificationChangedEventArgs(SnapshotSpan(snapshot, 0, snapshot.Length)))
+
     do
         // A change can turn the rest of the text into a string or a comment: classify it all again.
-        buffer.Changed.Add(fun e ->
-            let snapshot = e.After
-            changed.Trigger(null, ClassificationChangedEventArgs(SnapshotSpan(snapshot, 0, snapshot.Length))))
+        buffer.Changed.Add(fun _ -> all ())
+
+        names.Changed.Add(fun () ->
+            partsCache <- None
+            all ())
 
     interface IClassifier with
         [<CLIEvent>]
@@ -69,18 +138,27 @@ type internal InputClassifier(buffer: ITextBuffer, standard: IStandardClassifica
         member _.GetClassificationSpans(span: SnapshotSpan) : IList<ClassificationSpan> =
             let result = List<ClassificationSpan>()
 
-            for t in tokens span.Snapshot do
-                if t.End > span.Start.Position && t.Start < span.End.Position && t.End <= span.Snapshot.Length then
-                    result.Add(ClassificationSpan(SnapshotSpan(span.Snapshot, t.Start, t.Length), classification t.Kind))
+            for p in parts span.Snapshot do
+                let finish = p.Start + p.Length
+
+                if finish > span.Start.Position && p.Start < span.End.Position && finish <= span.Snapshot.Length then
+                    let c =
+                        match (if isNull p.Kind then null else kindClassification p.Kind) with
+                        | null -> classification p.Token
+                        | c -> c
+
+                    result.Add(ClassificationSpan(SnapshotSpan(span.Snapshot, p.Start, p.Length), c))
 
             result :> IList<_>
 
 [<Export(typeof<IClassifierProvider>)>]
 [<ContentType(ContentTypes.Input)>]
-type internal InputClassifierProvider [<ImportingConstructor>] (standard: IStandardClassificationService) =
+type internal InputClassifierProvider
+    [<ImportingConstructor>]
+    (standard: IStandardClassificationService, registry: IClassificationTypeRegistryService) =
     interface IClassifierProvider with
         member _.GetClassifier(buffer: ITextBuffer) =
-            buffer.Properties.GetOrCreateSingletonProperty(fun () -> InputClassifier(buffer, standard)) :> IClassifier
+            buffer.Properties.GetOrCreateSingletonProperty(fun () -> InputClassifier(buffer, standard, registry)) :> IClassifier
 
 /// Enter in the input box indents the new line like the line before it, deeper after `=`, `->`,
 /// `then`, an open bracket.

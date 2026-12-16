@@ -110,7 +110,7 @@ type Connection internal (proc: Process, rpc: JsonRpc, stderr: StringBuilder, ex
         rpc.InvokeWithParameterObjectAsync<QuickInfoResult>(Methods.QuickInfo, position, token)
 
     member _.Check(position: TextPosition, token: CancellationToken) =
-        rpc.InvokeWithParameterObjectAsync<Diagnostic[]>(Methods.Check, position, token)
+        rpc.InvokeWithParameterObjectAsync<CheckResult>(Methods.Check, position, token)
 
     member _.Expand(handle: int) =
         rpc.InvokeWithParameterObjectAsync<ValueInfo[]>(Methods.Expand, ({ handle = handle }: HandleRequest))

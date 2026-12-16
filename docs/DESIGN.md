@@ -81,7 +81,7 @@ Requests from the window to the host:
 | `fsi/interrupt` | Stops the running submission. |
 | `fsi/complete`, `fsi/completionDetail` | Completion list, and the tooltip of one item. |
 | `fsi/quickInfo` | Signature and documentation at a position. |
-| `fsi/check` | Diagnostics for the input text. |
+| `fsi/check` | Diagnostics and the compiler's colors of names for the input text (`CheckResult`). |
 | `fsi/variables` | The values of the session. |
 | `fsi/expand`, `fsi/table` | The rows of a value, or a value as a table, by handle. |
 | `fsi/shutdown` | Ends the connection. |
@@ -121,7 +121,7 @@ The transcript is a `FlowDocument` in a `FlowDocumentScrollViewer`. `CellView.fs
 
 The input box (`Ui/InputEditor.fs`) is a real VS text view. It has its own content type `FSharpInteractive` (based on `code`) and the text view role `FSharpInteractiveInput`. These MEF parts apply to the content type:
 
-- `InputClassifier`: colors from a small lexer (`Logic/Lexer.fs`) mapped to the standard classifications.
+- `InputClassifier`: colors from a small lexer (`Logic/Lexer.fs`) mapped to the standard classifications, with the compiler's colors of names over them (`Logic/Coloring.fs`, as in the transcript). The names come from the same check as the errors (`fsi/check`, 500 ms after the last key press, also for unfinished input). `InputNames` keeps them as tracking spans, so they follow the edits until the next check. A name whose text changed loses its color, because it can be another name now. The compiler can give a function the span of its full name (`List.map`, 0-8) over the span of its module (`List`, 0-4), so `Coloring.offsets` keeps the rest after the dot.
 - `InputSmartIndent`: indentation from `Logic/Submission.fs`.
 - Completion and Quick Info (`Editor/Completion.fs`): the session's own compiler answers. Thus it knows all declarations, references and `open`s of the session. The host answers on one language service thread, in order. A request that the editor cancelled before its turn does not run (the host methods take the `CancellationToken` of StreamJsonRpc).
 - History (`Logic/History.fs`, 500 entries): Up and Down at the first or last line. Up with typed text finds older inputs that start with that text.

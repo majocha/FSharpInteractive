@@ -262,8 +262,10 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
         with e ->
             Log.exn "input height" e
 
-    // The session checks the input as you type: squiggles, and a summary for the line below.
+    // The session checks the input as you type: squiggles, a summary for the line below, and the
+    // compiler's colors of the names.
     let errors = InputErrorTagger.For view.TextBuffer
+    let names = InputNames.For view.TextBuffer
     let errorsChanged = Event<string option>()
     let checkTimer = DispatcherTimer(Interval = TimeSpan.FromMilliseconds 500.0)
     let mutable checking: CancellationTokenSource = null
@@ -276,6 +278,7 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
 
     let clearErrors () =
         errors.Clear()
+        names.Clear()
         report None
 
     let check () =
@@ -289,18 +292,26 @@ type InputEditor(session: SessionManager, onSubmit: string -> unit) =
         let code = snapshot.GetText()
 
         match Connection.current view.TextBuffer with
-        | Some conn when Submission.isComplete code ->
+        // Also unfinished input, for the colors: Checking.shown gives no errors for it.
+        | Some conn when not (String.IsNullOrWhiteSpace code) ->
             let cancel = new CancellationTokenSource()
             checking <- cancel
 
             conn
                 .Check({ FSharp.Interactive.Protocol.TextPosition.code = code; line = 0; column = 0 }, cancel.Token)
                 .ContinueWith(
-                    (fun (t: Task<FSharp.Interactive.Protocol.Diagnostic[]>) ->
+                    (fun (t: Task<FSharp.Interactive.Protocol.CheckResult>) ->
                         // Only for the text that was checked: a newer check comes for newer text.
                         if not cancel.IsCancellationRequested && obj.ReferenceEquals(view.TextBuffer.CurrentSnapshot, snapshot) then
                             if t.Status = TaskStatus.RanToCompletion then
-                                let shown = Checking.shown code t.Result
+                                let result = t.Result
+
+                                names.Set(
+                                    snapshot,
+                                    if isNull result.colors then [||] else Coloring.offsets code result.colors
+                                )
+
+                                let shown = Checking.shown code result.diagnostics
 
                                 errors.Set(
                                     snapshot,

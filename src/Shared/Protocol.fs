@@ -181,6 +181,15 @@ type ColorSpan =
         kind: string
     }
 
+/// The session's check of the input box: its errors, and the colors of its names.
+[<CLIMutable>]
+type CheckResult =
+    {
+        diagnostics: Diagnostic[]
+        /// The compiler's colors of the names. Null for very long code.
+        colors: ColorSpan[]
+    }
+
 [<CLIMutable>]
 type ExecuteResult =
     {

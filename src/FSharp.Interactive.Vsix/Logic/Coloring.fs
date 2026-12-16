@@ -1,6 +1,7 @@
-/// The colors of code in the transcript. The lexer knows keywords, strings, comments and numbers.
-/// The compiler in the host also knows what each name is (a function, a type, a module) and sends
-/// it with the result of the cell (`ExecuteResult.colors`). A name's compiler color replaces the
+/// The colors of code in the transcript and in the input box. The lexer knows keywords, strings,
+/// comments and numbers. The compiler in the host also knows what each name is (a function, a type,
+/// a module) and sends it with the result of the cell (`ExecuteResult.colors`) and with the check
+/// of the input (`CheckResult.colors`). A name's compiler color replaces the
 /// lexer's color, also in a string (the `%d` of a printf format).
 module FSharp.Interactive.Logic.Coloring
 
@@ -72,11 +73,15 @@ let classifications (kind: string) =
 
 /// The spans as (start, end, kind) in the code, in order and without overlaps. A span that is not
 /// in the code (the code shows only its first lines) is not used.
-let private offsets (code: string) (spans: ColorSpan[]) =
+let offsets (code: string) (spans: ColorSpan[]) : struct (int * int * string)[] =
     let lineStarts = [| yield 0; for i in 0 .. code.Length - 1 do if code[i] = '\n' then yield i + 1 |]
 
     let lineEnd line =
         if line + 1 < lineStarts.Length then lineStarts[line + 1] - 1 else code.Length
+
+    // The start of the rest of a span after `start`, without the dots of a long name.
+    let rec rest start finish =
+        if start < finish && code[start] = '.' then rest (start + 1) finish else start
 
     spans
     |> Array.choose (fun s ->
@@ -89,22 +94,27 @@ let private offsets (code: string) (spans: ColorSpan[]) =
             let a = min (lineStarts[line] + s.startColumn) finish
             let b = min (lineStarts[line] + s.endColumn) finish
             if b > a then Some(struct (a, b, s.kind)) else None)
-    // A stable sort: of two spans at the same place, the first one stays.
+    // A stable sort: of two spans at the same place, the first one stays. Of two spans with the
+    // same start, the shorter one comes first.
     |> List.ofArray
-    |> List.sortBy (fun struct (a, _, _) -> a)
+    |> List.sortBy (fun struct (a, b, _) -> a, b)
     |> List.fold
-        (fun (kept: struct (int * int * string) list) (struct (a, _, _) as span) ->
+        (fun (kept: struct (int * int * string) list) (struct (a, b, kind) as span) ->
             match kept with
+            // The compiler can give a function the span of its full name, "List.map", over the
+            // span of the module, "List". The rest after the dot keeps the function's color.
+            | struct (_, lastEnd, _) :: _ when a < lastEnd && lastEnd < b && code[lastEnd] = '.' ->
+                let start = rest lastEnd b
+                if start < b then struct (start, b, kind) :: kept else kept
             | struct (_, lastEnd, _) :: _ when a < lastEnd -> kept
             | _ -> span :: kept)
         []
     |> List.rev
     |> List.toArray
 
-/// The parts of the code with their colors: the lexer's tokens, with the spans of the compiler
-/// over them. `spans` can be null.
-let parts (code: string) (tokens: Lexer.Token[]) (spans: ColorSpan[]) : Part[] =
-    let names = if isNull spans || spans.Length = 0 then [||] else offsets code spans
+/// The parts of text of this length with their colors: the lexer's tokens, with the names of the
+/// compiler over them. `names` are (start, end, kind), in order and without overlaps (`offsets`).
+let partsOf (length: int) (tokens: Lexer.Token[]) (names: struct (int * int * string)[]) : Part[] =
     let result = ResizeArray<Part>(tokens.Length * 2 + 1)
 
     let add start finish token kind =
@@ -116,13 +126,17 @@ let parts (code: string) (tokens: Lexer.Token[]) (spans: ColorSpan[]) : Part[] =
     let mutable i = 0
     let mutable j = 0
 
-    while pos < code.Length do
-        let nameStart = if j < names.Length then (let struct (a, _, _) = names[j] in a) else code.Length
+    while pos < length do
+        let nameStart = if j < names.Length then (let struct (a, _, _) = names[j] in a) else length
 
         if pos >= nameStart then
             let struct (_, finish, kind) = names[j]
-            add pos finish Lexer.TokenKind.Identifier kind
-            pos <- finish
+            let finish = min finish length
+
+            if finish > pos then
+                add pos finish Lexer.TokenKind.Identifier kind
+                pos <- finish
+
             j <- j + 1
         elif i < tokens.Length && tokens[i].End <= pos then
             i <- i + 1
@@ -136,3 +150,9 @@ let parts (code: string) (tokens: Lexer.Token[]) (spans: ColorSpan[]) : Part[] =
             pos <- finish
 
     result.ToArray()
+
+/// The parts of the code with their colors: the lexer's tokens, with the spans of the compiler
+/// over them. `spans` can be null.
+let parts (code: string) (tokens: Lexer.Token[]) (spans: ColorSpan[]) : Part[] =
+    let names = if isNull spans || spans.Length = 0 then [||] else offsets code spans
+    partsOf code.Length tokens names

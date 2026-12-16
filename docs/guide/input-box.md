@@ -3,6 +3,10 @@
 The input box at the bottom of the window is a Visual Studio editor. It has F# colors, completion,
 Quick Info, smart indent, selection, undo, and multiple carets.
 
+The colors are the colors of the F# editor, also for functions, types and modules. The session knows
+the names of the code that ran before, so a function from an earlier cell has the function color. The
+names get their colors about half a second after you stop typing.
+
 ## Run the input
 
 By default, the keys work as in notebooks:

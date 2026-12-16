@@ -548,6 +548,20 @@ type HostSession(arguments: string[], output: OutputChannel) =
     let samePath (a: string) (b: string) =
         String.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)
 
+    /// The compiler's colors of the names in checked code, one line each.
+    let nameColors (check: FSharp.Compiler.CodeAnalysis.FSharpCheckFileResults) =
+        check.GetSemanticClassification None
+        |> Array.choose (fun item ->
+            let r = item.Range
+
+            match item.Type with
+            // Plain names keep the color of the text.
+            | SemanticClassificationType.Plaintext
+            | SemanticClassificationType.Value -> None
+            | kind when r.StartLine = r.EndLine && r.EndColumn > r.StartColumn ->
+                Some { line = r.StartLine; startColumn = r.StartColumn; endColumn = r.EndColumn; kind = string kind }
+            | _ -> None)
+
     let colorsOf (code: string) =
         try
             let watch = Stopwatch.StartNew()
@@ -556,17 +570,7 @@ type HostSession(arguments: string[], output: OutputChannel) =
             if watch.ElapsedMilliseconds > 500L then
                 Log.write $"colors: the check took {watch.ElapsedMilliseconds} ms"
 
-            check.GetSemanticClassification None
-            |> Array.choose (fun item ->
-                let r = item.Range
-
-                match item.Type with
-                // Plain names keep the color of the text.
-                | SemanticClassificationType.Plaintext
-                | SemanticClassificationType.Value -> None
-                | kind when r.StartLine = r.EndLine && r.EndColumn > r.StartColumn ->
-                    Some { line = r.StartLine; startColumn = r.StartColumn; endColumn = r.EndColumn; kind = string kind }
-                | _ -> None)
+            nameColors check
         with e ->
             Log.exn "colors" e
             null
@@ -864,10 +868,19 @@ type HostSession(arguments: string[], output: OutputChannel) =
                         endColumn = endColumn
                     })
 
-    member _.Check(code: string, ?token: CancellationToken) : Task<Diagnostic[]> =
+    /// The input box's errors and the colors of its names, from one check.
+    member _.Check(code: string, ?token: CancellationToken) : Task<CheckResult> =
         onService token (fun () ->
             let parse, check, _ = session.ParseAndCheckInteraction(normalize code)
-            diagnostics (Seq.append parse.Diagnostics check.Diagnostics))
+
+            {
+                diagnostics = diagnostics (Seq.append parse.Diagnostics check.Diagnostics)
+                colors =
+                    if code.Length > maxColoredCode then
+                        null
+                    else
+                        try nameColors check with e -> Log.exn "input colors" e; null
+            })
 
     member _.Expand(handle: int) : Task<ValueInfo[]> =
         runUserCode userCodeTimeout (fun () -> [| timedOutRow |]) (fun () ->
