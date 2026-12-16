@@ -64,7 +64,15 @@ let rec private row (services: Services) (all: ValueInfo[] option) (parent: Pane
             VerticalAlignment = VerticalAlignment.Center
         )
 
-    let label = TextBlock(FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize, TextTrimming = TextTrimming.CharacterEllipsis)
+    let label =
+        TextBlock(
+            FontFamily = Palette.CodeFont,
+            FontSize = Palette.CodeSize,
+            FontWeight = Palette.CodeFormat.Weight,
+            FontStyle = Palette.CodeFormat.Style,
+            FontStretch = Palette.CodeFormat.Stretch,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        )
     let children = StackPanel(Margin = Thickness(14.0, 0.0, 0.0, 0.0), Visibility = Visibility.Collapsed)
     // Focusable: Tab, Up and Down go from row to row, Enter opens a row, and Shift+F10 opens its menu.
     let header =

@@ -11,6 +11,7 @@ open Microsoft.VisualStudio.ComponentModelHost
 open Microsoft.VisualStudio.Shell
 open Microsoft.VisualStudio.Shell.Interop
 open Microsoft.VisualStudio.Text.Classification
+open Microsoft.VisualStudio.Text.Editor
 open Microsoft.VisualStudio.Utilities.UnifiedSettings
 
 open FSharp.Interactive.Ui
@@ -177,6 +178,13 @@ type InteractivePackage() =
                 update ()
                 formatMap.ClassificationFormatMappingChanged.Add(fun _ -> update ())
                 editorFormatMap.FormatMappingChanged.Add(fun _ -> update ())
+
+                let options = componentModel.GetService<IEditorOptionsFactoryService>().GlobalOptions
+                Palette.updateText options
+
+                options.OptionChanged.Add(fun e ->
+                    if Palette.textOptionNames.Contains e.OptionId then
+                        Palette.updateText options)
             with e ->
                 Log.exn "palette" e
 

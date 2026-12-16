@@ -259,9 +259,7 @@ type CellView(cell: Cell, services: Services) =
             Paragraph(
                 Background = Palette.CodeBackground,
                 Padding = Thickness(8.0, 4.0, 8.0, 4.0),
-                Margin = Thickness(0.0),
-                FontFamily = Palette.CodeFont,
-                FontSize = Palette.CodeSize
+                Margin = Thickness(0.0)
             )
 
         let total = lineCount cell.Code
@@ -273,6 +271,7 @@ type CellView(cell: Cell, services: Services) =
                 | None -> null
 
             codeColored <- not (isNull colors)
+            Palette.codeFont p
             p.Inlines.Clear()
 
             if codeExpanded || total <= codeLinesBeforeCollapse then
@@ -360,8 +359,8 @@ type CellView(cell: Cell, services: Services) =
             renderedVersion <- output.Version
 
             if isNull outputParagraph then
-                outputParagraph <-
-                    Paragraph(Margin = Thickness(0.0, 4.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0), FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize)
+                outputParagraph <- Paragraph(Margin = Thickness(0.0, 4.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0))
+                Palette.codeFont outputParagraph
 
                 outputSection.Blocks.Add outputParagraph
                 Controls.hoverActions outputParagraph (outputActions.Force())
@@ -745,7 +744,9 @@ type CellView(cell: Cell, services: Services) =
         let values = if isNull r.values then [||] else r.values
 
         for item in Echo.split r.echo do
-            let p = Paragraph(Margin = Thickness(0.0, 3.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0), FontFamily = Palette.CodeFont, FontSize = Palette.CodeSize)
+            let p = Paragraph(Margin = Thickness(0.0, 3.0, 0.0, 0.0), Padding = Thickness(8.0, 0.0, 0.0, 0.0))
+            Palette.codeFont p
+
             match Echo.kind item.Text with
             | Echo.Code -> p.Inlines.AddRange(Controls.codeInlines item.Text)
             | Echo.Note -> p.Inlines.Add(Run(item.Text, Foreground = Palette.Dim))
@@ -911,6 +912,17 @@ type CellView(cell: Cell, services: Services) =
                     placeParts ())
             )
             |> ignore
+
+    /// Draws the code, the output and the result again with the editor's new fonts and formats
+    /// (Palette.FormatsChanged).
+    member _.Reformat() =
+        drawCode ()
+
+        if not (isNull outputParagraph) then
+            Palette.codeFont outputParagraph
+
+        if cell.State.IsFinished then
+            renderResult ()
 
     /// Shows a new state, result or input request.
     member _.Update() =

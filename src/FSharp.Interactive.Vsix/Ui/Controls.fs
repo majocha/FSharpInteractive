@@ -279,21 +279,28 @@ let text (value: string) (brush: Brush) =
     if not (isNull brush) then t.Foreground <- brush
     t
 
-/// Runs for F# code, colored as the editor colors it: the lexer's colors, and the compiler's colors
-/// of the names in `colors` (null for none).
+/// Runs for F# code, formatted as the editor formats it: the lexer's colors and formats, and the
+/// compiler's colors and formats of the names in `colors` (null for none). The format (weight,
+/// italic, family) comes from Fonts and Colors; `Palette.FormatsChanged` says when to make the runs again.
 let coloredCodeInlines (code: string) (colors: FSharp.Interactive.Protocol.ColorSpan[]) : Inline list =
     [
         for part in Coloring.parts code (Lexer.tokenize code) colors do
             let run = Run(code.Substring(part.Start, part.Length))
 
-            match part.Kind, part.Token with
-            | null, Lexer.TokenKind.Identifier -> ()
-            | null, token -> run.Foreground <- Palette.tokenBrush token
-            | kind, _ ->
-                match Palette.kindBrush kind with
-                | null -> ()
-                | b -> run.Foreground <- b
+            let format =
+                match part.Kind, part.Token with
+                | null, Lexer.TokenKind.Identifier -> Palette.CodeFormat
+                | null, token ->
+                    run.Foreground <- Palette.tokenBrush token
+                    Palette.tokenFormat token
+                | kind, _ ->
+                    match Palette.kindBrush kind with
+                    | null -> ()
+                    | b -> run.Foreground <- b
 
+                    Palette.kindFormat kind
+
+            Palette.formatRun run format
             run :> Inline
     ]
 

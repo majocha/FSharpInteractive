@@ -25,3 +25,13 @@ when you change the code nearby. [docs/guide/](../../docs/guide/) tells the beha
   to each run.
 - **Esc in the input box clears it.** Ctrl+Z gives the text back (the owner checked this), so Esc
   asks nothing.
+- **The window draws text as the editor does.** `Palette.applyText` gives the window root the
+  global editor options `TextView/TextFormattingMode` and `TextView/TextRenderingMode`
+  (Automatic is Display, because the window has no zoom), and `ClearTypeHint.Enabled`. Reason:
+  without them WPF uses Ideal formatting, and the transcript text was blurred next to the editor.
+  An element that shows text outside the root (a popup, a tooltip) does not get them.
+- **Code in the window has the editor's full format, not only its colors.** Each run gets the
+  typeface, decorations and background of its classification (`Palette.formatRun`). A weight in
+  the typeface is exact (the owner uses an extension that sets weights of a variable font); the
+  Bold flag only makes the default weight bold. The owner chose this over a read-only editor view
+  for each cell: views are heavy, and they break selection, copy and Find across the transcript.

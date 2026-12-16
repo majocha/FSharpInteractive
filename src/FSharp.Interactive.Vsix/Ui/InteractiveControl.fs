@@ -1259,9 +1259,16 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
         on Palette.Changed (fun () ->
             ImageThemingUtilities.SetImageBackgroundColor(root, Palette.Background.Color)
+            Palette.applyText root
             document.Background <- Palette.Background)
 
         ImageThemingUtilities.SetImageBackgroundColor(root, Palette.Background.Color)
+        Palette.applyText root
+
+        // Bold, italic and weights are not brushes: the views make their runs again.
+        on Palette.FormatsChanged (fun () ->
+            for view in views.Values do
+                view.Reformat())
         rebuild ()
         updateStatus ()
 

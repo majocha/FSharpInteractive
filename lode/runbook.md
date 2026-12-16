@@ -67,6 +67,10 @@ Exp instance, because the instance can contain their work.
   result), bring VS to the front with `SetForegroundWindow`, put the pointer there with
   `SetCursorPos`, and compare the handle from `GetCursorInfo` with `LoadCursor(IntPtr.Zero, 32649)`
   (hand) or `32513` (I-beam). If another window covers VS, you read the cursor of that window.
+- To check Fonts and Colors formats (bold) in the Exp instance, get its DTE from the Running
+  Object Table (`!VisualStudio.DTE.18.0:<pid>`, as the probe does) and set
+  `$dte.Properties('FontsAndColors', 'TextEditor').Item('FontsAndColorsItems').Object.Item('Keyword').Bold`.
+  The change persists in the Exp instance: set it back after the check.
 - `eng\Smoke-Test.ps1 -Deploy` runs about 40 checks. It uses the real mouse and keyboard for about
   three minutes, and it restarts the Exp instance. Ask the owner before you run it.
 
