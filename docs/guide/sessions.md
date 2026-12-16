@@ -8,6 +8,11 @@ process, Visual Studio continues to work, and the next code starts a new session
 Click **Stop** on the toolbar, or click **Stop** on the running cell. The session stops the code and keeps
 its values.
 
+Stop also cancels each F# `async` that has no cancellation token of its own, for example an `async` that
+the code started with `Async.Start` or `Async.RunSynchronously`. This includes an `async` from an earlier
+cell, for example a `MailboxProcessor` without a token. Stop cannot stop a `task` or a thread that the code
+started. To stop all of them, click **Reset**.
+
 ## Reset
 
 Click **Reset** on the toolbar. The session ends, and a new session starts. All the values go away.

@@ -926,6 +926,11 @@ type HostSession(arguments: string[], output: OutputChannel) =
             | cancellation ->
                 try
                     cancellation.Cancel()
+                    // ControlledExecution stops only the evaluation thread. An async that the code
+                    // started (Async.RunSynchronously, Async.Start) runs on the thread pool, and
+                    // it continued after the cell showed "stopped". Asyncs without a token of
+                    // their own use the default token.
+                    Async.CancelDefaultToken()
                 with e ->
                     Log.exn "interrupt" e
 

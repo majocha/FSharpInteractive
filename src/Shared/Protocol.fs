@@ -58,7 +58,8 @@ module Methods =
     let Shutdown = "fsi/shutdown"
 
     // Host -> window.
-    /// Notification: text the program wrote to the console.
+    /// Request: text the program wrote to the console. The window replies when it has room for
+    /// more, and the host sends the next text after the reply.
     [<Literal>]
     let Output = "window/output"
 

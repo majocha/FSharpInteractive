@@ -187,3 +187,44 @@ let ``cursor position moves in the current line`` () =
     let t = TerminalText(100)
     t.Write("abcdef\x1b[1;3HX", false)
     Assert.Equal("abXdef", text t.Current)
+
+[<Fact>]
+let ``a long line wraps at maxColumns`` () =
+    let t = TerminalText(100, 4)
+    t.Write("abcdefghij", false)
+    Assert.Equal<string list>([ "abcd"; "efgh" ], lineTexts t)
+    Assert.Equal("ij", text t.Current)
+
+[<Fact>]
+let ``a line of exactly maxColumns does not wrap before its line break`` () =
+    let t = TerminalText(100, 4)
+    t.Write("abcd\nx", false)
+    Assert.Equal<string list>([ "abcd" ], lineTexts t)
+    Assert.Equal("x", text t.Current)
+
+[<Fact>]
+let ``output without line breaks keeps only maxLines lines`` () =
+    let t = TerminalText(3, 4)
+
+    for _ in 1..100 do
+        t.Write("x ", false)
+
+    Assert.Equal(3, t.Lines.Count)
+    Assert.Equal(200L, t.TotalChars)
+    Assert.True(t.Dropped > 40)
+
+[<Fact>]
+let ``wrapped lines join again in plain text and chunks`` () =
+    let t = TerminalText(100, 4)
+    t.Write("abcdefghij\nk", false)
+    let nl = Environment.NewLine
+    Assert.Equal("abcdefghij" + nl + "k", t.PlainText)
+    Assert.Equal("abcdefghij" + nl + "k", t.PlainLines(0, 10))
+
+    let copy = TerminalText(100, 4)
+
+    for struct (text, isError) in t.Chunks 100 do
+        copy.Write(text, isError)
+
+    Assert.Equal<string list>(lineTexts t, lineTexts copy)
+    Assert.Equal("k", text copy.Current)

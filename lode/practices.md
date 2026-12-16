@@ -49,6 +49,15 @@
   idle time, as in `dotnet fsi`. This is the compiler. The pipe adds about 2 ms. The window must
   add only some ms more. To measure a stage, write `Stopwatch` times to the logs and type the code
   with the probe (`type:` and `keys:+{ENTER}`). Shift+Enter runs, Enter makes a new line.
+- Work that the program can make without end (console output) has flow control from the host to
+  the screen, and goes to the dispatcher at Background priority, below input. Reason: at Normal
+  priority, a loop that prints kept the dispatcher queue full, and the click on Stop never came.
+  `window/output` is a request: the window replies when its buffer has room
+  ([DESIGN.md](../docs/DESIGN.md), "Flow control of the output").
+- Output limits count lines and characters. Reason: output without line breaks is one line, and a
+  limit of lines alone does not stop it. `TerminalText` wraps at 1000 characters.
+- Stop aborts only the evaluation thread. Code on other threads continues: the host also cancels
+  the default async token, but a `task` or a thread runs until Reset.
 - The handlers of a finished cell run in `try`/`with`. A handler that throws must not keep the session busy.
 - In the host, user code that the window starts (expand, table, chart, variables) runs on its own
   thread with a time limit.

@@ -161,6 +161,16 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     let mutable lastRunGeneration = 0
     let mutable lastSequence = 0L
     let mutable waitingFor: (int64 * TaskCompletionSource<unit>) option = None
+
+    // Output from the host that is not in its cell yet, with the generation of its process. The
+    // host waits for the reply to each part, and the reply waits while this has more than
+    // incomingLimit characters. So a program that writes without end waits for the window: it
+    // does not fill the memory or the dispatcher queue. Under the lock of `incoming`.
+    let incoming = Queue<struct (int * OutputNotification)>()
+    let mutable incomingSize = 0
+    let mutable drainPosted = false
+    let mutable incomingRoom: TaskCompletionSource<unit> = null
+    let incomingLimit = 256 * 1024
     let mutable debuggable = false
     let mutable forceDebug = false
     let mutable workingDirectory: string = null
@@ -313,6 +323,39 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             cellAdded.Trigger cell
             cell
 
+    /// Moves the output that waits into its cells. It runs at Background priority, after input:
+    /// at Normal priority, a program that writes without end kept the queue full, and the window
+    /// did not get the click on Stop.
+    let drainOutput () =
+        let parts, room =
+            lock incoming (fun () ->
+                let parts = incoming.ToArray()
+                incoming.Clear()
+                incomingSize <- 0
+                drainPosted <- false
+                let room = incomingRoom
+                incomingRoom <- null
+                parts, room)
+
+        let changed = HashSet<Cell>(HashIdentity.Reference)
+
+        for struct (gen, n) in parts do
+            if gen = generation then
+                lastSequence <- max lastSequence n.sequence
+                let cell = outputTarget ()
+                cell.Output.Write(n.text, n.stream = "err")
+                changed.Add cell |> ignore
+
+        for cell in changed do
+            cell.NotifyOutput()
+
+        match waitingFor with
+        | Some(target, signal) when lastSequence >= target -> signal.TrySetResult() |> ignore
+        | _ -> ()
+
+        if not (isNull room) then
+            room.TrySetResult() |> ignore
+
     member val InitialDirectory: Func<string> = Func<string>(fun () -> Environment.GetFolderPath Environment.SpecialFolder.UserProfile) with get, set
 
     /// The active session: the session of the F# Interactive window that had the focus last.
@@ -434,17 +477,29 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     /// Changes each time the session process ends or is replaced: what it loaded is gone.
     member _.Generation = generation
 
-    member private this.OnOutput (gen: int) (n: OutputNotification) =
-        post (fun () ->
-            if gen = generation then
-                lastSequence <- max lastSequence n.sequence
-                let cell = outputTarget ()
-                cell.Output.Write(n.text, n.stream = "err")
-                cell.NotifyOutput()
+    /// The reply tells the host that the window has room for more output (see `incoming`).
+    member private this.OnOutput (gen: int) (n: OutputNotification) : Task =
+        lock incoming (fun () ->
+            incoming.Enqueue(struct (gen, n))
+            incomingSize <- incomingSize + (if isNull n.text then 0 else n.text.Length)
 
-                match waitingFor with
-                | Some(target, signal) when lastSequence >= target -> signal.TrySetResult() |> ignore
-                | _ -> ())
+            if not drainPosted then
+                drainPosted <- true
+
+                post (fun () ->
+                    Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                        Windows.Threading.DispatcherPriority.Background,
+                        Action(fun () -> try drainOutput () with e -> Log.exn "output" e)
+                    )
+                    |> ignore)
+
+            if incomingSize > incomingLimit then
+                if isNull incomingRoom then
+                    incomingRoom <- TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+
+                incomingRoom.Task :> Task
+            else
+                Task.CompletedTask)
 
     member private this.OnReadLine (gen: int) () : Task<string> =
         let answer = TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -697,7 +752,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             let output n =
                 match owner.Value with
                 | (m, g) when not (isNull (box m)) -> m.OnOutput g n
-                | _ -> ()
+                | _ -> Task.CompletedTask
 
             let readLine () =
                 match owner.Value with

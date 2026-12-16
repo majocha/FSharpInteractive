@@ -15,7 +15,9 @@ open FSharp.Interactive.Protocol
 /// after the result it belongs to). Until a sender is attached, text accumulates.
 ///
 /// Write only buffers. A sender thread does the sending, so that an interrupt, which aborts the
-/// evaluation thread, never stops in the middle of a message on the pipe.
+/// evaluation thread, never stops in the middle of a message on the pipe. The sender waits for
+/// the window to take each message, and Write waits when the buffer is full: so the program
+/// writes only as fast as the window shows its output.
 [<Sealed>]
 type OutputChannel(interval: int) =
     let gate = obj ()
@@ -36,6 +38,10 @@ type OutputChannel(interval: int) =
     /// Batches above this size go out without waiting for the interval.
     let eagerSize = 32 * 1024
 
+    /// The largest text of one message. The sender waits for the window's reply to each
+    /// message, so a smaller message lets the window take the text in smaller steps.
+    let partSize = 64 * 1024
+
     /// Above this size, Write waits for the sender, so that a program that writes without end
     /// does not fill the memory.
     let limit = 1024 * 1024
@@ -55,11 +61,22 @@ type OutputChannel(interval: int) =
             | None -> ()
             | Some send ->
                 for struct (stream, text) in take () do
-                    try
-                        sequence <- sequence + 1L
-                        send { stream = stream; text = text.ToString(); sequence = sequence }
-                    with e ->
-                        Log.exn "output" e)
+                    let mutable start = 0
+
+                    while start < text.Length do
+                        let mutable length = min partSize (text.Length - start)
+
+                        // Do not separate the two halves of a surrogate pair.
+                        if start + length < text.Length && Char.IsHighSurrogate(text[start + length - 1]) then
+                            length <- length - 1
+
+                        try
+                            sequence <- sequence + 1L
+                            send { stream = stream; text = text.ToString(start, length); sequence = sequence }
+                        with e ->
+                            Log.exn "output" e
+
+                        start <- start + length)
 
     let senderLoop () =
         while true do

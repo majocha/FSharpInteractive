@@ -286,6 +286,23 @@ type InterruptTests() =
         Assert.False((s.Run "notRun").success)
 
     [<Fact>]
+    member _.``an interrupt stops the asyncs that the code started``() =
+        let s = TestSession()
+        s.Run "let mutable ticks = 0" |> ignore
+
+        let code = "async { while true do ticks <- ticks + 1; do! Async.Sleep 5 } |> Async.Start\nwhile true do ()"
+        let running = s.Execute { code = code; sourcePath = null; startLine = 0; directory = null; debugBreak = false }
+        Thread.Sleep 1500
+        Assert.True((s.Interrupt()).interrupted)
+        Assert.True((wait running).cancelled)
+
+        let ticks () = (s.Value(s.Run "ticks", "it")).text
+        let first = ticks ()
+        Thread.Sleep 300
+        Assert.Equal(first, ticks ())
+        Assert.NotEqual<string>("0", first)
+
+    [<Fact>]
     member _.``nothing to interrupt``() =
         let s = TestSession()
         s.Run "do ()" |> ignore

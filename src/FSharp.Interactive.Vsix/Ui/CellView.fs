@@ -108,9 +108,10 @@ type CellView(cell: Cell, services: Services) =
     let mutable outputParagraph: Paragraph = null
     let outputTail = List<Inline>()
     let mutable renderedLines = 0
-    // The runs of the completed lines on view, oldest first, and the line breaks in them.
+    // The runs of the completed lines on view, oldest first, the line breaks and the characters in them.
     let shownRuns = Queue<Run>()
     let mutable separators = 0
+    let mutable shownChars = 0
     let mutable renderedAny = false
     let mutable truncated: Paragraph = null
     let mutable truncatedCount: Run = null
@@ -309,7 +310,7 @@ type CellView(cell: Cell, services: Services) =
         run
 
     /// The notice above a long output: the window shows only its last lines.
-    let showTruncated (hidden: int) =
+    let showTruncated (shown: int) (hidden: int) =
         // Output can continue for a long time after the limit: make the notice once, and then
         // change only its count.
         if isNull truncated then
@@ -321,7 +322,7 @@ type CellView(cell: Cell, services: Services) =
             truncated.Inlines.Add(InlineUIContainer(openAll, BaselineAlignment = BaselineAlignment.Center))
             outputSection.Blocks.InsertBefore(outputParagraph, truncated)
 
-        truncatedCount.Text <- $"The output is long: the window shows its last {Settings.current.MaxOutputLines} lines ({hidden} lines before them). "
+        truncatedCount.Text <- $"The output is long: the window shows its last {shown} lines ({hidden} lines before them). "
 
     // Copy and Open, at the top right of the console output while the pointer is on it.
     let outputActions =
@@ -336,10 +337,14 @@ type CellView(cell: Cell, services: Services) =
     let renderOutput () =
         let output = cell.Output
         let limit = Settings.current.MaxOutputLines
+        // Also at most this many characters: long lines (up to TerminalText's width) make a
+        // paragraph that takes too long to lay out at each update.
+        let budget = limit * 80
 
         let restart () =
             renderedAny <- false
             separators <- 0
+            shownChars <- 0
             shownRuns.Clear()
             outputTail.Clear()
 
@@ -375,11 +380,21 @@ type CellView(cell: Cell, services: Services) =
             let total = firstKept + lines.Count
             let mutable i = max renderedLines firstKept
 
+            // The new lines that the view can show, from the newest back.
+            let mutable start = total
+            let mutable chars = 0
+
+            while start > i && total - start < limit && chars < budget do
+                start <- start - 1
+
+                for segment in lines[start - firstKept] do
+                    chars <- chars + segment.Text.Length
+
             // More new lines than the window shows: the lines on view now all go, and only the
             // last ones are made.
-            if total - i >= limit then
+            if start > i then
                 restart ()
-                i <- total - limit
+                i <- start
 
             let batch = StringBuilder()
             let mutable batchSegment = Unchecked.defaultof<Terminal.Segment>
@@ -392,6 +407,7 @@ type CellView(cell: Cell, services: Services) =
                     outputParagraph.Inlines.Add run
                     shownRuns.Enqueue run
                     separators <- separators + (text |> Seq.filter (fun c -> c = '\n') |> Seq.length)
+                    shownChars <- shownChars + text.Length
                     batch.Clear() |> ignore
 
             let append (segment: Terminal.Segment) (text: string) =
@@ -419,34 +435,32 @@ type CellView(cell: Cell, services: Services) =
             flush ()
             renderedLines <- i
 
-            // Over the limit: the first lines go. A run can hold many lines: it loses the text up
-            // to a line break.
-            let mutable excess = (if renderedAny then separators + 1 else 0) - limit
+            // Over the limits: the first lines go, and the last line stays. A run can hold many
+            // lines: it loses the text up to a line break, with one change of its text.
+            let over () = separators + 1 > limit || shownChars > budget
 
-            while excess > 0 && shownRuns.Count > 0 do
+            while renderedAny && separators > 0 && shownRuns.Count > 0 && over () do
                 let run = shownRuns.Peek()
                 let text = run.Text
-                let breaks = text |> Seq.filter (fun c -> c = '\n') |> Seq.length
+                let mutable cut = -1
+                let mutable next = text.IndexOf '\n'
 
-                if breaks = 0 then
+                if next < 0 then
                     // All of it is in the first line, which goes.
+                    cut <- text.Length - 1
+                else
+                    while next >= 0 && separators > 0 && (separators + 1 > limit || shownChars - (cut + 1) > budget) do
+                        cut <- next
+                        separators <- separators - 1
+                        next <- text.IndexOf('\n', cut + 1)
+
+                shownChars <- shownChars - (cut + 1)
+
+                if cut + 1 >= text.Length then
                     outputParagraph.Inlines.Remove run |> ignore
                     shownRuns.Dequeue() |> ignore
-                else
-                    let k = min breaks excess
-                    let mutable cut = -1
-
-                    for _ in 1..k do
-                        cut <- text.IndexOf('\n', cut + 1)
-
-                    separators <- separators - k
-                    excess <- excess - k
-
-                    if cut + 1 >= text.Length then
-                        outputParagraph.Inlines.Remove run |> ignore
-                        shownRuns.Dequeue() |> ignore
-                    else
-                        run.Text <- text.Substring(cut + 1)
+                elif cut >= 0 then
+                    run.Text <- text.Substring(cut + 1)
 
             let current = output.Current
 
@@ -461,10 +475,11 @@ type CellView(cell: Cell, services: Services) =
                     outputParagraph.Inlines.Add run
                     outputTail.Add run
 
-            let hidden = total - (if renderedAny then separators + 1 else 0)
+            let shown = if renderedAny then separators + 1 else 0
+            let hidden = total - shown
 
             if hidden > 0 then
-                showTruncated hidden
+                showTruncated shown hidden
 
     /// Enter sends the line in the box for the program's input, Esc sends end of input. True
     /// when the key did something.

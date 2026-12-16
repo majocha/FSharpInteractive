@@ -118,8 +118,11 @@ let run (pipeName: string) (arguments: string[]) =
     connection.AddLocalRpcTarget(RpcTarget(session, shutdown), JsonRpcTargetOptions(AllowNonPublicInvocation = false))
     rpc <- connection
 
+    // A request, not a notification: the window replies when it has room for more output. So a
+    // program that writes without end waits for the window (OutputChannel's limit), and the
+    // window stays responsive.
     output.Attach(fun notification ->
-        connection.NotifyWithParameterObjectAsync(Methods.Output, notification).GetAwaiter().GetResult())
+        connection.InvokeWithParameterObjectAsync(Methods.Output, notification).GetAwaiter().GetResult())
 
     connection.StartListening()
 

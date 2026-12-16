@@ -78,8 +78,15 @@ let sgr (style: Style) =
 
 /// The output of one cell. Completed lines do not change; only the current (last) line can,
 /// through carriage return and backspace.
-type TerminalText(maxLines: int) =
+///
+/// A line longer than `maxColumns` wraps, as in a terminal of that width. Reason: output without
+/// line breaks (`printf "x "` in a loop) must not make one line without end. The line limits
+/// count lines, and the window draws the current line again at each update.
+type TerminalText(maxLines: int, ?maxColumns: int) =
+    let maxColumns = defaultArg maxColumns 1000
     let lines = List<Line>()
+    // continues[i]: line i wrapped, and the next line continues it without a line break.
+    let continues = List<bool>()
     let current = List<struct (char * Style)>()
     let mutable column = 0
     let mutable style = plain
@@ -110,16 +117,21 @@ type TerminalText(maxLines: int) =
             result.Add { Text = sb.ToString(); Style = runStyle }
             result.ToArray()
 
-    let newLine () =
+    let newLine (wrapped: bool) =
         lines.Add(segmentsOf current)
+        continues.Add wrapped
         current.Clear()
         column <- 0
 
         if lines.Count > maxLines then
             lines.RemoveAt 0
+            continues.RemoveAt 0
             dropped <- dropped + 1
 
     let put (c: char) (s: Style) =
+        if column >= maxColumns then
+            newLine true
+
         if column < current.Count then current[column] <- struct (c, s) else current.Add(struct (c, s))
         column <- column + 1
 
@@ -167,6 +179,7 @@ type TerminalText(maxLines: int) =
                         | "2" | "3" ->
                             dropped <- dropped + lines.Count
                             lines.Clear()
+                            continues.Clear()
                             current.Clear()
                             column <- 0
                             clears <- clears + 1
@@ -196,7 +209,8 @@ type TerminalText(maxLines: int) =
                 | b, s -> if b < s then b + 1 else s + 2
             | _ -> i + 2
 
-    /// The completed lines kept (the oldest ones go after maxLines).
+    /// The completed lines kept (the oldest ones go after maxLines). A wrapped line is more
+    /// than one of them.
     member _.Lines: IReadOnlyList<Line> = lines
 
     /// The line being written.
@@ -234,11 +248,11 @@ type TerminalText(maxLines: int) =
             while i < n do
                 match text[i] with
                 | '\n' ->
-                    newLine ()
+                    newLine false
                     i <- i + 1
                 | '\r' ->
                     if i + 1 < n && text[i + 1] = '\n' then
-                        newLine ()
+                        newLine false
                         i <- i + 2
                     elif i + 1 = n then
                         // Maybe the \n comes in the next write: keep it for then.
@@ -282,7 +296,7 @@ type TerminalText(maxLines: int) =
                     result.Add(struct (text, s.Style.IsError)))
 
         for i in max 0 (lines.Count - maxLines) .. lines.Count - 1 do
-            add lines[i] "\n"
+            add lines[i] (if continues[i] then "" else "\n")
 
         add (segmentsOf current) ""
         result.ToArray()
@@ -297,7 +311,7 @@ type TerminalText(maxLines: int) =
         let first = max 0 first
 
         for i in first .. min this.LineCount (first + count) - 1 do
-            if i > first then
+            if i > first && not continues[i - 1] then
                 sb.Append(Environment.NewLine) |> ignore
 
             if i < lines.Count then
@@ -313,11 +327,12 @@ type TerminalText(maxLines: int) =
     member _.PlainText =
         let sb = StringBuilder()
 
-        for line in lines do
-            for s in line do
+        for i in 0 .. lines.Count - 1 do
+            for s in lines[i] do
                 sb.Append s.Text |> ignore
 
-            sb.Append(Environment.NewLine) |> ignore
+            if not continues[i] then
+                sb.Append(Environment.NewLine) |> ignore
 
         for struct (c, _) in current do
             sb.Append c |> ignore

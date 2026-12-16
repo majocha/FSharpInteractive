@@ -16,9 +16,9 @@ open FSharp.Interactive.Protocol
 
 /// The methods the host calls in the window. Public: StreamJsonRpc finds them by reflection.
 [<Sealed>]
-type WindowTarget(onOutput: OutputNotification -> unit, onReadLine: unit -> Task<string>) =
+type WindowTarget(onOutput: OutputNotification -> Task, onReadLine: unit -> Task<string>) =
     [<JsonRpcMethod(Methods.Output, UseSingleObjectParameterDeserialization = true)>]
-    member _.Output(notification: OutputNotification) = onOutput notification
+    member _.Output(notification: OutputNotification) : Task = onOutput notification
 
     [<JsonRpcMethod(Methods.ReadLine)>]
     member _.ReadLine() : Task<string> = onReadLine ()
@@ -260,7 +260,7 @@ let private isVsBuildVariable (name: string) =
 let start
     (arguments: string[])
     (workingDirectory: string)
-    (onOutput: OutputNotification -> unit)
+    (onOutput: OutputNotification -> Task)
     (onReadLine: unit -> Task<string>)
     : Task<Connection> =
     task {

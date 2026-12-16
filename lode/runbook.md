@@ -50,6 +50,10 @@ Exp instance, because the instance can contain their work.
 - `eng\Probe-Interactive.ps1` drives the window through DTE and saves screenshots to
   `artifacts\screenshots`. Run it with Windows PowerShell 5.1. [DESIGN.md](../docs/DESIGN.md)
   (section "Testing") lists the steps.
+- Use `focus` before `type:`: after `window`, the keys do not go to the input box.
+- The Stop button of the toolbar has no UI Automation name, so `mclick:Stop` does not find it. Use
+  the `stop` step. To check output that must end, run `texts:TEXT` two times with a `wait:` between
+  them, and compare the counts.
 - Give `-Steps` as one string with commas (`-Steps 'texts:,shot:a'`). PowerShell 7 makes an array
   of `'a','b'`, and the probe then reads `,` as `-Width`.
 - The probe uses an Exp instance that runs. To check a start with a folder or a solution, start
