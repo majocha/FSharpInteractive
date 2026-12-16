@@ -147,7 +147,10 @@ type InteractivePackage() =
             let! commandService = services.GetServiceAsync(typeof<IMenuCommandService>)
             do! joinableTaskFactory.SwitchToMainThreadAsync(cancellationToken)
 
-            let ui = SynchronizationContext.Current
+            // The dispatcher at Normal priority, not SynchronizationContext.Current: here that is the
+            // context of the package's joinable task. After the task ends, a post to it waits for
+            // the main thread scheduler of VS, about 300 ms, and the output of a cell came late.
+            let ui = Windows.Threading.DispatcherSynchronizationContext(Windows.Threading.Dispatcher.CurrentDispatcher)
 
             // Each session keeps its transcript, and tells the cell bars of the scripts about its runs.
             let create (id: int) =

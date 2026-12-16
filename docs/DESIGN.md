@@ -102,7 +102,7 @@ To prevent this, the host flushes the output before it replies. It puts the sequ
 
 ### Session and cells
 
-`SessionManager` (`Session.fs`) owns the host connection, the queue of submissions and the transcript. It runs on the UI thread. Each submission is a `Cell`. A cell has one of these states:
+`SessionManager` (`Session.fs`) owns the host connection, the queue of submissions and the transcript. It runs on the UI thread. The notifications of the host (output, a request for input, the end of the process) come on other threads: `SessionManager` posts them to the WPF dispatcher at Normal priority. Each submission is a `Cell`. A cell has one of these states:
 
 - `Queued`: waits for the session.
 - `Running`: the host runs it.

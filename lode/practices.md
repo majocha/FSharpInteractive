@@ -40,6 +40,15 @@
   `IVsSolutionBuildManager2.StartSimpleUpdateProjectConfiguration` and `fSuppressUI = 0`. Reason:
   DTE's `SolutionBuild.BuildProject` builds without UI. The status bar stays "Ready", and the Output
   window gets no Build pane. The DTE `BuildEvents` and `LastBuildInfo` work for both.
+- Work that goes to the UI thread from another thread goes to the WPF dispatcher
+  (`DispatcherSynchronizationContext`, Normal priority). Do not keep `SynchronizationContext.Current`
+  after `SwitchToMainThreadAsync`: that is the context of a joinable task. After the task ends, a
+  post to it waits for the main thread scheduler of VS, about 300 ms. The output of each cell
+  came that late.
+- Where the time of a submission goes: `printfn "hello"` takes 20 to 25 ms in the host after an
+  idle time, as in `dotnet fsi`. This is the compiler. The pipe adds about 2 ms. The window must
+  add only some ms more. To measure a stage, write `Stopwatch` times to the logs and type the code
+  with the probe (`type:` and `keys:+{ENTER}`). Shift+Enter runs, Enter makes a new line.
 - The handlers of a finished cell run in `try`/`with`. A handler that throws must not keep the session busy.
 - In the host, user code that the window starts (expand, table, chart, variables) runs on its own
   thread with a time limit.
