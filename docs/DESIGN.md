@@ -50,7 +50,7 @@ The two projects compile the same `Protocol.fs` file. Thus the messages on the t
 1. It finds `dotnet.exe`: first `DOTNET_ROOT`, then Program Files, then `PATH`.
 2. It makes a pipe name `fsi-<guid>`.
 3. It starts `dotnet FSharp.Interactive.Host.dll --pipe:<name> --parent:<devenv pid> -- <fsi options>`.
-4. It connects a `NamedPipeClientStream` to the pipe. The time limit is 60 s. If the process stops first, the error shows the stderr of the process.
+4. It connects a `NamedPipeClientStream` to the pipe. The time limit is 60 s. If the process stops first, the error shows the stderr of the process. When a runtime that the host needs is missing (the host needs `Microsoft.NETCore.App` and `Microsoft.WindowsDesktop.App`), dotnet.exe writes the framework and a download link to stderr. `Logic/MissingRuntime.fs` finds them, and the notice shows one line with a **Download** link. The window opens only the `https://aka.ms/dotnet-core-applaunch` link from that text, else the general .NET download page. A missing dotnet.exe gives the same kind of notice.
 5. It starts JSON-RPC (StreamJsonRpc, `JsonMessageFormatter`, `HeaderDelimitedMessageHandler`) on the pipe.
 
 The host is the pipe server. It creates the pipe with `PipeOptions.CurrentUserOnly`, so no other user can connect and run code. The host creates the F# session while it waits for the connection. The host watches the devenv process and stops when devenv stops. The environment variable `FSHARP_INTERACTIVE_HOST` can point to a different host DLL for development.

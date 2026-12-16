@@ -3,7 +3,8 @@
 ## Requirements
 
 - Visual Studio 2026 or later, with F# language support.
-- The .NET 10 runtime or later.
+- The .NET SDK 10 or later. The session needs the .NET Runtime and the .NET Desktop Runtime 10 or
+  later. The .NET SDK for Windows contains the two runtimes.
 
 The session runs on .NET. It does not run on .NET Framework.
 

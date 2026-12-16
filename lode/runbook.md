@@ -56,6 +56,11 @@ Exp instance, because the instance can contain their work.
   devenv yourself (`/RootSuffix Exp <folder>`), then run the probe with `texts:` and `names:`.
 - A step cannot contain a comma: the probe splits `-Steps` at commas. So `type:` cannot type a
   comma. Use a test of the host for code with commas.
+- `texts:` does not show the line of a notice that has a link button. Use `names:` to find the
+  button, and `float:1500x1400` with `shot:` to see the line. Then `dock`.
+- To check a start that fails because a runtime is missing: copy the host folder, set the version
+  of `Microsoft.WindowsDesktop.App` in its `runtimeconfig.json` to `99.0.0`, and start devenv with
+  `FSHARP_INTERACTIVE_HOST` set to the copied DLL.
 - The probe step `clear` clicks the Clear button and answers Yes to its question. Clear asks when the
   transcript has cells that are not saved, so a script that clears needs no `dialog` step.
 - The probe cannot read the mouse cursor. To check a cursor (for example the hand on an inline

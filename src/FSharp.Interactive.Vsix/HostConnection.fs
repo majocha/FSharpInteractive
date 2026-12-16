@@ -31,6 +31,11 @@ let hostPath () =
         let here = Path.GetDirectoryName(typeof<WindowTarget>.Assembly.Location)
         Path.Combine(here, "Host", "FSharp.Interactive.Host.dll")
 
+/// The host did not start. Missing is set when a .NET runtime that the host needs is not installed.
+type HostStartException(message: string, missing: Logic.MissingRuntime.Missing option) =
+    inherit Exception(message)
+    member _.Missing = missing
+
 /// dotnet.exe: DOTNET_ROOT, then Program Files, then PATH.
 let findDotnet () =
     let candidates =
@@ -267,7 +272,9 @@ let start
         let dotnet =
             match findDotnet () with
             | Some d -> d
-            | None -> failwith "Cannot find dotnet.exe. Install the .NET SDK (10 or newer) from https://dot.net."
+            | None ->
+                let missing = Logic.MissingRuntime.noDotnet
+                raise (HostStartException(missing.Text, Some missing))
 
         let pipeName = $"fsi-{Guid.NewGuid():N}"
 
@@ -349,7 +356,8 @@ let start
 
             if first <> connect then
                 let errors = lock stderr (fun () -> stderr.ToString().Trim())
-                failwith $"The F# Interactive host stopped at startup (exit code {exited.Task.Result}).{Environment.NewLine}{errors}"
+                let message = $"The F# Interactive host stopped at startup (exit code {exited.Task.Result}).{Environment.NewLine}{errors}"
+                raise (HostStartException(message, Logic.MissingRuntime.parse errors))
 
             do! connect
 

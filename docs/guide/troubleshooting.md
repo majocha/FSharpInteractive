@@ -29,6 +29,10 @@ Make sure that "Replace the built-in F# Interactive" is on. You can also click V
 The file must be an `.fsx` file with a `// %%` line, and no completion list can be open. Make sure that
 "Cells in scripts" and "Ctrl+Enter and Shift+Enter run cells" are on.
 
+**"F# Interactive did not start. The .NET Desktop Runtime 10.0 (x64) is not installed."**
+The session needs this runtime. Click **Download** on the message, install the runtime, and run the code
+again. The details under the message show the runtimes that are installed.
+
 **A breakpoint does not stop the code.**
 Click **Debug** on the toolbar to attach the debugger. Make sure that "Compile for debugging" is on. If you
 changed the setting, click Reset.

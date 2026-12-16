@@ -30,7 +30,9 @@ gallery feed: it gets only releases. To make a release, run the Release workflow
 Marketplace Trusted Publishing, so no token is kept in the repository. The top of
 [release.yml](.github/workflows/release.yml) tells the Marketplace setup.
 
-You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or later.
+You need Visual Studio 2026 with F# language support, and the .NET SDK 10 or later. The session needs the
+.NET Runtime and the .NET Desktop Runtime, and the .NET SDK for Windows contains the two runtimes. If a runtime
+is missing, the window tells which one and gives a download link.
 
 ## Features
 

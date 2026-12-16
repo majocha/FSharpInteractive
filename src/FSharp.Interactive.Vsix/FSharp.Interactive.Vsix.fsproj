@@ -49,6 +49,7 @@
     <Compile Include="Logic\Drop.fs" />
     <Compile Include="Logic\ScriptCells.fs" />
     <Compile Include="Logic\SdkLanguage.fs" />
+    <Compile Include="Logic\MissingRuntime.fs" />
     <Compile Include="Log.fs" />
     <Compile Include="Settings.fs" />
     <Compile Include="HostConnection.fs" />

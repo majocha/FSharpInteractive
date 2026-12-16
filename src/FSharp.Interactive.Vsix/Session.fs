@@ -2,6 +2,7 @@ namespace FSharp.Interactive
 
 open System
 open System.Collections.Generic
+open System.Diagnostics
 open System.IO
 open System.Threading
 open System.Threading.Tasks
@@ -575,8 +576,21 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                 if gen = generation then
                     Log.exn "start" e
                     dropConnection ()
-                    let message = (match e with :? AggregateException as a -> a.InnerException | e -> e).Message
-                    notice Error "F# Interactive did not start." message
+                    match (match e with :? AggregateException as a -> a.InnerException | e -> e) with
+                    | :? HostStartException as failed when failed.Missing.IsSome ->
+                        let missing = failed.Missing.Value
+
+                        let link =
+                            {
+                                Text = "Download"
+                                Tip = missing.Download
+                                Run = fun () -> Process.Start(ProcessStartInfo(missing.Download, UseShellExecute = true)) |> ignore
+                            }
+
+                        // The text of dotnet.exe stays in the details: it lists the runtimes that are installed.
+                        noticeAdded.Trigger { Kind = Error; Text = "F# Interactive did not start. " + missing.Text; Detail = failed.Message; Link = Some link }
+                    | inner -> notice Error "F# Interactive did not start." inner.Message
+
                     cancelQueued "The session did not start."
                     setState Stopped
         }
