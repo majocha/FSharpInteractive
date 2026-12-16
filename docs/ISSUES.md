@@ -40,6 +40,7 @@ the session itself ([DESIGN.md](DESIGN.md), "Inside the host").
 | Idea | Issues | Where | Size |
 | --- | --- | --- | --- |
 | `#r "nuget:"` with authenticated feeds (credential providers). The restore runs `dotnet msbuild -restore` without prompts; a 401 or 403 now gets a hint on how to sign in. Needs a test with a private feed | [#11392](https://github.com/dotnet/fsharp/issues/11392), [#12874](https://github.com/dotnet/fsharp/issues/12874), [#10609](https://github.com/dotnet/fsharp/issues/10609) | host | medium |
+| Output of background work goes to the cell that started it. Now the output of a task, a timer or an async that continues after its cell goes to the running cell, else to the newest cell (`outputTarget` in `Session.fs`). The host keeps the cell ID in an `AsyncLocal`, which `Task.Run`, `Async.Start`, threads and timers take with them. `window/output` sends the ID with the text. Output without an ID uses the rule of today. Make it an option, or use it only in Notebook mode | none | host, window | medium |
 
 ## Only the compiler can fix these
 
