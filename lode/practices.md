@@ -55,7 +55,9 @@
   `window/output` is a request: the window replies when its buffer has room
   ([DESIGN.md](../docs/DESIGN.md), "Flow control of the output").
 - Output limits count lines and characters. Reason: output without line breaks is one line, and a
-  limit of lines alone does not stop it. `TerminalText` wraps at 1000 characters.
+  limit of lines alone does not stop it. `TerminalText` keeps a long line as rows of 1000
+  characters,, and the view joins them without a break
+  ([ux-decisions.md](window/ux-decisions.md)).
 - Stop aborts only the evaluation thread. Code on other threads continues: the host also cancels
   the default async token, but a `task` or a thread runs until Reset.
 - The handlers of a finished cell run in `try`/`with`. A handler that throws must not keep the session busy.

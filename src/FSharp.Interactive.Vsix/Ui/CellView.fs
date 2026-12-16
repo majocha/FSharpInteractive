@@ -112,6 +112,8 @@ type CellView(cell: Cell, services: Services) =
     let shownRuns = Queue<Run>()
     let mutable separators = 0
     let mutable shownChars = 0
+    // The first line on view lost its start: it was longer than the view shows.
+    let mutable partial = false
     let mutable renderedAny = false
     let mutable truncated: Paragraph = null
     let mutable truncatedCount: Run = null
@@ -322,7 +324,11 @@ type CellView(cell: Cell, services: Services) =
             truncated.Inlines.Add(InlineUIContainer(openAll, BaselineAlignment = BaselineAlignment.Center))
             outputSection.Blocks.InsertBefore(outputParagraph, truncated)
 
-        truncatedCount.Text <- $"The output is long: the window shows its last {shown} lines ({hidden} lines before them). "
+        truncatedCount.Text <-
+            if hidden > 0 then
+                $"The output is long: the window shows its last {shown} lines ({hidden} lines before them). "
+            else
+                "The output is long: the window shows only the end of its first line. "
 
     // Copy and Open, at the top right of the console output while the pointer is on it.
     let outputActions =
@@ -337,14 +343,15 @@ type CellView(cell: Cell, services: Services) =
     let renderOutput () =
         let output = cell.Output
         let limit = Settings.current.MaxOutputLines
-        // Also at most this many characters: long lines (up to TerminalText's width) make a
-        // paragraph that takes too long to lay out at each update.
+        // Also at most this many characters: a long line makes a paragraph that takes too long
+        // to lay out at each update.
         let budget = limit * 80
 
         let restart () =
             renderedAny <- false
             separators <- 0
             shownChars <- 0
+            partial <- false
             shownRuns.Clear()
             outputTail.Clear()
 
@@ -395,6 +402,12 @@ type CellView(cell: Cell, services: Services) =
             if start > i then
                 restart ()
                 i <- start
+                partial <- start > firstKept && output.Wraps(start - 1 - firstKept)
+
+            // A row starts with the line break before it: so the first line of the view can go
+            // with the text before its first break. The rows of a wrapped line join without one.
+            let breakBefore (row: int) =
+                renderedAny && (row - 1 < firstKept || not (output.Wraps(row - 1 - firstKept)))
 
             let batch = StringBuilder()
             let mutable batchSegment = Unchecked.defaultof<Terminal.Segment>
@@ -421,9 +434,7 @@ type CellView(cell: Cell, services: Services) =
             while i < total do
                 let line = lines[i - firstKept]
 
-                // A new line starts with its line break: so the first line of the view can go
-                // with the text before its first break.
-                if renderedAny then
+                if breakBefore i then
                     append (if line.Length > 0 then line[0] else { Terminal.Text = ""; Terminal.Style = Terminal.plain }) "\n"
 
                 for segment in line do
@@ -456,16 +467,42 @@ type CellView(cell: Cell, services: Services) =
 
                 shownChars <- shownChars - (cut + 1)
 
+                // A cut at a line break: the first line on view now is complete.
+                if cut >= 0 && text[cut] = '\n' then
+                    partial <- false
+
                 if cut + 1 >= text.Length then
                     outputParagraph.Inlines.Remove run |> ignore
                     shownRuns.Dequeue() |> ignore
                 elif cut >= 0 then
                     run.Text <- text.Substring(cut + 1)
 
+            // One line is left, and it is still too long: its start goes. The cut goes a quarter
+            // below the limit, so that the text on view does not move at each update.
+            if shownChars > budget then
+                let mutable remove = shownChars - budget * 3 / 4
+                partial <- true
+
+                while remove > 0 && shownRuns.Count > 0 do
+                    let run = shownRuns.Peek()
+                    let text = run.Text
+
+                    if text.Length <= remove then
+                        outputParagraph.Inlines.Remove run |> ignore
+                        shownRuns.Dequeue() |> ignore
+                        shownChars <- shownChars - text.Length
+                        remove <- remove - text.Length
+                    else
+                        // Do not separate the two halves of a surrogate pair.
+                        let n = if Char.IsLowSurrogate text[remove] then remove + 1 else remove
+                        run.Text <- text.Substring n
+                        shownChars <- shownChars - n
+                        remove <- 0
+
             let current = output.Current
 
             if current.Length > 0 then
-                if renderedAny then
+                if breakBefore total then
                     let separator = Run("\n")
                     outputParagraph.Inlines.Add separator
                     outputTail.Add separator
@@ -475,10 +512,13 @@ type CellView(cell: Cell, services: Services) =
                     outputParagraph.Inlines.Add run
                     outputTail.Add run
 
+            // The complete lines before the first line on view: all of them, without the ones
+            // whose breaks are on view.
             let shown = if renderedAny then separators + 1 else 0
-            let hidden = total - shown
+            let lastBreak = if lines.Count > 0 && not (output.Wraps(lines.Count - 1)) then 1 else 0
+            let hidden = output.Breaks - separators - lastBreak
 
-            if hidden > 0 then
+            if hidden > 0 || partial then
                 showTruncated shown hidden
 
     /// Enter sends the line in the box for the program's input, Esc sends end of input. True

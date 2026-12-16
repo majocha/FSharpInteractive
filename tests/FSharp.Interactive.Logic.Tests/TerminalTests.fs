@@ -228,3 +228,18 @@ let ``wrapped lines join again in plain text and chunks`` () =
 
     Assert.Equal<string list>(lineTexts t, lineTexts copy)
     Assert.Equal("k", text copy.Current)
+
+[<Fact>]
+let ``Wraps tells the rows that continue, and Breaks counts the complete lines`` () =
+    let t = TerminalText(100, 4)
+    t.Write("abcdefghij\nk\nl", false)
+    Assert.Equal<bool list>([ true; true; false; false ], [ for i in 0 .. t.Lines.Count - 1 -> t.Wraps i ])
+    Assert.Equal(2, t.Breaks)
+
+[<Fact>]
+let ``Breaks counts the removed lines, and starts again after a clear`` () =
+    let t = TerminalText(2, 4)
+    t.Write("1\n2\n3\n4\n", false)
+    Assert.Equal(4, t.Breaks)
+    t.Write("\x1b[2Jx\n", false)
+    Assert.Equal(1, t.Breaks)

@@ -14,6 +14,10 @@ when you change the code nearby. [docs/guide/](../../docs/guide/) tells the beha
   link `Demo.fsx:5–7` went to the wrong lines.
 - **A long output shows its last lines**, as a terminal does. Reason: a long run shows its progress
   in the newest lines.
+- **A long line has no breaks of its own.** The window wraps output only at its width. Of a line
+  longer than the view shows, the view shows the end. Reason: a break every 1000 characters made a
+  short row in the middle of the text. A horizontal scrollbar, as in the built-in window, needs
+  the output outside the `FlowDocument`, and that breaks selection and Find across the transcript.
 - **An inline result whose cell is gone stays** as text, without the link. Reason: its text still
   tells what the code gave.
 - **The session follows the solution or the folder** that opens or closes, and keeps its values. It

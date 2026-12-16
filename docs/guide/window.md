@@ -30,10 +30,10 @@ Each run of code makes a cell. A cell shows:
 - The code, with F# colors. When the cell ends, the names get the colors that the editor gives them: functions,
   types, modules, properties and the other names. The F# compiler of the session finds what each name is,
   before the code runs.
-- The console output. ANSI colors, `\r` progress lines and clear screen (`ESC[2J`) work. A line longer
-  than 1000 characters continues on the next line, as in a terminal 1000 characters wide. A long output
+- The console output. ANSI colors, `\r` progress lines and clear screen (`ESC[2J`) work. A long output
   shows its last lines, as a terminal does. A line above them tells how many lines are before them, with a
-  link that opens all of the output in an editor. The editor gets the long lines without the breaks.
+  link that opens all of the output in an editor. Of a very long line (for example from `printf` in a loop),
+  the window shows only the end.
 - The result: the values that the code made, for example `val xs: int list = [1; 2; 3]`.
 - Errors, with links to the code. Exceptions, with their stack trace. Each line of your files in the stack
   trace is a link.

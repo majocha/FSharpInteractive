@@ -79,9 +79,10 @@ let sgr (style: Style) =
 /// The output of one cell. Completed lines do not change; only the current (last) line can,
 /// through carriage return and backspace.
 ///
-/// A line longer than `maxColumns` wraps, as in a terminal of that width. Reason: output without
-/// line breaks (`printf "x "` in a loop) must not make one line without end. The line limits
-/// count lines, and the window draws the current line again at each update.
+/// A line longer than `maxColumns` continues in the next row: `Lines` are rows, and `Wraps` tells
+/// which row continues without a line break. Reason: output without line breaks (`printf "x "`
+/// in a loop) must not make one row without end. The row limit then applies, and the window
+/// draws only the current row again at each update. The window joins the rows of a line.
 type TerminalText(maxLines: int, ?maxColumns: int) =
     let maxColumns = defaultArg maxColumns 1000
     let lines = List<Line>()
@@ -93,6 +94,8 @@ type TerminalText(maxLines: int, ?maxColumns: int) =
     let mutable errorStyle = { plain with IsError = true }
     let mutable dropped = 0
     let mutable clears = 0
+    // Rows that ended with a line break, since the last clear.
+    let mutable breaks = 0
     let mutable totalChars = 0L
     // An escape sequence split between two writes.
     let pending = StringBuilder()
@@ -120,6 +123,9 @@ type TerminalText(maxLines: int, ?maxColumns: int) =
     let newLine (wrapped: bool) =
         lines.Add(segmentsOf current)
         continues.Add wrapped
+
+        if not wrapped then
+            breaks <- breaks + 1
         current.Clear()
         column <- 0
 
@@ -180,6 +186,7 @@ type TerminalText(maxLines: int, ?maxColumns: int) =
                             dropped <- dropped + lines.Count
                             lines.Clear()
                             continues.Clear()
+                            breaks <- 0
                             current.Clear()
                             column <- 0
                             clears <- clears + 1
@@ -218,6 +225,13 @@ type TerminalText(maxLines: int, ?maxColumns: int) =
 
     /// Completed lines removed to stay under maxLines.
     member _.Dropped = dropped
+
+    /// True when kept row `i` continues in the next row, without a line break.
+    member _.Wraps(i: int) = continues[i]
+
+    /// The rows that ended with a line break since the last clear, also the removed ones: the
+    /// number of complete lines.
+    member _.Breaks = breaks
 
     /// How many times the output was cleared (ESC[2J): views draw it again from the start.
     member _.Clears = clears
