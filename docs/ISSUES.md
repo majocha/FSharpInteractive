@@ -6,6 +6,9 @@ this extension can do about them.
 Related upstream work: [dotnet/fsharp#20565](https://github.com/dotnet/fsharp/pull/20565) adds an opt-in
 F# Interactive window that uses the JSON-RPC server mode of `dotnet fsi`
 ([dotnet/fsharp#20396](https://github.com/dotnet/fsharp/pull/20396), merged).
+[dotnet/fsharp#20608](https://github.com/dotnet/fsharp/issues/20608) plans IntelliSense for that window:
+`FSharp.Editor` checks the input against the earlier submissions, stored as files. This extension asks
+the session itself ([DESIGN.md](DESIGN.md), "Inside the host").
 
 ## Done
 

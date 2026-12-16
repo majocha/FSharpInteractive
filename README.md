@@ -136,6 +136,9 @@ You need Visual Studio 2026 with F# language support, and the .NET 10 runtime or
 - `#i "nuget: ./packages"` with a relative folder works: the folder is found from the script's folder.
 - Paket works through `--compilertool`. A `#r` of a dependency manager that the session does not have gets a
   hint with the steps.
+- The F# language of your solution: when the `global.json` of the folder selects an older .NET SDK, the
+  session uses the F# version of that SDK (`--langversion`). Code that runs in F# Interactive then also
+  builds. The start notice shows it, for example "F# 10.0 of SDK 10.0.405".
 - `#clear` clears the transcript, and `#quit` ends the session (the next code starts a new one).
 - Save the session (the **⋯** menu) as an `.fsx` script (the code that ran without errors) or as an `.ipynb`
   notebook for Polyglot Notebooks or Jupyter (each cell with its output, result and error). **Clear** asks

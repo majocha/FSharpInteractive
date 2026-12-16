@@ -145,6 +145,101 @@ type Connection internal (proc: Process, rpc: JsonRpc, stderr: StringBuilder, ex
     interface IDisposable with
         member this.Dispose() = this.Kill()
 
+/// The language version of the host's compiler, from the FSharp.Core next to the host, for example
+/// "11.0". The host reports the same value in InitializeResult.languageVersion.
+let hostLanguage () =
+    try
+        let core = Path.Combine(Path.GetDirectoryName(hostPath ()), "FSharp.Core.dll")
+        let v = Reflection.AssemblyName.GetAssemblyName(core).Version
+        $"{v.Major}.{v.Minor}"
+    with e ->
+        Log.exn "host language version" e
+        ""
+
+/// Runs `dotnet <arguments>` in a folder and returns the exit code and all its output.
+let private runDotnet (dotnet: string) (directory: string) (arguments: string) =
+    task {
+        let info =
+            ProcessStartInfo(
+                dotnet,
+                arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = directory
+            )
+
+        // The first use of an SDK writes a welcome text, and can do more (a certificate) without it.
+        info.EnvironmentVariables["DOTNET_NOLOGO"] <- "1"
+        info.EnvironmentVariables["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] <- "1"
+        info.EnvironmentVariables["DOTNET_GENERATE_ASPNET_CERTIFICATE"] <- "false"
+
+        use proc = new Process(StartInfo = info)
+        proc.Start() |> ignore
+        let output = proc.StandardOutput.ReadToEndAsync()
+        let errors = proc.StandardError.ReadToEndAsync()
+        let reading = Task.WhenAll(output, errors) :> Task
+        let! first = Task.WhenAny(reading, Task.Delay(TimeSpan.FromSeconds 15.0))
+
+        if first <> reading then
+            try proc.Kill() with _ -> ()
+            return None
+        else
+            proc.WaitForExit()
+            return Some(proc.ExitCode, output.Result + errors.Result)
+    }
+
+// One look-up for each global.json (path and time of change), and one for the folders without
+// one. A start in a folder that was seen before does not wait, so Fast Reset stays fast.
+let private sdkLookups = Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<Logic.SdkLanguage.Sdk>>>()
+
+/// The SDK that global.json selects for `directory`, and its default F# language version. It
+/// never fails: a problem gives `Unknown`.
+let sdkLanguage (directory: string) : Task<Logic.SdkLanguage.Sdk> =
+    let globalJson = Logic.SdkLanguage.findGlobalJson directory
+
+    let key =
+        match globalJson with
+        | Some path -> $"{path}|{(try File.GetLastWriteTimeUtc(path).Ticks with _ -> 0L)}"
+        | None -> ""
+
+    let folder =
+        match globalJson with
+        | Some path -> Path.GetDirectoryName path
+        | None when Directory.Exists directory -> directory
+        | None -> Environment.CurrentDirectory
+
+    let lookUp () =
+        task {
+            try
+                match findDotnet () with
+                | None -> return Logic.SdkLanguage.Unknown
+                | Some dotnet ->
+                    let version = runDotnet dotnet folder "--version"
+                    let languages = runDotnet dotnet folder "fsi --langversion:?"
+                    let! version = version
+                    let! languages = languages
+
+                    let sdk =
+                        match version, languages with
+                        | Some(0, v), Some(_, l) ->
+                            match Logic.SdkLanguage.parseVersion v, Logic.SdkLanguage.parseDefault l with
+                            | Some v, Some l -> Logic.SdkLanguage.Found(v, l)
+                            | _ -> Logic.SdkLanguage.Unknown
+                        | Some(_, v), _ -> Logic.SdkLanguage.Missing(Logic.SdkLanguage.missingMessage v)
+                        | None, _ -> Logic.SdkLanguage.Unknown
+
+                    Log.write $"SDK of {folder}: {sdk}"
+                    return sdk
+            with e ->
+                Log.exn "SDK look-up" e
+                return Logic.SdkLanguage.Unknown
+        }
+
+    let lookup = sdkLookups.GetOrAdd(key, fun _ -> Lazy<_>(fun () -> lookUp ()))
+    lookup.Value
+
 /// The environment variables VS sets for its own MSBuild. In the host they would make
 /// `#r "nuget: ..."` and SDK resolution use VS's MSBuild instead of the .NET SDK's.
 let private isVsBuildVariable (name: string) =

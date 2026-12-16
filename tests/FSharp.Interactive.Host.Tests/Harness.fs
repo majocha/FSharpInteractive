@@ -9,12 +9,15 @@ open FSharp.Interactive.Host
 open FSharp.Interactive.Host.ConsoleCapture
 open FSharp.Interactive.Host.Session
 
-/// A session in this process, with its console output collected.
-type TestSession() =
+/// A session in this process, with its console output collected, and these F# Interactive
+/// arguments.
+type TestSession(arguments: string[]) =
     let output = OutputChannel(10)
     let received = ConcurrentQueue<OutputNotification>()
     do output.Attach(received.Enqueue)
-    let session = HostSession([||], output)
+    let session = HostSession(arguments, output)
+
+    new() = TestSession([||])
 
     member _.Execute(request: ExecuteRequest) = session.Execute request
     member _.Interrupt() = session.Interrupt()

@@ -167,6 +167,12 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     // The folder that the taken spare must go to with the next cell: it started in another one.
     let mutable pendingDirectory: string = null
 
+    // The last warning about the folder's .NET SDK that the window showed.
+    let mutable sdkWarning = ""
+
+    // "F# 10.0 of SDK 10.0.405" when the session uses the language of an older SDK.
+    let mutable languageNote: string option = None
+
     let mutable name = if id = 0 then "F# Interactive" else $"F# Interactive {id + 1}"
     let nameChanged = Event<unit>()
 
@@ -341,6 +347,10 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
     member _.State = state
     member _.Info = info
+
+    /// "F# 10.0 of SDK 10.0.405" when the session uses the language of the folder's older SDK.
+    member _.LanguageNote = languageNote
+
     member _.Cells: IReadOnlyList<Cell> = cells
     member _.Running = running
     member _.WorkingDirectory = workingDirectory
@@ -473,11 +483,11 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             | null -> (try this.InitialDirectory.Invoke() with _ -> null)
             | d -> d
 
-        let args = arguments ()
         let watch = Diagnostics.Stopwatch.StartNew()
-        let fresh () = HostConnection.start args directory (this.OnOutput gen) (this.OnReadLine gen)
 
-        let connect () : Task<Connection> =
+        let connect (args: string[]) : Task<Connection> =
+            let fresh () = HostConnection.start args directory (this.OnOutput gen) (this.OnReadLine gen)
+
             match spare with
             | Some(spareArgs, spareDirectory, starting, owner) when spareArgs = args && not starting.IsFaulted && not starting.IsCanceled ->
                 spare <- None
@@ -501,16 +511,27 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                         return! fresh ()
                 }
             | Some _ when String.IsNullOrWhiteSpace options ->
-                // The default arguments changed (the settings): the spare is of no use.
+                // The default arguments changed (the settings, or the language of the folder's
+                // SDK): the spare is of no use.
                 killSpare ()
                 fresh ()
             | _ -> fresh ()
 
+        let baseArgs = arguments ()
+
         task {
             try
-                let! conn = connect ()
+                // Known at once for a folder that was seen before (HostConnection.sdkLanguage).
+                let! sdk = HostConnection.sdkLanguage directory
+                let choice = SdkLanguage.choose baseArgs (HostConnection.hostLanguage ()) sdk
+                let args = Array.append baseArgs choice.Arguments
 
-                if gen <> generation then
+                // A Reset during the first look-up of a folder: the newer start takes the spare.
+                let! conn = if gen = generation then connect args else Task.FromResult(Unchecked.defaultof<Connection>)
+
+                if isNull (box conn) then
+                    ()
+                elif gen <> generation then
                     conn.Kill()
                 else
                     connection <- Some conn
@@ -522,12 +543,22 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                     let! init = conn.Initialize()
 
                     if gen = generation then
-                        info <- Some init
+                        // The language that the session uses: the SDK's language when it is older.
+                        info <- Some { init with languageVersion = choice.Language |> Option.defaultValue init.languageVersion }
+                        languageNote <- choice.Note
                         workingDirectory <- (if isNull pendingDirectory then init.workingDirectory else pendingDirectory)
                         let debugNote = if debuggable then " · debugging on" else ""
                         // The time from the start (or the Reset) to here: with a spare, the process started earlier.
                         let startup = Logic.Echo.elapsed (float watch.ElapsedMilliseconds)
-                        notice Info $"Session started · {init.runtime} · F# {init.languageVersion} · {startup}{debugNote}" ""
+                        let language = choice.Note |> Option.defaultValue $"F# {init.languageVersion}"
+                        notice Info $"Session started · {init.runtime} · {language} · {startup}{debugNote}" ""
+
+                        // Once for each window: the next Reset has the same SDK.
+                        match choice.Warning with
+                        | Some(text, detail) when text <> sdkWarning ->
+                            sdkWarning <- text
+                            notice Warning text detail
+                        | _ -> ()
 
                         if not (String.IsNullOrWhiteSpace init.startupOutput) || (not (isNull init.startupDiagnostics) && init.startupDiagnostics.Length > 0) then
                             let messages =
@@ -681,6 +712,9 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         | directory when same directory workingDirectory -> ()
         | directory ->
             workingDirectory <- directory
+
+            // The next start in this folder then does not wait for `dotnet`.
+            HostConnection.sdkLanguage directory |> ignore
 
             // Starting: the process can be a spare in another folder, and Initialize must not show
             // the folder where the process started.

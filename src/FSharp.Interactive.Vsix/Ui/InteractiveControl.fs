@@ -684,11 +684,13 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         statusPill.ToolTip <-
             match info with
             | Some i ->
+                let language = session.LanguageNote |> Option.defaultValue ("F# " + i.languageVersion)
+
                 String.Join(
                     Environment.NewLine,
                     [
                         $"{i.runtime} ({i.architecture}), process {i.processId}"
-                        $"F# {i.languageVersion}, compiler {i.compilerVersion}"
+                        $"{language}, compiler {i.compilerVersion}"
                         $"Folder: {session.WorkingDirectory}"
                         (if session.IsDebuggable then "Debug information on, optimizations off" else "Optimized, no debug information")
                     ]

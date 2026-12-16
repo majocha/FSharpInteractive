@@ -55,9 +55,22 @@ The two projects compile the same `Protocol.fs` file. Thus the messages on the t
 
 The host is the pipe server. It creates the pipe with `PipeOptions.CurrentUserOnly`, so no other user can connect and run code. The host creates the F# session while it waits for the connection. The host watches the devenv process and stops when devenv stops. The environment variable `FSHARP_INTERACTIVE_HOST` can point to a different host DLL for development.
 
+### The F# language of the folder's SDK
+
+The host has its own FSharp.Compiler.Service, so `global.json` does not select its compiler. Before a start, `HostConnection.sdkLanguage` runs `dotnet --version` and `dotnet fsi --langversion:?` in the session's folder. The second command gives the default language of the SDK's compiler, for example `10.0 (Default)` for SDK 10.0.405, whose compiler also knows 11.0. The FSharp.Core version of the SDK does not tell the language: SDK 10.0.405 has FSharp.Core 10.1. `Logic/SdkLanguage.fs` then decides:
+
+- An older SDK language: the session gets `--langversion:<that version>`, and the start notice shows "F# 10.0 of SDK 10.0.405". `SessionManager.Info` then has this version in `languageVersion`, so the status shows it too. Thus code that runs in the session also builds.
+- The same language: nothing changes.
+- A newer SDK language, or an SDK that is not installed: no argument, because the host's compiler stops at a version that it does not know. The window shows a warning one time.
+- A `--langversion` in the user's options: nothing changes. The user's choice wins.
+
+The look-up takes about 0.3 to 0.6 s. The result is kept for each `global.json` (path and time of change), and for the folders without one. A solution or folder change starts the look-up, so the next start does not wait, and Fast Reset stays fast. The spare process has the language argument too: a start with a different SDK language does not use it. The runtime is not the SDK's runtime: the host runs on the newest .NET (`RollForward=LatestMajor`).
+
 ## The protocol
 
 Methods are in `Protocol.Methods`. Lines are 1-based and columns are 0-based, as in the F# compiler.
+
+This protocol is not the JSON-RPC server mode of `dotnet fsi` ([dotnet/fsharp#20396](https://github.com/dotnet/fsharp/pull/20396)). The two use the same transport, and some method names are the same, but the messages are different. The server of `dotnet fsi` has six methods: initialize, execute, executeFile, setPaths, interrupt and shutdown. It is internal to fsi, so a host cannot add methods to it. Completion, Quick Info, checks, the compiler colors, the Values panel, pictures, charts, console input and Stop with `ControlledExecution` need code next to the `FsiEvaluationSession`. Thus the extension has its own host.
 
 Requests from the window to the host:
 

@@ -290,3 +290,17 @@ type WindowReaderTests() =
         Assert.Equal(-1, reader.Read())
         Assert.Equal(int 's', reader.Read())
         Assert.Equal("econd", reader.ReadLine())
+
+type LanguageVersionTests() =
+
+    // The window gives --langversion of the folder's SDK when that SDK is older (SdkLanguage.fs).
+    [<Fact>]
+    member _.``the session uses the language version of an older SDK``() =
+        let code = "type U = A | B\nlet isA = A.IsA"
+        let older = TestSession([| "--langversion:8.0" |])
+        let failed = older.Run code
+        // The .Is* properties of union cases are F# 9.
+        Assert.False(failed.success, sprintf "%A" failed)
+        let current = TestSession()
+        let passed = current.Run code
+        Assert.True(passed.success, sprintf "%A" passed)

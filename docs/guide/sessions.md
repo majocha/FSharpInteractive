@@ -33,6 +33,23 @@ in the new session.
 The startup script runs when a session starts. Set its path in "Startup script" in the
 [settings](settings.md). Environment variables in the path expand, for example `%USERPROFILE%\init.fsx`.
 
+## The F# language version
+
+The session uses the F# language of the .NET SDK that your folder uses. The `global.json` file of the
+folder, or of a folder above it, selects the SDK, as for `dotnet build`. Thus code that runs in the
+session also builds.
+
+The compiler of the session can be newer than the compiler of the SDK. Then the session gets the older
+language version with `--langversion`. The start notice shows it, for example
+"F# 10.0 of SDK 10.0.405", and the status at the top of the window shows "F# 10.0". The session still runs on the newest .NET runtime that is installed.
+
+- To use the newest language anyway, add `--langversion:latest` to "More F# Interactive options". Your
+  `--langversion` always wins.
+- When `global.json` names an SDK that is not installed, or an SDK that is newer than the session's
+  compiler, the window shows a warning one time.
+- The language version applies when the session starts. After you open a solution with a different SDK,
+  click Reset.
+
 ## Session options
 
 "More F# Interactive options" adds options as on the `dotnet fsi` command line. For example:

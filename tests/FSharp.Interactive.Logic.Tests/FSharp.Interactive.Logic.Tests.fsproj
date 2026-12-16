@@ -24,6 +24,7 @@
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\TextSearch.fs" Link="Logic\TextSearch.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Drop.fs" Link="Logic\Drop.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\ScriptCells.fs" Link="Logic\ScriptCells.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\SdkLanguage.fs" Link="Logic\SdkLanguage.fs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,6 +43,7 @@
     <Compile Include="TextSearchTests.fs" />
     <Compile Include="DropTests.fs" />
     <Compile Include="ScriptCellsTests.fs" />
+    <Compile Include="SdkLanguageTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
