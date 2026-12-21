@@ -100,6 +100,28 @@ let ``other escape sequences are removed`` () =
     Assert.Equal("ab", text (write "a\x1b[?25lb").Current)
 
 [<Fact>]
+let ``an OSC sequence without an end does not hide the output after it`` () =
+    let t = write "a\n\x1b]0;title\nb\n"
+    t.Write("c", false)
+    Assert.Equal(3, t.Lines.Count)
+    Assert.Equal("b", text t.Lines[2])
+    Assert.Equal("c", text t.Current)
+
+[<Fact>]
+let ``a very long OSC sequence without an end is text`` () =
+    let t = write "\x1b]0;"
+    t.Write(String('x', 70000), false)
+    Assert.True(t.LineCount > 60)
+
+[<Fact>]
+let ``an OSC sequence can come in parts`` () =
+    let t = write "a\x1b]8;;https://example.org"
+    Assert.Equal("a", text t.Current)
+    t.Write("/page\x1b", false)
+    t.Write("\\b", false)
+    Assert.Equal("ab", text t.Current)
+
+[<Fact>]
 let ``error text has the error style`` () =
     let t = TerminalText(100)
     t.Write("e", true)

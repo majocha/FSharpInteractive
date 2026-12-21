@@ -492,14 +492,17 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
     let originOf (c: Cell) =
         if c.Restored then TranscriptCells.currentOrigin c else c.Origin
 
-    let expand (handle: int) : Task<ValueInfo[]> =
+    /// The rows of a value of the session process `generation`. A handle of an earlier process is
+    /// another value now.
+    let expandIn (generation: int) (handle: int) : Task<ValueInfo[]> =
         match connection () with
-        | Some c -> c.Expand handle
-        | None -> Task.FromResult [||]
+        | Some c when session.Generation = generation -> c.Expand handle
+        | _ -> Task.FromException<ValueInfo[]>(ValueTree.EarlierSessionException())
 
-    let valueServices: ValueTree.Services =
+    /// For the values that the session process has now.
+    let valueServices () : ValueTree.Services =
         {
-            Expand = expand
+            Expand = expandIn session.Generation
             Insert = fun text -> if not (isNull input) then input.Insert text
         }
 
@@ -535,7 +538,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
             ProvideInput = fun cell text -> session.ProvideInput(cell, text)
             Interrupt = fun () -> session.Interrupt()
             Reset = fun () -> session.Reset()
-            Values = valueServices
+            Values = valueServices ()
             Table =
                 fun handle ->
                     match connection () with
@@ -556,13 +559,13 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
         }
 
     /// The services of one cell. Values that the user opens are kept in the cell, for the saved
-    /// transcript; a restored cell gets them from there.
+    /// transcript. A restored cell gets them from there, and so does a cell that ran before a reset.
     let servicesFor (cell: Cell) : CellView.Services =
         let keep (store: Dictionary<int, 'T>) (fetch: int -> Task<'T>) (handle: int) : Task<'T> =
-            if cell.Restored then
+            if not (session.HasValuesOf cell) then
                 match store.TryGetValue handle with
                 | true, v -> Task.FromResult v
-                | _ -> Task.FromException<'T>(InvalidOperationException "The value is from an earlier session.")
+                | _ -> Task.FromException<'T>(ValueTree.EarlierSessionException())
             else
                 (fetch handle).ContinueWith(
                     (fun (t: Task<'T>) ->
@@ -578,7 +581,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                 )
 
         { services with
-            Values = { valueServices with Expand = keep cell.Children expand }
+            Values = { services.Values with Expand = keep cell.Children (fun handle -> expandIn session.Generation handle) }
             Table = keep cell.Tables services.Table
             Chart = keep cell.Charts services.Chart
             Image = keep cell.Images services.Image }
@@ -633,6 +636,8 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
 
             match connection () with
             | Some c ->
+                let values = valueServices ()
+
                 c.Variables().ContinueWith(
                     (fun (t: Task<ValueInfo[]>) ->
                         if request = valuesRequest then
@@ -641,7 +646,7 @@ type InteractiveControl(session: SessionManager, host: Host) as this =
                             elif t.Result.Length = 0 then
                                 valuesList.Content <- Controls.text "No values yet." Palette.Dim
                             else
-                                valuesList.Content <- ValueTree.create valueServices t.Result),
+                                valuesList.Content <- ValueTree.create values t.Result),
                     TaskScheduler.FromCurrentSynchronizationContext()
                 )
                 |> ignore

@@ -20,6 +20,19 @@ type Services =
         Insert: string -> unit
     }
 
+/// The session process that had the value ended.
+type EarlierSessionException() =
+    inherit InvalidOperationException("The value is from an earlier session. To show it, run the code again.")
+
+/// The text to show when a request for a value gave nothing: `text`, or the reason when it is known.
+let failure (request: Task) (text: string) =
+    match request.Exception with
+    | null -> text
+    | e ->
+        match e.GetBaseException() with
+        | :? EarlierSessionException as earlier -> earlier.Message
+        | _ -> text
+
 /// The header of a row. It can have the keyboard focus, so screen readers and UI Automation must
 /// see it: a tree item with the name of the value.
 type private RowPeer(owner: DockPanel) =
@@ -107,7 +120,7 @@ let rec private row (services: Services) (all: ValueInfo[] option) (parent: Pane
                 target.Children.Remove pending
 
                 if t.IsFaulted || t.IsCanceled then
-                    target.Children.Insert(position, TextBlock(Text = "Cannot show this value now.", Foreground = Palette.Error))
+                    target.Children.Insert(position, TextBlock(Text = failure t "Cannot show this value now.", Foreground = Palette.Error))
                 else
                     t.Result |> Array.iteri (fun i child -> target.Children.Insert(position + i, row services None target child))
 
@@ -180,7 +193,7 @@ let createExpanded (services: Services) (handle: int) =
             panel.Children.Clear()
 
             if t.IsFaulted || t.IsCanceled then
-                panel.Children.Add(TextBlock(Text = "Cannot show this value now. Run it again.", Foreground = Palette.Error)) |> ignore
+                panel.Children.Add(TextBlock(Text = failure t "Cannot show this value now. Run it again.", Foreground = Palette.Error)) |> ignore
             elif t.Result.Length = 0 then
                 panel.Children.Add(TextBlock(Text = "(no members)", Foreground = Palette.Dim)) |> ignore
             else

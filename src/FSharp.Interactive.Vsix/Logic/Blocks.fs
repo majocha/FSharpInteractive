@@ -32,19 +32,44 @@ let private isPrefix (line: string) =
 let private isStart (line: string) =
     startsAtColumnZero line && not (isContinuation line)
 
+/// For each line, whether it starts inside a string or a comment that began on a line above. The
+/// text of such a line can start at column 0, and it does not begin a block. When the text leaves a
+/// string or a comment open, all are false: a missing quote would make strings of the code below it.
+let private insideLiterals (lines: string[]) : bool[] =
+    match Lexer.tokenizeWithState (String.Join("\n", lines)) with
+    | struct (tokens, Lexer.Unclosed.Nothing) ->
+        let starts = lines |> Array.scan (fun start line -> start + line.Length + 1) 0
+        let inside = Array.create lines.Length false
+
+        for t in tokens do
+            if t.Kind = Lexer.TokenKind.String || t.Kind = Lexer.TokenKind.Comment then
+                let found = Array.BinarySearch(starts, t.Start)
+                let mutable line = if found >= 0 then found + 1 else ~~~found
+
+                while line < lines.Length && starts[line] < t.End do
+                    inside[line] <- true
+                    line <- line + 1
+
+        inside
+    | _ -> Array.create lines.Length false
+
 /// The first and last line (0-based, inclusive) of the top-level block that contains `caretLine`,
 /// or None when the caret is on an empty line outside any block.
 let find (lines: string[]) (caretLine: int) : (int * int) option =
-    if caretLine < 0 || caretLine >= lines.Length || isBlank lines[caretLine] then
+    let inside = if caretLine < 0 || caretLine >= lines.Length then [||] else insideLiterals lines
+
+    if inside.Length = 0 || (isBlank lines[caretLine] && not inside[caretLine]) then
         None
     else
+        let isStart i = not inside[i] && isStart lines[i]
+
         // Up to the line that starts the block.
         let rec up i =
-            if i > 0 && not (isStart lines[i]) then up (i - 1) else i
+            if i > 0 && not (isStart i) then up (i - 1) else i
 
         // A declaration's attributes and comments start the block above it.
         let rec prefixes i =
-            if i > 0 && not (isBlank lines[i - 1]) && isStart lines[i - 1] && isPrefix lines[i - 1] then
+            if i > 0 && not (isBlank lines[i - 1]) && isStart (i - 1) && isPrefix lines[i - 1] then
                 prefixes (i - 1)
             else
                 i
@@ -58,8 +83,8 @@ let find (lines: string[]) (caretLine: int) : (int * int) option =
                 let line = lines[i]
 
                 if isBlank line then down (i + 1) last hasBody
-                elif isStart line && hasBody then last
-                else down (i + 1) i (hasBody || not (isPrefix line) || not (isStart line))
+                elif isStart i && hasBody then last
+                else down (i + 1) i (hasBody || not (isPrefix line) || not (isStart i))
 
         let first = prefixes (up caretLine)
         Some(first, down (first + 1) first (not (isPrefix lines[first])))

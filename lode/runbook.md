@@ -62,6 +62,11 @@ Exp instance, because the instance can contain their work.
   comma. Use a test of the host for code with commas.
 - `texts:` does not show the line of a notice that has a link button. Use `names:` to find the
   button, and `float:1500x1400` with `shot:` to see the line. Then `dock`.
+- In the Claude desktop app, the shell of the agent can have its own private copy of
+  `%LOCALAPPDATA%`. The logs and the Exp data there can be old. Run the deploy and the probe in the
+  Terminal panel, and read the logs there.
+- To check the values after a Reset: `eval:` a list, `reset`, `eval:` another list, `click:17 items` on
+  the first one (each list with its own number of items), and `texts:earlier session`.
 - To check a start that fails because a runtime is missing: copy the host folder, set the version
   of `Microsoft.WindowsDesktop.App` in its `runtimeconfig.json` to `99.0.0`, and start devenv with
   `FSHARP_INTERACTIVE_HOST` set to the copied DLL.

@@ -87,7 +87,9 @@ let private MWMO_INPUTAVAILABLE = 0x0004u
 let private PM_REMOVE = 0x0001u
 let private INFINITE = 0xFFFFFFFFu
 
-/// Waits until `signal` is set, and dispatches the window messages of this thread meanwhile.
+/// Waits until `signal` is set, and dispatches the window messages of this thread meanwhile. It
+/// examines the signal after each message: a form that calls Invalidate in its Paint handler always
+/// has one more message, and the next job must start.
 let waitDispatching (signal: WaitHandle) =
     if not (RuntimeInformation.IsOSPlatform OSPlatform.Windows) then
         signal.WaitOne() |> ignore
@@ -101,7 +103,8 @@ let waitDispatching (signal: WaitHandle) =
             | 1u ->
                 let mutable msg = Native.MSG()
 
-                while Native.PeekMessageW(&msg, 0n, 0u, 0u, PM_REMOVE) do
+                while not signalled && Native.PeekMessageW(&msg, 0n, 0u, 0u, PM_REMOVE) do
                     Native.TranslateMessage(&msg) |> ignore
                     Native.DispatchMessageW(&msg) |> ignore
+                    signalled <- signal.WaitOne 0
             | _ -> signalled <- signal.WaitOne 0 || (Thread.Sleep 10; false)

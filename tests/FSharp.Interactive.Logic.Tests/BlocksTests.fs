@@ -73,6 +73,35 @@ let ``interpolated string at column 0 starts a new block`` () =
     Assert.Equal(Some(2, 2), find lines 2)
 
 [<Fact>]
+let ``text at column 0 in a string belongs to the block`` () =
+    let q = "\"\"\""
+    let lines = [ "let a = 1"; $"let sql = {q}"; "select *"; ""; "from t"; $"{q}"; "let b = 2" ]
+
+    for caret in 1..5 do
+        Assert.Equal(Some(1, 5), find lines caret)
+
+    Assert.Equal(Some(0, 0), find lines 0)
+    Assert.Equal(Some(6, 6), find lines 6)
+
+[<Fact>]
+let ``code after a string that ends at column 0 belongs to the block`` () =
+    let lines = [ "printfn \"%s\" ("; "    @\"a"; "b\")"; "let c = 1" ]
+    Assert.Equal(Some(0, 2), find lines 0)
+    Assert.Equal(Some(0, 2), find lines 2)
+
+[<Fact>]
+let ``text at column 0 in a comment belongs to the block`` () =
+    let lines = [ "let f x ="; "    (* a note"; "let me explain"; "    *)"; "    x"; "let y = 2" ]
+    Assert.Equal(Some(0, 4), find lines 0)
+    Assert.Equal(Some(0, 4), find lines 2)
+
+[<Fact>]
+let ``a string without an end does not take the code below it`` () =
+    let lines = [ "let a = \"open"; "let b = 1"; "let c = 2" ]
+    Assert.Equal(Some(0, 0), find lines 0)
+    Assert.Equal(Some(1, 1), find lines 1)
+
+[<Fact>]
 let ``nextCodeLine skips blank lines`` () =
     let lines = [| "let a = 1"; ""; "  "; "let b = 2" |]
     Assert.Equal(3, Blocks.nextCodeLine lines 0)

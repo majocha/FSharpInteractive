@@ -187,6 +187,22 @@ type SessionTests(fixture: SessionFixture) =
         Assert.Equal("true", (s.Value(r, "ticked")).text)
 
     [<Fact>]
+    member _.``a form that always draws again does not stop the next cell``() =
+        // Each Paint asks for the next one, so the thread always has a window message.
+        let shown =
+            s.Run
+                "let mutable paints = 0\nlet drawing = new System.Windows.Forms.Form(Text = \"Test\", ShowInTaskbar = false)\ndrawing.Paint.Add(fun _ -> paints <- paints + 1; drawing.Invalidate())\ndrawing.Show()"
+
+        Assert.True(shown.success, sprintf "%A" shown)
+        System.Threading.Thread.Sleep 200
+
+        let next =
+            s.Execute { code = "let painted = paints > 1\ndrawing.Close()"; sourcePath = null; startLine = 0; directory = null; debugBreak = false }
+
+        Assert.True(next.Wait 10000, "the next cell did not start")
+        Assert.Equal("true", (s.Value(next.Result, "painted")).text)
+
+    [<Fact>]
     member _.``a Bitmap and PNG bytes are images``() =
         let r =
             s.Run
@@ -301,6 +317,28 @@ type InterruptTests() =
         Thread.Sleep 300
         Assert.Equal(first, ticks ())
         Assert.NotEqual<string>("0", first)
+
+    [<Fact>]
+    member _.``an interrupt does not wait for the cancellation code of an async``() =
+        let s = TestSession()
+        s.Run "let mutable cancelled = false\nlet release = new System.Threading.ManualResetEventSlim()" |> ignore
+
+        let code =
+            "async {\n    use! _handler = Async.OnCancel(fun () -> cancelled <- true; release.Wait())\n    do! Async.Sleep 100000\n} |> Async.Start\nwhile true do ()"
+
+        let running = s.Execute { code = code; sourcePath = null; startLine = 0; directory = null; debugBreak = false }
+        Thread.Sleep 1500
+        let stopping = Threading.Tasks.Task.Run(fun () -> s.Interrupt())
+        Assert.True(stopping.Wait 5000, "the interrupt waits for the handler")
+        Assert.True(running.Wait 5000, "the cell waits for the handler")
+        Assert.True(running.Result.cancelled)
+
+        // An async of the next cell does not get that cancellation, and the handler still runs.
+        let after = s.Run "let answer = async { do! Async.Sleep 200\n                     return 42 } |> Async.RunSynchronously\nlet handled = cancelled"
+        Assert.True(after.success, sprintf "%A" after)
+        Assert.Equal("42", (s.Value(after, "answer")).text)
+        Assert.Equal("true", (s.Value(after, "handled")).text)
+        s.Run "release.Set()" |> ignore
 
     [<Fact>]
     member _.``nothing to interrupt``() =

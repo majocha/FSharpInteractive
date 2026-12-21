@@ -76,6 +76,9 @@ let sgr (style: Style) =
 
     "\x1b[" + String.Join(";", codes) + "m"
 
+/// The most characters of an OSC sequence that wait for its end.
+let private maxOsc = 65536
+
 /// The output of one cell. Completed lines do not change; only the current (last) line can,
 /// through carriage return and backspace.
 ///
@@ -205,15 +208,18 @@ type TerminalText(maxLines: int, ?maxColumns: int) =
 
                     j + 1
             | ']' ->
-                // OSC (hyperlinks, titles): up to BEL or ESC \
-                let bel = text.IndexOf('\a', i + 2)
-                let st = text.IndexOf("\x1b\\", i + 2, StringComparison.Ordinal)
+                // OSC (hyperlinks, titles): up to BEL or ESC \. A sequence without an end must not
+                // keep the output after it: a line break ends it too, and a very long one is text.
+                let rec finish j =
+                    if j >= n then (if n - i > maxOsc then i + 2 else -1)
+                    else
+                        match text[j] with
+                        | '\a' -> j + 1
+                        | '\n' | '\r' -> j
+                        | '\x1b' when j + 1 < n && text[j + 1] = '\\' -> j + 2
+                        | _ -> finish (j + 1)
 
-                match bel, st with
-                | -1, -1 -> -1
-                | b, -1 -> b + 1
-                | -1, s -> s + 2
-                | b, s -> if b < s then b + 1 else s + 2
+                finish (i + 2)
             | _ -> i + 2
 
     /// The completed lines kept (the oldest ones go after maxLines). A wrapped line is more

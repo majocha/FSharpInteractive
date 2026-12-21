@@ -22,6 +22,8 @@
   for it.
 - Prefer a match, an active pattern, recursion or a `Seq` function to a mutable loop with flags.
 - Code that runs for each key press or each cell (the lexer, the transcript) allocates only its result.
+- Code that finds lines at column 0 (`Blocks`) must use the lexer for strings and comments of more than
+  one line: their text can start at column 0.
 - An editor adornment draws again at each `LayoutChanged`, that is, at each key press and scroll.
   Keep its elements, and make an element again only when its data changes. Do not read all of a
   cell's output for a summary: `TerminalText.PlainLines` reads only some lines.
@@ -56,11 +58,19 @@
   ([DESIGN.md](../docs/DESIGN.md), "Flow control of the output").
 - Output limits count lines and characters. Reason: output without line breaks is one line, and a
   limit of lines alone does not stop it. `TerminalText` keeps a long line as rows of 1000
-  characters,, and the view joins them without a break
+  characters, and the view joins them without a break
   ([ux-decisions.md](window/ux-decisions.md)).
 - Stop aborts only the evaluation thread. Code on other threads continues: the host also cancels
   the default async token, but a `task` or a thread runs until Reset.
+- The cancellation of a token runs code of the user. Cancel the asyncs on a thread of its own, and do
+  not wait for them: a handler that does not end keeps the session busy.
+- The message loop between cells examines its signal after each message. Reason: a form that calls
+  `Invalidate` in `Paint` always has one more message, and a loop until the queue is empty never ends.
+- A value handle is correct only for the process that gave it. Each process starts at 1 again. Ask
+  `SessionManager.HasValuesOf` before you use the handle of a cell. Reason: after a Reset, an old
+  handle gives another value, and the transcript keeps it.
 - The handlers of a finished cell run in `try`/`with`. A handler that throws must not keep the session busy.
+  The drain of the output does the same, because the host waits for its reply.
 - In the host, user code that the window starts (expand, table, chart, variables) runs on its own
   thread with a time limit.
 - The WPF styles are XAML strings in `Ui/Controls.fs`, parsed at run time. F# has no XAML compiler.

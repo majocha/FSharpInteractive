@@ -41,6 +41,7 @@ When the code changes, the cell loses its link to the lines of its source file.
 start.
 
 When a cell fails, the cells after it do not run. They show "Not run: a cell above failed."
+When you click **Stop**, the run ends too, and they show "Not run: the run was stopped."
 
 These cells do not run again:
 

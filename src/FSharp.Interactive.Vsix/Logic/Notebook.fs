@@ -99,6 +99,14 @@ let write (title: string) (cells: NotebookCell seq) =
 
     notebook.ToString(Formatting.Indented)
 
+/// Why the cells that wait in a run of more than one cell (for example Run to here) do not run, after
+/// a cell of the run ended; None when they run. A Stop is for the whole run. It also ends the run when
+/// it came too late for its cell, and the cell succeeded.
+let whyRunEnds (failed: bool) (stopRequested: bool) : string option =
+    if stopRequested then Some "Not run: the run was stopped."
+    elif failed then Some "Not run: a cell above failed."
+    else None
+
 /// Notebook mode: which cells are stale. A cell is stale when a cell above it ran after it, so its
 /// values can come from the state before that run. `runs` has each cell's run number, or -1 for a
 /// cell that does not count (no code, not finished, from an earlier session): it is never stale.

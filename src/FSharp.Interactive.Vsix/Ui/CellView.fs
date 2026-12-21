@@ -567,7 +567,7 @@ type CellView(cell: Cell, services: Services) =
                 host.Children.Clear()
 
                 if t.IsFaulted || t.IsCanceled || isMissing (box t.Result) then
-                    host.Children.Add(Controls.text "Cannot show a table for this value." Palette.Error) |> ignore
+                    host.Children.Add(Controls.text (ValueTree.failure t "Cannot show a table for this value.") Palette.Error) |> ignore
                 else
                     let result = t.Result
 
@@ -618,7 +618,7 @@ type CellView(cell: Cell, services: Services) =
                 host.Children.Clear()
 
                 if t.IsFaulted || t.IsCanceled || isMissing (box t.Result) then
-                    host.Children.Add(Controls.text "Cannot draw a chart for this value." Palette.Error) |> ignore
+                    host.Children.Add(Controls.text (ValueTree.failure t "Cannot draw a chart for this value.") Palette.Error) |> ignore
                 else
                     host.Children.Add(Chart.create t.Result) |> ignore),
             TaskScheduler.FromCurrentSynchronizationContext()
@@ -662,7 +662,7 @@ type CellView(cell: Cell, services: Services) =
                 host.Children.Clear()
 
                 if t.IsFaulted || t.IsCanceled || isMissing (box t.Result) || isNull t.Result.data then
-                    host.Children.Add(Controls.text "Cannot show this picture." Palette.Error) |> ignore
+                    host.Children.Add(Controls.text (ValueTree.failure t "Cannot show this picture.") Palette.Error) |> ignore
                 else
                     try
                         let data = t.Result.data

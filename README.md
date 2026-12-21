@@ -87,9 +87,9 @@ is missing, the window tells which one and gives a download link.
   its number changes to the new run number. **Edit** puts a cell's code in the input box with a banner; run it,
   and the cell changes in its place (Esc cancels). The **⋯** menu of a cell has **Run to here** (the cells from
   the first to this one, in place and in order), **Restart and run to here** (the same in a new session),
-  **Move up**, **Move down** and **Delete**. A run stops at the first cell that fails. A cell gets a **stale**
-  mark when a cell above it ran after it, because its values can be out of date. The mode is kept with the
-  transcript.
+  **Move up**, **Move down** and **Delete**. A run stops at the first cell that fails, or at Stop. A cell gets
+  a **stale** mark when a cell above it ran after it, because its values can be out of date. The mode is kept
+  with the transcript.
 - Find in the transcript: Ctrl+F (also from the input box) opens a find bar. All matches get a highlight,
   and the bar shows "3 of 12". Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous
   one, and Esc closes the bar. Text that you selected in the transcript is the first query.

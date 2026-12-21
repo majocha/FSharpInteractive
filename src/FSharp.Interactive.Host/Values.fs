@@ -294,22 +294,23 @@ let private escapeString (s: string) (limit: int) =
     if s.Length > limit then sb.Add "…"
     sb.Append('"').ToString()
 
-let private floatText (x: float) =
+/// The F# literal of a float or a float32, without the suffix. `digits` is its shortest text that
+/// gives the same value. A float32 must not become a float for that: 0.1f has more digits as a float.
+let private floatLiteral (x: float) (digits: string) =
     if Double.IsNaN x then "nan"
     elif Double.IsPositiveInfinity x then "infinity"
     elif Double.IsNegativeInfinity x then "-infinity"
-    else
-        let s = x.ToString("R", invariant)
-        if s.IndexOfAny [| '.'; 'E'; 'e' |] >= 0 then s else s + ".0"
+    elif digits.IndexOfAny [| '.'; 'E'; 'e' |] >= 0 then digits
+    else digits + ".0"
 
 let private simpleText (value: obj) =
     match value with
     | :? int as x -> x.ToString invariant
-    | :? float as x -> floatText x
+    | :? float as x -> floatLiteral x (x.ToString("R", invariant))
     | :? bool as x -> if x then "true" else "false"
     | :? char as c -> if c = '\'' then "'\\''" elif Char.IsControl c then $"'\\u{int c:x4}'" else $"'{c}'"
     | :? int64 as x -> x.ToString invariant + "L"
-    | :? float32 as x -> (floatText (float x)).Replace(".0", ".0") + "f"
+    | :? float32 as x -> floatLiteral (float x) (x.ToString("R", invariant)) + "f"
     | :? decimal as x -> x.ToString invariant + "M"
     | :? byte as x -> x.ToString invariant + "uy"
     | :? sbyte as x -> x.ToString invariant + "y"

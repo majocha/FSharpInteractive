@@ -18,7 +18,8 @@ These commands show the window when it is closed. They do not move the focus to 
 
 Without a selection, Alt+Enter runs the declaration at the caret: a `let`, a `type`, or an expression, with
 its attributes and its comments. Then the caret goes to the next declaration, so you can press Alt+Enter
-again.
+again. The declaration can contain strings and comments of more than one line, also when their text starts at
+the start of the line.
 
 To run the line at the caret instead, set "Without a selection, Alt+Enter sends" to "The line at the caret".
 To keep the caret in its place, turn off "Move the caret to the next code after sending without a
@@ -36,7 +37,7 @@ it. When you run the code again from the window, the result shows the new run.
 - **earlier session**: the session was reset after the run. The result shows what the code gave, but
   its values are not in the session. Send the code again.
 - **stopped**: the code started to run, and then you stopped it or reset the session.
-- **not run**: the code did not run, because a cell above it failed or the session was reset first.
+- **not run**: the code did not run, because a cell above it failed, the run was stopped, or the session was reset first.
 
 When you change the code, its result goes away.
 

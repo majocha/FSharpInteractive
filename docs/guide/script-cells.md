@@ -45,7 +45,8 @@ The editor menu (right-click) also has **Run Cell**, **Run Cells to Here**, **Ru
 **Debug Cell**. These items show only in `.fsx` files that have cells.
 
 **Run to here** and **Run All Cells** run the cells in order. When a cell fails, the cells after it do not
-run. Their cells in the window show "Not run: a cell above failed."
+run. Their cells in the window show "Not run: a cell above failed." **Stop** also ends the run, and the cells
+show "Not run: the run was stopped."
 
 Shift+Enter skips the cells that have no code. After the last cell, the caret stays at the end of it.
 
@@ -73,7 +74,7 @@ Each `// %%` line has a bar at its end. The bar has the commands of the cell and
 | ✗ `failed` | The last run failed. The end of the cell shows the error. |
 | `queued`, `running…` | The cell waits for its turn, or it runs now. |
 | `stopped` | The run started, and then you stopped it or reset the session. |
-| `not run` | The cell did not run, because a cell above it failed or the session was reset first. |
+| `not run` | The cell did not run, because a cell above it failed, the run was stopped, or the session was reset first. |
 | **stale** | A cell above this cell ran after it. The values of this cell can be out of date. |
 | **edited** | The code of the cell changed after its last run. |
 | **earlier session** | The session was reset after the run. The values of the cell are not in the session. |

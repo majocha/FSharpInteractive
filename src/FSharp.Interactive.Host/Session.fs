@@ -592,6 +592,27 @@ let private splitStartupFiles (args: string[]) =
 
     files, args |> Array.filter (isStartup >> not)
 
+/// Cancels the asyncs that use the default token. ControlledExecution stops only the evaluation
+/// thread, and an async that the code started (Async.RunSynchronously, Async.Start) runs on the
+/// thread pool.
+///
+/// The cancellation runs code of the user (`finally`, Async.OnCancel), which can take long or never
+/// end. So it has its own thread, and the caller does not wait for that code. The caller waits only
+/// until the default token is a new one: the asyncs of the next submission must not get the
+/// cancellation.
+let private cancelAsyncs () =
+    let before = Async.DefaultCancellationToken
+
+    let thread =
+        Thread(
+            (fun () -> try Async.CancelDefaultToken() with e -> Log.exn "cancel asyncs" e),
+            Name = "FSI cancel asyncs",
+            IsBackground = true
+        )
+
+    thread.Start()
+    SpinWait.SpinUntil((fun () -> Async.DefaultCancellationToken <> before), 1000) |> ignore
+
 [<Sealed>]
 type HostSession(arguments: string[], output: OutputChannel) =
     let evaluation = Worker("FSI evaluation", ApartmentState.STA, 64 * 1024 * 1024)
@@ -924,16 +945,8 @@ type HostSession(arguments: string[], output: OutputChannel) =
                 { interrupted = true }
             | null -> { interrupted = false }
             | cancellation ->
-                try
-                    cancellation.Cancel()
-                    // ControlledExecution stops only the evaluation thread. An async that the code
-                    // started (Async.RunSynchronously, Async.Start) runs on the thread pool, and
-                    // it continued after the cell showed "stopped". Asyncs without a token of
-                    // their own use the default token.
-                    Async.CancelDefaultToken()
-                with e ->
-                    Log.exn "interrupt" e
-
+                try cancellation.Cancel() with e -> Log.exn "interrupt" e
+                cancelAsyncs ()
                 { interrupted = true })
 
     member _.Complete(position: TextPosition, ?token: CancellationToken) : Task<CompletionList> =

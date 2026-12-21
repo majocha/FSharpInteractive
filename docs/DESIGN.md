@@ -19,7 +19,7 @@ The two projects compile the same `Protocol.fs` file. Thus the messages on the t
 - **.NET, not .NET Framework.** devenv runs on .NET Framework. Scripts must run on .NET, as `dotnet fsi` does. Only a separate process can do this.
 - **Isolation.** A script that crashes, uses too much memory or loads conflicting assemblies stops only the host. VS continues to operate.
 - **Restart.** Reset kills the process and starts a new one. This is the only full reset of the loaded assemblies and static state.
-- **Interrupt.** Each submission runs under `System.Runtime.ControlledExecution.Run`. Stop cancels its token, and the runtime stops code that never returns. Stop also calls `Async.CancelDefaultToken`: an async that the code started runs on the thread pool, which `ControlledExecution` does not stop. This also cancels asyncs of earlier cells that use the default token. `ControlledExecution` is available only on .NET. A Stop that comes after `fsi/execute` but before the code starts (the submission waits, or changes the folder) is kept, and the code does not start.
+- **Interrupt.** Each submission runs under `System.Runtime.ControlledExecution.Run`. Stop cancels its token, and the runtime stops code that never returns. Stop also calls `Async.CancelDefaultToken`: an async that the code started runs on the thread pool, which `ControlledExecution` does not stop. This also cancels asyncs of earlier cells that use the default token. The cancellation runs code of the user (`finally`, `Async.OnCancel`), so it has its own thread, and Stop does not wait for that code. `ControlledExecution` is available only on .NET. A Stop that comes after `fsi/execute` but before the code starts (the submission waits, or changes the folder) is kept, and the code does not start.
 - **Environment.** The window removes the MSBuild variables of VS (`MSBuild*`, `MSBUILD_EXE_PATH`, `VSINSTALLDIR`, `VisualStudioVersion`) from the host environment. Thus `#r "nuget: ..."` uses the MSBuild of the .NET SDK.
 
 ### Inside the host
@@ -27,7 +27,7 @@ The two projects compile the same `Protocol.fs` file. Thus the messages on the t
 `Session.fs` contains `HostSession`. It holds one `FsiEvaluationSession` from FSharp.Compiler.Service.
 
 - The session runs with `--noninteractive --nologo --gui-` and the user arguments. With `--noninteractive`, the session does not use `ControlledExecution` itself. The host uses it, and calls to it cannot be nested.
-- Evaluation runs on one STA thread, in submission order.
+- Evaluation runs on one STA thread, in submission order. Between submissions, the thread dispatches window messages (`Desktop.fs`), so a WinForms window stays alive. After each message, it examines the queue of submissions. A form that always draws again always has one more message, and the next submission must start.
 - Completion, Quick Info and checks run on a second thread. Thus they answer while a submission runs.
 - A third thread checks each submission for the colors of its names (`ExecuteResult.colors`). The colors must come from the session as it is before the run. After the run, the check sees the names that the code itself declares. The check reads the state of the session when it starts, and the session changes its state only after the code ran. Thus the code starts when the check has started, and the two run at the same time. The result waits up to 2 seconds after the run for the colors. When the check of earlier code still runs, the code waits 100 ms and then runs without colors.
 - For the colors check, the lines `#r "nuget: ..."` and `#i "nuget: ..."` become empty lines. A check of these lines resolves the packages again, and that takes seconds.
@@ -41,7 +41,7 @@ The two projects compile the same `Protocol.fs` file. Thus the messages on the t
 - `EchoWriter` collects the text that F# Interactive prints for declarations (`val x: int = 1`). This text goes into the result as `echo`, not into the console output.
 - `WindowReader` asks the window for a line (`window/readLine`) when the program reads `Console.In`. When no cell runs (a background thread reads), the window gives no line. That ends only this read: the next read asks the window again. The evaluation thread waits while another thread sends the request, because an interrupt can stop the evaluation thread.
 
-`Values.fs` keeps the values that the window shows in a registry, under integer handles. The window uses a handle to expand a value or to show it as a table. The registry has a size limit.
+`Values.fs` keeps the values that the window shows in a registry, under integer handles. The window uses a handle to expand a value or to show it as a table. The registry has a size limit. Each host process starts its handles at 1 again, so a handle is correct only for the process that gave it. Before the window uses a handle of a cell, it compares `Cell.Generation` with the generation of the session (`SessionManager.HasValuesOf`). For a cell of an earlier process, the window shows only the rows, tables, charts and pictures that it already has.
 
 ### How the window starts the host and connects
 
@@ -97,6 +97,8 @@ Messages from the host to the window:
 Output without flow control does not work. When the output was a notification, the host sent text as fast as the program wrote it, and the window posted each part to the dispatcher at Normal priority. With a loop such as `while true do printf "x "`, the dispatcher queue was never empty. Input has a lower priority than Normal, so the window did not get the click on Stop.
 
 The window puts each part in a buffer (`SessionManager.OnOutput`), and one drain at a time (`drainOutput`) moves the buffer into the cells at Background priority, after input. When the buffer has more than 256 K characters, the reply to `window/output` waits for the drain. The host sends the next part only after the reply. So the buffer of the window, the dispatcher queue and the buffer of the host each have a limit.
+
+The drain calls the handlers of a cell in `try`/`with`. A handler that throws must not stop the reply to the host, because the program would wait for good.
 
 ### Why `outputSequence` exists
 
@@ -214,7 +216,7 @@ The settings use Unified Settings. `registration.json` declares them in the cate
 | `sendWithoutSelection` | `block` (or `line`) |
 | `moveCaretAfterSend` | true |
 | `inlineResults` | true |
-| `enterRuns` | true |
+| `enterRuns` | false |
 | `showTimings` | true |
 | `scriptDebugging` | true (applies to the next session) |
 | `startupScript` | empty (`--use`) |
@@ -249,7 +251,7 @@ powershell -File eng\Smoke-Test.ps1 -Deploy
 `SessionManager.Notebook` is a mode of the transcript, saved with it (`SavedTranscript.notebook`). In notebook mode:
 
 - `RunInPlace` makes a new `Cell` with the next run number and puts it in the place of the old one (`CellReplaced`). The window swaps only that cell's view. Values that FSI already made stay: a run shadows the old bindings, it does not remove them.
-- `RunToHere` runs the finished cells from the first to the given one, in place and in order, as one batch (`Cell.Batch`). When a cell of the batch fails, `finish` cancels the cells of the batch that wait in the queue ("Not run: a cell above failed."). With `restart`, it resets the session first.
+- `RunToHere` runs the finished cells from the first to the given one, in place and in order, as one batch (`Cell.Batch`). When a cell of the batch fails, `finish` cancels the cells of the batch that wait in the queue ("Not run: a cell above failed."). When the user stops a cell of the batch (`Cell.InterruptRequested`), the cells that wait do not run either ("Not run: the run was stopped."), also when the cell ended before the Stop. Run All Cells and the link after a Reset use a batch too. With `restart`, it resets the session first.
 - `Delete` and `Move` change the list of cells (`CellRemoved`, `CellMoved`).
 - A cell is stale when a cell above it ran after it (`Notebook.stale`): the run numbers of the cells that ran, top to bottom, are not in order. This needs no extra state, and it also works after a move.
 - Edit in the window keeps the cell in `editing`; the next submit of the input box runs in place of that cell. When the code changed, the cell loses its link to the source lines.

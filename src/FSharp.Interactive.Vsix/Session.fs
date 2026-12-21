@@ -74,8 +74,8 @@ type Cell(number: int, code: string, origin: Origin, debug: bool, maxLines: int)
 
     member val InterruptRequested = false with get, set
 
-    /// Notebook mode: the cells of one "Run to here" have the same batch (0 for none). When one
-    /// fails, the cells after it do not run.
+    /// The cells of one run, for example "Run to here", have the same batch (0 for none). When one
+    /// fails or the user stops it, the cells after it do not run.
     member val Batch = 0 with get, set
 
     /// From the saved transcript of an earlier Visual Studio session: no live values behind it.
@@ -221,6 +221,14 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
     let notice kind text detail = noticeAdded.Trigger { Kind = kind; Text = text; Detail = detail; Link = None }
 
+    /// Calls the handlers of an event of a cell. A handler that throws must not stop the session:
+    /// it would stay busy, or the program would wait for good until its output has room.
+    let safely (name: string) (f: unit -> unit) =
+        try
+            f ()
+        with e ->
+            Log.exn $"cell {name} handler" e
+
     let rec finish (cell: Cell) (cellState: CellState) =
         cell.Output.Flush()
         cell.State <- cellState
@@ -229,28 +237,23 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             cell.Input.TrySetResult null |> ignore
             cell.Input <- null
 
-        // A handler that throws must not stop the session: it would stay busy.
-        let safely (name: string) (f: unit -> unit) =
-            try
-                f ()
-            with e ->
-                Log.exn $"cell {name} handler" e
-
         safely "changed" cell.NotifyChanged
         safely "completed" (fun () -> cellCompleted.Trigger cell)
         safely "transcript" transcriptChanged.Trigger
 
-        // Run to here stops at the first cell that fails, as a notebook does.
-        if cellState = Failed && cell.Batch > 0 && queue.Count > 0 then
+        // Run to here ends at the first cell that fails or that the user stops, as in a notebook.
+        match Notebook.whyRunEnds (cellState = Failed) cell.InterruptRequested with
+        | Some reason when cell.Batch > 0 && queue.Count > 0 ->
             let waiting = queue.ToArray()
             queue.Clear()
 
             for c in waiting do
                 if c.Batch = cell.Batch then
-                    c.Output.Write("Not run: a cell above failed.", true)
+                    c.Output.Write(reason, true)
                     finish c Cancelled
                 else
                     queue.Enqueue c
+        | _ -> ()
 
     let failCell (cell: Cell) (typeName: string) (message: string) (text: string) =
         cell.Result <-
@@ -342,17 +345,20 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         for struct (gen, n) in parts do
             if gen = generation then
                 lastSequence <- max lastSequence n.sequence
-                let cell = outputTarget ()
-                cell.Output.Write(n.text, n.stream = "err")
-                changed.Add cell |> ignore
+
+                safely "output" (fun () ->
+                    let cell = outputTarget ()
+                    cell.Output.Write(n.text, n.stream = "err")
+                    changed.Add cell |> ignore)
 
         for cell in changed do
-            cell.NotifyOutput()
+            safely "output" cell.NotifyOutput
 
         match waitingFor with
         | Some(target, signal) when lastSequence >= target -> signal.TrySetResult() |> ignore
         | _ -> ()
 
+        // The host waits for this reply: nothing above can throw past it.
         if not (isNull room) then
             room.TrySetResult() |> ignore
 
@@ -851,7 +857,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                 if not (isNull fresh) then
                     fresh.Batch <- batch
 
-    /// A new batch: the cells that have it stop running when one of them fails.
+    /// A new batch: the cells that have it stop running when one of them fails or is stopped.
     member _.NewBatch() =
         batch <- batch + 1
         batch
@@ -893,11 +899,16 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         let lost: Cell[] = this.CellsWithValues()
         lost.Length, lost |> Array.sumBy _.ElapsedMilliseconds
 
+    /// The cell ran in this session process, so its value handles are for this process. Each process
+    /// starts its handles at 1 again: in another one, the same handle is another value.
+    member _.HasValuesOf(cell: Cell) =
+        connection.IsSome && not cell.Restored && cell.Generation = generation
+
     /// The cells whose values are in this session process: they ran without errors in it.
-    member private _.CellsWithValues() : Cell[] =
+    member private this.CellsWithValues() : Cell[] =
         cells
         |> Seq.filter (fun c ->
-            connection.IsSome && c.State = Succeeded && c.Generation = generation && not c.Restored
+            c.State = Succeeded && this.HasValuesOf c
             && not (String.IsNullOrWhiteSpace c.Code) && (Submission.localDirective c.Code).IsNone)
         |> Array.ofSeq
 

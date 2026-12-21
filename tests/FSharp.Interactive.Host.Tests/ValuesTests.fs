@@ -33,6 +33,17 @@ let ``primitives are F# literals`` () =
     Assert.Equal("()", preview ())
 
 [<Fact>]
+let ``a float32 has only its own digits`` () =
+    Assert.Equal("0.1f", preview 0.1f)
+    Assert.Equal("3.14f", preview 3.14f)
+    Assert.Equal("2.0f", preview 2.0f)
+    Assert.Equal("1E+20f", preview 1e20f)
+    Assert.Equal("nanf", preview nanf)
+    Assert.Equal("-infinityf", preview -infinityf)
+    Assert.Equal("[0.1f; 0.2f]", preview [ 0.1f; 0.2f ])
+    Assert.Equal("0.1f", Values.code (box 0.1f) typeof<float32>)
+
+[<Fact>]
 let ``F# shapes`` () =
     Assert.Equal("{ X = 1; Y = 2 }", preview { X = 1; Y = 2 })
     Assert.Equal("Circle 1.5", preview (Circle 1.5))

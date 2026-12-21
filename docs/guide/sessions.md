@@ -6,7 +6,8 @@ process, Visual Studio continues to work, and the next code starts a new session
 ## Stop code
 
 Click **Stop** on the toolbar, or click **Stop** on the running cell. The session stops the code and keeps
-its values.
+its values. When more than one cell runs, for example with **Run to here**, Stop ends the whole run: the cells
+that wait do not run.
 
 Stop also cancels each F# `async` that has no cancellation token of its own, for example an `async` that
 the code started with `Async.Start` or `Async.RunSynchronously`. This includes an `async` from an earlier
@@ -31,7 +32,8 @@ second. The spare process uses memory. To stop the spare process, turn off "Fast
 [settings](settings.md).
 
 After a Reset, the [script cells](script-cells.md) show **earlier session**, because their values are not
-in the new session.
+in the new session. In the transcript, the cells from before the Reset keep the tables, charts and rows that
+you opened. To open others, run the cell again.
 
 ## The startup script
 

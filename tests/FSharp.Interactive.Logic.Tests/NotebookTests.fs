@@ -35,6 +35,14 @@ let ``a notebook has a title, then the cells with their outputs`` () =
     Assert.Equal("DivideByZeroException", string second["outputs"].[0].["ename"])
 
 [<Fact>]
+let ``a run ends at a cell that fails or that the user stops`` () =
+    Assert.Equal(None, whyRunEnds false false)
+    Assert.Equal(Some "Not run: a cell above failed.", whyRunEnds true false)
+    // The code can end with an error, or without one, before the Stop gets to it.
+    Assert.Equal(Some "Not run: the run was stopped.", whyRunEnds true true)
+    Assert.Equal(Some "Not run: the run was stopped.", whyRunEnds false true)
+
+[<Fact>]
 let ``a cell is stale when a cell above it ran later`` () =
     // Cells 1 2 3 ran in order; then the first one ran again (4).
     Assert.Equal<bool[]>([| false; true; true |], stale [| 4; 2; 3 |])
