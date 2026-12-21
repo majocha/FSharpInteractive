@@ -67,6 +67,8 @@ Exp instance, because the instance can contain their work.
   Terminal panel, and read the logs there.
 - To check the values after a Reset: `eval:` a list, `reset`, `eval:` another list, `click:17 items` on
   the first one (each list with its own number of items), and `texts:earlier session`.
+- `texts:` does not show the notices ("Session started", the SDK warning). Use `shot:`.
+- `eval:` cannot have double quotes. Put such code in a script, and use `-Script` and `send:N`.
 - To check a start that fails because a runtime is missing: copy the host folder, set the version
   of `Microsoft.WindowsDesktop.App` in its `runtimeconfig.json` to `99.0.0`, and start devenv with
   `FSHARP_INTERACTIVE_HOST` set to the copied DLL.

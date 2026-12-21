@@ -62,6 +62,20 @@ let missingMessage (output: string) =
     |> Option.orElse (lines |> Array.tryFind (fun line -> line.IndexOf("SDK", StringComparison.Ordinal) >= 0))
     |> Option.defaultValue "dotnet --version failed."
 
+/// What the commands tell about the SDK, and whether the answer is good for the next starts too.
+/// `version` and `languages` are the exit code and the output of `dotnet --version` and
+/// `dotnet fsi --langversion:?`, or None after a time-out. A missing SDK and a time-out are not kept:
+/// the user can install the SDK and then use Reset.
+let ofOutputs (version: (int * string) option) (languages: (int * string) option) : struct (Sdk * bool) =
+    match version, languages with
+    | Some(0, v), Some(_, l) ->
+        match parseVersion v, parseDefault l with
+        | Some v, Some l -> struct (Found(v, l), true)
+        // An SDK without a default in its list gives the same answer each time.
+        | _ -> struct (Unknown, true)
+    | Some(code, v), _ when code <> 0 -> struct (Missing(missingMessage v), false)
+    | _ -> struct (Unknown, false)
+
 /// The global.json that applies to a folder: the nearest one in the folder or above it.
 let findGlobalJson (directory: string) : string option =
     let rec search (folder: DirectoryInfo) =

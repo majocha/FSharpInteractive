@@ -123,7 +123,8 @@ with Open Folder. Without a solution or a folder, it saves it in `%LOCALAPPDATA%
 A value cannot go to a new process. So the restored cells have no values in the session. A line under the
 restored cells says so, and it has two links:
 
-- **Run all again** runs the cells that succeeded, in order, and makes the values again.
+- **Run all again** runs the cells that succeeded, in order, and makes the values again. It stops at the
+  first cell that fails, or at Stop.
 - **Remove** removes the restored cells.
 
 A restored cell keeps its link to the source when the file still has its code. To stop saving the

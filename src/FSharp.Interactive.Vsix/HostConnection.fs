@@ -199,7 +199,8 @@ let private runDotnet (dotnet: string) (directory: string) (arguments: string) =
     }
 
 // One look-up for each global.json (path and time of change), and one for the folders without
-// one. A start in a folder that was seen before does not wait, so Fast Reset stays fast.
+// one. A start in a folder that was seen before does not wait, so Fast Reset stays fast. An answer
+// that can change (SdkLanguage.ofOutputs) does not stay.
 let private sdkLookups = Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<Logic.SdkLanguage.Sdk>>>()
 
 /// The SDK that global.json selects for `directory`, and its default F# language version. It
@@ -220,28 +221,26 @@ let sdkLanguage (directory: string) : Task<Logic.SdkLanguage.Sdk> =
 
     let lookUp () =
         task {
+            let forget () = sdkLookups.TryRemove key |> ignore
+
             try
                 match findDotnet () with
-                | None -> return Logic.SdkLanguage.Unknown
+                | None ->
+                    forget ()
+                    return Logic.SdkLanguage.Unknown
                 | Some dotnet ->
                     let version = runDotnet dotnet folder "--version"
                     let languages = runDotnet dotnet folder "fsi --langversion:?"
                     let! version = version
                     let! languages = languages
 
-                    let sdk =
-                        match version, languages with
-                        | Some(0, v), Some(_, l) ->
-                            match Logic.SdkLanguage.parseVersion v, Logic.SdkLanguage.parseDefault l with
-                            | Some v, Some l -> Logic.SdkLanguage.Found(v, l)
-                            | _ -> Logic.SdkLanguage.Unknown
-                        | Some(_, v), _ -> Logic.SdkLanguage.Missing(Logic.SdkLanguage.missingMessage v)
-                        | None, _ -> Logic.SdkLanguage.Unknown
-
+                    let struct (sdk, keep) = Logic.SdkLanguage.ofOutputs version languages
+                    if not keep then forget ()
                     Log.write $"SDK of {folder}: {sdk}"
                     return sdk
             with e ->
                 Log.exn "SDK look-up" e
+                forget ()
                 return Logic.SdkLanguage.Unknown
         }
 

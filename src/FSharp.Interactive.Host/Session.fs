@@ -654,7 +654,7 @@ type HostSession(arguments: string[], output: OutputChannel) =
             match e.FsiValue with
             | Some value when isUserBinding e ->
                 let typeName = formatType value.FSharpType e.SymbolUse.DisplayContext value.ReflectionType
-                lock collected (fun () -> collected.Add(Values.describe registry e.Name value.ReflectionValue value.ReflectionType typeName))
+                lock collected (fun () -> collected.Add(Values.describeResult registry e.Name value.ReflectionValue value.ReflectionType typeName))
             | _ -> ())
 
         // --noninteractive: the session does not wrap evaluation in ControlledExecution itself,

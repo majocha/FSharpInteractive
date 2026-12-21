@@ -6,7 +6,7 @@ when you change the code nearby. [docs/guide/](../../docs/guide/) tells the beha
 - **Clear asks first** when the transcript has cells with code that are not saved (Save as Script
   or Save as Notebook). Reason: Clear removes the cells, and they do not come back. In Notebook
   mode the transcript is the notebook. Reset asked first already; Clear did not.
-- **Stop ends the whole run.** After Stop, the cells of the same Run to here or Run All Cells that wait
+- **Stop ends the whole run.** After Stop, the cells of the same Run to here, Run All Cells or Run all again that wait
   do not run, as after a cell that fails. Reason: a person who clicks Stop wants the run to end.
   Code that was sent apart from that run still runs.
 - **The box for the program's input does not take the focus from an editor.** Code that reads

@@ -528,8 +528,10 @@ let preview (value: obj) (declared: Type) =
 
 exception private NotCode
 
-/// The longest code (in characters of its values) that `code` makes. A longer value is not worth a
-/// paste, and a limit keeps the cost low: `describe` makes the code of each row.
+/// The longest code (in characters of its values) that `code` makes, and the most collections,
+/// records and tuples in it. A longer value is not worth a paste, and a limit keeps the cost low:
+/// `describe` makes the code of each row. The second limit is for values that have no characters of
+/// their own: 300,000 empty lists, or arrays that contain the same array two times, at each level.
 let codeBudget = 20_000
 
 let private codeOfSimple (value: obj) =
@@ -606,6 +608,7 @@ let private openCase (u: Type) (tag: int) =
 /// share lines of up to 80 characters, and other items and the fields of a record get a line each.
 let codeAndType (value: obj) (declared: Type) : string * bool =
     let mutable spent = 0
+    let mutable visited = 0
     let mutable needsType = false
 
     // Only the values count: punctuation is at most a few times more.
@@ -615,7 +618,9 @@ let codeAndType (value: obj) (declared: Type) : string * bool =
         s
 
     let rec write (depth: int) (value: obj) (declared: Type) : string =
-        if depth > 100 then raise NotCode
+        visited <- visited + 1
+        // Each value without parts spends at least one character, so half of these are the others.
+        if depth > 100 || visited > 2 * codeBudget then raise NotCode
         let t = effectiveType value declared
         let element = elementType t
         let inner (v: obj) (vt: Type) = write (depth + 1) v vt
@@ -784,8 +789,7 @@ let image (value: obj) : ImageResult =
         { data = bytes; width = 0; height = 0 }
     | _ -> Unchecked.defaultof<_>
 
-/// The description of one value, registered under a handle when it has rows to show.
-let rec describe (registry: Registry) (name: string) (value: obj) (declared: Type) (typeName: string) : ValueInfo =
+let private description (withCode: bool) (registry: Registry) (name: string) (value: obj) (declared: Type) (typeName: string) : ValueInfo =
     let t = effectiveType value declared
     let shape = shapeOf value t
 
@@ -813,7 +817,7 @@ let rec describe (registry: Registry) (name: string) (value: obj) (declared: Typ
         | Shape.Sequence -> true
         | _ -> false
 
-    let codeText, codeNeedsType = codeAndType value declared
+    let codeText, codeNeedsType = if withCode then codeAndType value declared else null, false
 
     {
         name = name
@@ -829,6 +833,12 @@ let rec describe (registry: Registry) (name: string) (value: obj) (declared: Typ
         code = codeText
         codeNeedsType = codeNeedsType
     }
+
+/// The description of one value, registered under a handle when it has rows to show.
+let describe registry name value declared typeName = description true registry name value declared typeName
+
+/// The same without the F# code: for the result of a cell, which has no "Copy as F#" of its own.
+let describeResult registry name value declared typeName = description false registry name value declared typeName
 
 let private row registry name value declared = describe registry name value declared null
 

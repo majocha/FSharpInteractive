@@ -1008,7 +1008,8 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             transcriptChanged.Trigger()
 
     /// Runs the code of the saved transcript again, in order, in place of its cells: the cells
-    /// that succeeded. `origin` gives a cell's link to its source, or null when the source changed.
+    /// that succeeded. They stop at the first cell that fails or that the user stops. `origin` gives a
+    /// cell's link to its source, or null when the source changed.
     member this.RunRestoredAgain(origin: Cell -> Origin) =
         // A notebook runs them in place.
         if notebook then
@@ -1024,9 +1025,13 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                       c.Code, origin c ]
 
         this.RemoveRestored()
+        let batch = this.NewBatch()
 
         for code, o in again do
-            this.Execute(code, o, false) |> ignore
+            let fresh = this.Execute(code, o, false)
+
+            if not (isNull fresh) then
+                fresh.Batch <- batch
 
     member _.Shutdown() =
         generation <- generation + 1

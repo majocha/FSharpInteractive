@@ -64,7 +64,7 @@ The host has its own FSharp.Compiler.Service, so `global.json` does not select i
 - A newer SDK language, or an SDK that is not installed: no argument, because the host's compiler stops at a version that it does not know. The window shows a warning one time.
 - A `--langversion` in the user's options: nothing changes. The user's choice wins.
 
-The look-up takes about 0.3 to 0.6 s. The result is kept for each `global.json` (path and time of change), and for the folders without one. A solution or folder change starts the look-up, so the next start does not wait, and Fast Reset stays fast. The spare process has the language argument too: a start with a different SDK language does not use it. The runtime is not the SDK's runtime: the host runs on the newest .NET (`RollForward=LatestMajor`).
+The look-up takes about 0.3 to 0.6 s. The result is kept for each `global.json` (path and time of change), and for the folders without one. A missing SDK, a missing `dotnet` and a time-out are not kept (`SdkLanguage.ofOutputs`), so Reset is sufficient after the user installs the SDK. A solution or folder change starts the look-up, so the next start does not wait, and Fast Reset stays fast. The spare process has the language argument too: a start with a different SDK language does not use it. The runtime is not the SDK's runtime: the host runs on the newest .NET (`RollForward=LatestMajor`).
 
 ## The protocol
 
@@ -140,7 +140,7 @@ By default (as in notebooks), Enter adds a line and Shift+Enter runs. Enter also
 
 ### Values panel
 
-The Values panel (toolbar button **Values**) shows `fsi/variables` as a tree (`Ui/ValueTree.fs`). A row gets its children from `fsi/expand` when it opens. A collection of records can show as a table (`fsi/table`). Each value comes with its F# code (`ValueInfo.code`, `Values.code` in the host) for **Copy as F#**. The preview text is short and stops after some items, so the host writes the code separately. The code has a limit of 20,000 characters, because the host makes it for each row that it sends.
+The Values panel (toolbar button **Values**) shows `fsi/variables` as a tree (`Ui/ValueTree.fs`). A row gets its children from `fsi/expand` when it opens. A collection of records can show as a table (`fsi/table`). Each value comes with its F# code (`ValueInfo.code`, `Values.code` in the host) for **Copy as F#**. The preview text is short and stops after some items, so the host writes the code separately. The code has a limit of 20,000 characters, and a limit for the number of values in it, because the host makes it for each row that it sends. The values in the result of a cell (`ExecuteResult.values`) have no code, because their lines have no **Copy as F#**.
 
 A cell that ends raises more than one event, but the panel asks for the values one time, after the UI thread finishes its current work. The host reads the values of each request on a thread of its own, so replies can come in a different order. Only the reply to the newest request shows.
 
@@ -222,6 +222,11 @@ The settings use Unified Settings. `registration.json` declares them in the cate
 | `startupScript` | empty (`--use`) |
 | `sessionArguments` | empty (applies to the next session) |
 | `maxOutputLines` | 5000 |
+| `keepTranscript` | true |
+| `fastReset` | true |
+| `confirmReset` | true |
+| `scriptCells` | true |
+| `scriptCellKeys` | true |
 
 Logs:
 
@@ -251,7 +256,7 @@ powershell -File eng\Smoke-Test.ps1 -Deploy
 `SessionManager.Notebook` is a mode of the transcript, saved with it (`SavedTranscript.notebook`). In notebook mode:
 
 - `RunInPlace` makes a new `Cell` with the next run number and puts it in the place of the old one (`CellReplaced`). The window swaps only that cell's view. Values that FSI already made stay: a run shadows the old bindings, it does not remove them.
-- `RunToHere` runs the finished cells from the first to the given one, in place and in order, as one batch (`Cell.Batch`). When a cell of the batch fails, `finish` cancels the cells of the batch that wait in the queue ("Not run: a cell above failed."). When the user stops a cell of the batch (`Cell.InterruptRequested`), the cells that wait do not run either ("Not run: the run was stopped."), also when the cell ended before the Stop. Run All Cells and the link after a Reset use a batch too. With `restart`, it resets the session first.
+- `RunToHere` runs the finished cells from the first to the given one, in place and in order, as one batch (`Cell.Batch`). When a cell of the batch fails, `finish` cancels the cells of the batch that wait in the queue ("Not run: a cell above failed."). When the user stops a cell of the batch (`Cell.InterruptRequested`), the cells that wait do not run either ("Not run: the run was stopped."), also when the cell ended before the Stop. Run All Cells, Run all again and the link after a Reset use a batch too. With `restart`, it resets the session first.
 - `Delete` and `Move` change the list of cells (`CellRemoved`, `CellMoved`).
 - A cell is stale when a cell above it ran after it (`Notebook.stale`): the run numbers of the cells that ran, top to bottom, are not in order. This needs no extra state, and it also works after a move.
 - Edit in the window keeps the cell in `editing`; the next submit of the input box runs in place of that cell. When the code changed, the cell loses its link to the source lines.

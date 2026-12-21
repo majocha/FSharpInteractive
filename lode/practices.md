@@ -73,6 +73,11 @@
   The drain of the output does the same, because the host waits for its reply.
 - In the host, user code that the window starts (expand, table, chart, variables) runs on its own
   thread with a time limit.
+- A limit on the text of a value also counts the values that have no text. Reason: empty lists and
+  arrays that contain the same array two times cost no characters, and the work had no end.
+- `Values.describe` makes the "Copy as F#" code before the user asks. The menu disables the item for a
+  value without code, and the rows of a saved transcript keep their code.
+- Do not keep an answer that the user can change outside VS, for example that an SDK is missing.
 - The WPF styles are XAML strings in `Ui/Controls.fs`, parsed at run time. F# has no XAML compiler.
 - A link from an editor to a cell (the inline result) finds the cell with `Sessions.ofCell` at
   hover and at click. Clear, Delete and a run in place remove a cell, and the editor gets no event.

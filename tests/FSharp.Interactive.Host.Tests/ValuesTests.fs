@@ -245,6 +245,17 @@ let ``no code for a value that code cannot make`` () =
     Assert.Null(code {| F = id<int> |})
 
 [<Fact>]
+let ``the limit of the code also counts values without characters`` () =
+    Assert.Null(code (List.init 100_000 (fun _ -> ([]: int list))))
+    Assert.Equal("[[]; []]", code [ ([]: int list); [] ])
+
+    // Each level has the level below it two times: 2 to the power of 60 arrays.
+    let nested = (box [| 1 |], [ 1..60 ]) ||> List.fold (fun level _ -> box [| level; level |])
+    let making = System.Threading.Tasks.Task.Run(fun () -> code nested)
+    Assert.True(making.Wait 5000, "the code of the nested arrays takes too long")
+    Assert.Null making.Result
+
+[<Fact>]
 let ``code says when it needs its type`` () =
     let needs (value: 'T) = snd (Values.codeAndType (box value) typeof<'T>)
     Assert.False(needs 42)

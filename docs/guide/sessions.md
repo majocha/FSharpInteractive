@@ -53,7 +53,7 @@ language version with `--langversion`. The start notice shows it, for example
 - To use the newest language anyway, add `--langversion:latest` to "More F# Interactive options". Your
   `--langversion` always wins.
 - When `global.json` names an SDK that is not installed, or an SDK that is newer than the session's
-  compiler, the window shows a warning one time.
+  compiler, the window shows a warning one time. After you install the SDK, click Reset.
 - The language version applies when the session starts. After you open a solution with a different SDK,
   click Reset.
 

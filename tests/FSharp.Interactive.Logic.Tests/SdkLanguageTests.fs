@@ -26,6 +26,18 @@ let ``a missing SDK gives the requested version`` () =
     Assert.Equal("Requested SDK version: 12.0.100", missingMessage output)
 
 [<Fact>]
+let ``only an answer that cannot change is kept`` () =
+    let languages = Some(0, "9.0\n10.0 (Default)\n")
+    Assert.Equal(struct (Found("10.0.405", "10.0"), true), ofOutputs (Some(0, "10.0.405\n")) languages)
+    Assert.Equal(struct (Unknown, true), ofOutputs (Some(0, "10.0.405\n")) (Some(1, "unknown option")))
+    // The user can install the SDK and then use Reset.
+    let missing = "A compatible .NET SDK was not found.\nRequested SDK version: 12.0.100\n"
+    Assert.Equal(struct (Missing "Requested SDK version: 12.0.100", false), ofOutputs (Some(145, missing)) None)
+    // Time-outs. The SDK is there when `dotnet --version` gave a version.
+    Assert.Equal(struct (Unknown, false), ofOutputs (Some(0, "10.0.405\n")) None)
+    Assert.Equal(struct (Unknown, false), ofOutputs None languages)
+
+[<Fact>]
 let ``an older SDK sets the language of the session`` () =
     let choice = choose [| "--debug+" |] "11.0" (Found("10.0.405", "10.0"))
     Assert.Equal<string[]>([| "--langversion:10.0" |], choice.Arguments)
