@@ -20,6 +20,9 @@
 - Put logic that needs no VS or WPF in `src/FSharp.Interactive.Vsix/Logic/`. Add each new Logic file
   to the `.fsproj` of the package and of `tests/FSharp.Interactive.Logic.Tests`, and write tests
   for it.
+- A rule for cells (order, batch, number, generation) goes into `Logic/SessionCells.fs` with a test.
+  `SessionManager` has only the work with the process, the threads and the notices. Reason: a unit
+  test cannot make a `SessionManager`, and a rule there needs a check in the Exp instance.
 - Prefer a match, an active pattern, recursion or a `Seq` function to a mutable loop with flags.
 - Code that runs for each key press or each cell (the lexer, the transcript) allocates only its result.
 - Code that finds lines at column 0 (`Blocks`) must use the lexer for strings and comments of more than

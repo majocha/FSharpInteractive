@@ -26,6 +26,8 @@
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\ScriptCells.fs" Link="Logic\ScriptCells.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\SdkLanguage.fs" Link="Logic\SdkLanguage.fs" />
     <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\MissingRuntime.fs" Link="Logic\MissingRuntime.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\Cell.fs" Link="Logic\Cell.fs" />
+    <Compile Include="..\..\src\FSharp.Interactive.Vsix\Logic\SessionCells.fs" Link="Logic\SessionCells.fs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -46,6 +48,7 @@
     <Compile Include="ScriptCellsTests.fs" />
     <Compile Include="SdkLanguageTests.fs" />
     <Compile Include="MissingRuntimeTests.fs" />
+    <Compile Include="SessionCellsTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

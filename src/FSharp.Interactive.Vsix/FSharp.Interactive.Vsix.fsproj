@@ -50,6 +50,8 @@
     <Compile Include="Logic\ScriptCells.fs" />
     <Compile Include="Logic\SdkLanguage.fs" />
     <Compile Include="Logic\MissingRuntime.fs" />
+    <Compile Include="Logic\Cell.fs" />
+    <Compile Include="Logic\SessionCells.fs" />
     <Compile Include="Log.fs" />
     <Compile Include="Settings.fs" />
     <Compile Include="HostConnection.fs" />

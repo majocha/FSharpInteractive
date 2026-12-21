@@ -110,7 +110,7 @@ To prevent this, the host flushes the output before it replies. It puts the sequ
 
 ### Session and cells
 
-`SessionManager` (`Session.fs`) owns the host connection, the queue of submissions and the transcript. It runs on the UI thread. The notifications of the host (output, a request for input, the end of the process) come on other threads: `SessionManager` posts them to the WPF dispatcher at Normal priority. Each submission is a `Cell`. A cell has one of these states:
+`SessionManager` (`Session.fs`) owns the host connection and the state of the session. `SessionCells` (`Logic/SessionCells.fs`) has the transcript, the queue of submissions and their rules: the order, the run numbers, the batches, the generation, and which cells have values in the current process. `SessionCells` knows no process, no thread and no window, so unit tests cover these rules. `SessionManager` takes the next cell from it (`Take`), sends the code to the host, and gives the result back (`Complete`). Both run on the UI thread. The notifications of the host (output, a request for input, the end of the process) come on other threads: `SessionManager` posts them to the WPF dispatcher at Normal priority. Each submission is a `Cell`. A cell has one of these states:
 
 - `Queued`: waits for the session.
 - `Running`: the host runs it.
@@ -256,7 +256,7 @@ powershell -File eng\Smoke-Test.ps1 -Deploy
 `SessionManager.Notebook` is a mode of the transcript, saved with it (`SavedTranscript.notebook`). In notebook mode:
 
 - `RunInPlace` makes a new `Cell` with the next run number and puts it in the place of the old one (`CellReplaced`). The window swaps only that cell's view. Values that FSI already made stay: a run shadows the old bindings, it does not remove them.
-- `RunToHere` runs the finished cells from the first to the given one, in place and in order, as one batch (`Cell.Batch`). When a cell of the batch fails, `finish` cancels the cells of the batch that wait in the queue ("Not run: a cell above failed."). When the user stops a cell of the batch (`Cell.InterruptRequested`), the cells that wait do not run either ("Not run: the run was stopped."), also when the cell ended before the Stop. Run All Cells, Run all again and the link after a Reset use a batch too. With `restart`, it resets the session first.
+- `RunToHere` runs the finished cells from the first to the given one, in place and in order, as one batch (`Cell.Batch`). When a cell of the batch fails, `finish` in `SessionCells` cancels the cells of the batch that wait in the queue ("Not run: a cell above failed."). When the user stops a cell of the batch (`Cell.InterruptRequested`), the cells that wait do not run either ("Not run: the run was stopped."), also when the cell ended before the Stop. Run All Cells, Run all again and the link after a Reset use a batch too. With `restart`, it resets the session first.
 - `Delete` and `Move` change the list of cells (`CellRemoved`, `CellMoved`).
 - A cell is stale when a cell above it ran after it (`Notebook.stale`): the run numbers of the cells that ran, top to bottom, are not in order. This needs no extra state, and it also works after a move.
 - Edit in the window keeps the cell in `editing`; the next submit of the input box runs in place of that cell. When the code changed, the cell loses its link to the source lines.

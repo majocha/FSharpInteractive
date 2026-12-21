@@ -4,7 +4,8 @@
 - host - the process `FSharp.Interactive.Host` that runs the F# code, on .NET 10.
 - session - one host process and its transcript. `SessionManager` in the package, `HostSession` in the host.
 - generation - a counter of a session that increments at each start and Reset. The window ignores events of an old generation.
-- cell - one submission and its output, result and values (`Cell` in `Session.fs`).
+- cell - one submission and its output, result and values (`Cell` in `Logic/Cell.fs`).
+- batch - the cells of one run, for example Run to here. When one fails or the user stops it, the others do not run.
 - run number - the `[N]` of a cell.
 - transcript - the list of cells in the window. Saved to `transcript.json` or `transcript-N.json`.
 - input box - the VS editor at the bottom of the window, for code (`Ui/InputEditor.fs`).

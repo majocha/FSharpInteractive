@@ -1,3 +1,5 @@
+/// The sessions: `SessionManager` has the process of a session and its transcript, and `Sessions` has
+/// one session for each window. The rules for the cells are in Logic/SessionCells.fs.
 namespace FSharp.Interactive
 
 open System
@@ -9,103 +11,7 @@ open System.Threading.Tasks
 
 open FSharp.Interactive.Protocol
 open FSharp.Interactive.Logic
-open FSharp.Interactive.Logic.Terminal
 open FSharp.Interactive.HostConnection
-
-type CellState =
-    | Queued
-    | Running
-    | Succeeded
-    | Failed
-    | Cancelled
-
-    member s.IsFinished =
-        match s with
-        | Succeeded
-        | Failed
-        | Cancelled -> true
-        | Queued
-        | Running -> false
-
-/// Where code sent from an editor came from. Lines are 1-based. While the file is open, the lines
-/// follow edits above the code (Editor/SourceLinks.fs).
-[<AllowNullLiteral>]
-type Origin(path: string, firstLine: int, lastLine: int) =
-    let moved = Event<unit>()
-    let mutable first = firstLine
-    let mutable last = lastLine
-
-    member _.Path = path
-    member _.FirstLine = first
-    member _.LastLine = last
-    member _.Directory = Path.GetDirectoryName path
-
-    /// An edit of the file moved the code to other lines.
-    member _.MoveTo(firstLine: int, lastLine: int) =
-        if firstLine <> first || lastLine <> last then
-            first <- firstLine
-            last <- lastLine
-            moved.Trigger()
-
-    [<CLIEvent>]
-    member _.Moved = moved.Publish
-
-/// One submission and everything it printed.
-[<AllowNullLiteral>]
-type Cell(number: int, code: string, origin: Origin, debug: bool, maxLines: int) =
-    let changed = Event<unit>()
-    let outputArrived = Event<unit>()
-
-    member _.Number = number
-    member _.Code = code
-    member _.Origin = origin
-    member _.Debug = debug
-    member val State = Queued with get, set
-    member val Output = TerminalText(max 20000 (maxLines * 4))
-    member val Result: ExecuteResult option = None with get, set
-    member val Started = DateTime.MinValue with get, set
-
-    /// The cell started to run. A cancelled cell that did not start was not run: a cell above it
-    /// failed, or a reset came first.
-    member this.WasStarted = this.Started <> DateTime.MinValue
-
-    /// A pending request of the program for a line of input.
-    member val Input: TaskCompletionSource<string> = null with get, set
-
-    member val InterruptRequested = false with get, set
-
-    /// The cells of one run, for example "Run to here", have the same batch (0 for none). When one
-    /// fails or the user stops it, the cells after it do not run.
-    member val Batch = 0 with get, set
-
-    /// From the saved transcript of an earlier Visual Studio session: no live values behind it.
-    member val Restored = false with get, set
-
-    /// The session process that ran the cell (SessionManager.Generation); 0 when no process ran it.
-    member val Generation = 0 with get, set
-
-    /// The values that the user opened, kept for the saved transcript: children, tables,
-    /// charts and images, by handle.
-    member val Children = Dictionary<int, ValueInfo[]>()
-    member val Tables = Dictionary<int, TableResult>()
-    member val Charts = Dictionary<int, ChartResult>()
-    member val Images = Dictionary<int, ImageResult>()
-
-    /// State, result or input request changed.
-    [<CLIEvent>]
-    member _.Changed = changed.Publish
-
-    [<CLIEvent>]
-    member _.OutputArrived = outputArrived.Publish
-
-    member _.NotifyChanged() = changed.Trigger()
-    member _.NotifyOutput() = outputArrived.Trigger()
-
-    member this.ElapsedMilliseconds =
-        match this.Result with
-        | Some r -> r.elapsedMilliseconds
-        | None when this.State = Running -> (DateTime.Now - this.Started).TotalMilliseconds
-        | None -> 0.0
 
 type NoticeKind =
     | Info
@@ -126,11 +32,10 @@ type SessionState =
     | Ready
     | Busy
 
-/// The F# Interactive session of this VS instance: its process, the queue of submissions and the
-/// transcript. Members are called on the UI thread, and events are raised there.
-[<Sealed; AllowNullLiteral>]
 /// A session: an F# Interactive process with its transcript. Each F# Interactive window has one;
-/// `id` is the instance number of the window (0 for the first window).
+/// `id` is the instance number of the window (0 for the first window). Members are called on the UI
+/// thread, and events are raised there.
+[<Sealed; AllowNullLiteral>]
 type SessionManager(ui: SynchronizationContext, id: int) =
     static let mutable instance: SessionManager = null
 
@@ -149,16 +54,10 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             |> ignore
         | None -> ()
 
-    let cells = List<Cell>()
-    let queue = Queue<Cell>()
+    let cells = SessionCells((fun () -> Settings.current.MaxOutputLines), (fun name e -> Log.exn $"cell {name} handler" e))
     let mutable connection: Connection option = None
     let mutable state = Stopped
     let mutable info: InitializeResult option = None
-    let mutable running: Cell = null
-    let mutable generation = 0
-    let mutable number = 0
-    // The generation of the last cell that the session process took (0: none).
-    let mutable lastRunGeneration = 0
     let mutable lastSequence = 0L
     let mutable waitingFor: (int64 * TaskCompletionSource<unit>) option = None
 
@@ -191,16 +90,10 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     let mutable options = ""
 
     let stateChanged = Event<SessionState>()
-    let cellAdded = Event<Cell>()
-    let cellCompleted = Event<Cell>()
-    let cleared = Event<unit>()
-    let cellReplaced = Event<Cell * Cell>()
-    let cellRemoved = Event<Cell>()
-    let cellMoved = Event<Cell * Cell * bool>()
     let notebookChanged = Event<unit>()
     let mutable notebook = false
-    let mutable batch = 0
     let transcriptChanged = Event<unit>()
+    do cells.Changed.Add transcriptChanged.Trigger
     // The transcript has not changed since the last save (MarkSaved).
     let mutable saved = false
     do transcriptChanged.Publish.Add(fun () -> saved <- false)
@@ -221,57 +114,13 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
     let notice kind text detail = noticeAdded.Trigger { Kind = kind; Text = text; Detail = detail; Link = None }
 
-    /// Calls the handlers of an event of a cell. A handler that throws must not stop the session:
-    /// it would stay busy, or the program would wait for good until its output has room.
-    let safely (name: string) (f: unit -> unit) =
+    /// Writes output to a cell or tells its handlers. An exception must not stop the drain: the
+    /// program would wait for good until its output has room.
+    let safely (f: unit -> unit) =
         try
             f ()
         with e ->
-            Log.exn $"cell {name} handler" e
-
-    let rec finish (cell: Cell) (cellState: CellState) =
-        cell.Output.Flush()
-        cell.State <- cellState
-
-        if not (isNull cell.Input) then
-            cell.Input.TrySetResult null |> ignore
-            cell.Input <- null
-
-        safely "changed" cell.NotifyChanged
-        safely "completed" (fun () -> cellCompleted.Trigger cell)
-        safely "transcript" transcriptChanged.Trigger
-
-        // Run to here ends at the first cell that fails or that the user stops, as in a notebook.
-        match Notebook.whyRunEnds (cellState = Failed) cell.InterruptRequested with
-        | Some reason when cell.Batch > 0 && queue.Count > 0 ->
-            let waiting = queue.ToArray()
-            queue.Clear()
-
-            for c in waiting do
-                if c.Batch = cell.Batch then
-                    c.Output.Write(reason, true)
-                    finish c Cancelled
-                else
-                    queue.Enqueue c
-        | _ -> ()
-
-    let failCell (cell: Cell) (typeName: string) (message: string) (text: string) =
-        cell.Result <-
-            Some
-                {
-                    success = false
-                    cancelled = false
-                    diagnostics = [||]
-                    error = { typeName = typeName; message = message; text = text }
-                    echo = ""
-                    values = [||]
-                    elapsedMilliseconds = (if cell.State = Running then (DateTime.Now - cell.Started).TotalMilliseconds else 0.0)
-                    workingDirectory = workingDirectory
-                    outputSequence = 0L
-                    colors = null
-                }
-
-        finish cell Failed
+            Log.exn "cell output handler" e
 
     /// Ends the session process, if there is one, and forgets it and its information.
     let dropConnection () =
@@ -281,12 +130,6 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
         connection <- None
         info <- None
-
-    let cancelQueued (reason: string) =
-        while queue.Count > 0 do
-            let cell = queue.Dequeue()
-            cell.Output.Write(reason, true)
-            finish cell Cancelled
 
     let arguments () =
         let s = Settings.current
@@ -303,28 +146,6 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             yield! Settings.splitArguments s.SessionArguments
             yield! Settings.splitArguments options
         |]
-
-    /// Numbers start at 1 again when the transcript is empty and no cell ran in this session
-    /// process. The process then has no values from the old numbers. In notebook mode, the
-    /// cell bar ignores the runs of an earlier process, so the old numbers do not clash with
-    /// the new ones.
-    let restartNumbers () =
-        if cells.Count = 0 && lastRunGeneration <> generation then
-            number <- 0
-
-    /// Output for no running cell (a background thread, a timer) goes to the newest cell.
-    let outputTarget () =
-        if not (isNull running) then
-            running
-        elif cells.Count > 0 then
-            cells[cells.Count - 1]
-        else
-            number <- number + 1
-            let cell = Cell(number, "", null, false, Settings.current.MaxOutputLines)
-            cell.State <- Succeeded
-            cells.Add cell
-            cellAdded.Trigger cell
-            cell
 
     /// Moves the output that waits into its cells. It runs at Background priority, after input:
     /// at Normal priority, a program that writes without end kept the queue full, and the window
@@ -343,16 +164,16 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         let changed = HashSet<Cell>(HashIdentity.Reference)
 
         for struct (gen, n) in parts do
-            if gen = generation then
+            if gen = cells.Generation then
                 lastSequence <- max lastSequence n.sequence
 
-                safely "output" (fun () ->
-                    let cell = outputTarget ()
+                safely (fun () ->
+                    let cell = cells.OutputTarget()
                     cell.Output.Write(n.text, n.stream = "err")
                     changed.Add cell |> ignore)
 
         for cell in changed do
-            safely "output" cell.NotifyOutput
+            safely cell.NotifyOutput
 
         match waitingFor with
         | Some(target, signal) when lastSequence >= target -> signal.TrySetResult() |> ignore
@@ -401,8 +222,8 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     /// "F# 10.0 of SDK 10.0.405" when the session uses the language of the folder's older SDK.
     member _.LanguageNote = languageNote
 
-    member _.Cells: IReadOnlyList<Cell> = cells
-    member _.Running = running
+    member _.Cells = cells.All
+    member _.Running = cells.Running
     member _.WorkingDirectory = workingDirectory
 
     /// The process runs with debug information and without optimizations.
@@ -430,38 +251,38 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     member _.StateChanged = stateChanged.Publish
 
     [<CLIEvent>]
-    member _.CellAdded = cellAdded.Publish
+    member _.CellAdded = cells.Added
 
     /// A cell finished: succeeded, failed or cancelled.
     [<CLIEvent>]
-    member _.CellCompleted = cellCompleted.Publish
+    member _.CellCompleted = cells.Completed
 
     [<CLIEvent>]
-    member _.Cleared = cleared.Publish
+    member _.Cleared = cells.Cleared
 
     /// Notebook mode: a cell ran again in place. (the old cell, the new one)
     [<CLIEvent>]
-    member _.CellReplaced = cellReplaced.Publish
+    member _.CellReplaced = cells.Replaced
 
     [<CLIEvent>]
-    member _.CellRemoved = cellRemoved.Publish
+    member _.CellRemoved = cells.Removed
 
     /// A cell changed places with its neighbor. (the cell, the neighbor, it went down)
     [<CLIEvent>]
-    member _.CellMoved = cellMoved.Publish
+    member _.CellMoved = cells.Moved
 
     [<CLIEvent>]
     member _.NotebookChanged = notebookChanged.Publish
 
-    /// Notebook mode: a cell runs again in its place (not as a new cell at the end), and the
-    /// cells can run to a cell, move and be deleted.
     /// The transcript has cells with code, and it changed after the last Save as Script or Save
     /// as Notebook. Clear asks first.
-    member _.HasUnsavedWork = not saved && cells |> Seq.exists (fun c -> not (String.IsNullOrEmpty c.Code))
+    member _.HasUnsavedWork = not saved && cells.All |> Seq.exists (fun c -> not (String.IsNullOrEmpty c.Code))
 
     /// Save as Script or Save as Notebook wrote the transcript.
     member _.MarkSaved() = saved <- true
 
+    /// Notebook mode: a cell runs again in its place (not as a new cell at the end), and the
+    /// cells can run to a cell, move and be deleted.
     member _.Notebook
         with get () = notebook
         and set (value: bool) =
@@ -481,7 +302,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     member _.Notify(kind: NoticeKind, text: string, detail: string) = notice kind text detail
 
     /// Changes each time the session process ends or is replaced: what it loaded is gone.
-    member _.Generation = generation
+    member _.Generation = cells.Generation
 
     /// The reply tells the host that the window has room for more output (see `incoming`).
     member private this.OnOutput (gen: int) (n: OutputNotification) : Task =
@@ -511,32 +332,28 @@ type SessionManager(ui: SynchronizationContext, id: int) =
         let answer = TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously)
 
         post (fun () ->
-            if gen = generation && not (isNull running) then
-                running.Input <- answer
-                running.NotifyChanged()
+            if cells.IsRunning(gen, cells.Running) then
+                cells.Running.Input <- answer
+                cells.Running.NotifyChanged()
             else
                 answer.TrySetResult null |> ignore)
 
         answer.Task
 
     member private this.OnExited (gen: int) (code: int) (stderr: string) =
-        if gen = generation then
+        if gen = cells.Generation then
             // The process is gone, but the connection still has its JSON-RPC object.
             dropConnection ()
             let details = stderr.Trim()
 
-            if not (isNull running) then
-                let cell = running
-                running <- null
-                failCell cell "Session ended" $"The session ended (exit code {code}) while this code ran." details
-
-            cancelQueued "The session ended before this code ran."
+            let error = { typeName = "Session ended"; message = $"The session ended (exit code {code}) while this code ran."; text = details }
+            cells.FailRunning(error, workingDirectory)
+            cells.CancelWaiting "The session ended before this code ran."
             notice Error $"The F# Interactive session ended (exit code {code}). It starts again with the next code you run." details
             setState Stopped
 
     member private this.StartCore() =
-        generation <- generation + 1
-        let gen = generation
+        let gen = cells.NextGeneration()
         lastSequence <- 0L
         setState Starting
 
@@ -589,11 +406,11 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                 let args = Array.append baseArgs choice.Arguments
 
                 // A Reset during the first look-up of a folder: the newer start takes the spare.
-                let! conn = if gen = generation then connect args else Task.FromResult(Unchecked.defaultof<Connection>)
+                let! conn = if gen = cells.Generation then connect args else Task.FromResult(Unchecked.defaultof<Connection>)
 
                 if isNull (box conn) then
                     ()
-                elif gen <> generation then
+                elif gen <> cells.Generation then
                     conn.Kill()
                 else
                     connection <- Some conn
@@ -604,7 +421,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
                     let! init = conn.Initialize()
 
-                    if gen = generation then
+                    if gen = cells.Generation then
                         // The language that the session uses: the SDK's language when it is older.
                         info <- Some { init with languageVersion = choice.Language |> Option.defaultValue init.languageVersion }
                         languageNote <- choice.Note
@@ -634,7 +451,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                         this.RunNext()
                         this.PrepareSpare(args, directory)
             with e ->
-                if gen = generation then
+                if gen = cells.Generation then
                     Log.exn "start" e
                     dropConnection ()
                     match (match e with :? AggregateException as a -> a.InnerException | e -> e) with
@@ -652,102 +469,78 @@ type SessionManager(ui: SynchronizationContext, id: int) =
                         noticeAdded.Trigger { Kind = Error; Text = "F# Interactive did not start. " + missing.Text; Detail = failed.Message; Link = Some link }
                     | inner -> notice Error "F# Interactive did not start." inner.Message
 
-                    cancelQueued "The session did not start."
+                    cells.CancelWaiting "The session did not start."
                     setState Stopped
         }
         |> ignore
 
     member private this.RunNext() =
         match state, connection with
-        | Ready, Some conn when queue.Count > 0 && (Submission.localDirective (queue.Peek().Code)).IsSome ->
-            let cell = queue.Dequeue()
-            cell.Started <- DateTime.Now
-
-            cell.Result <-
-                Some
-                    {
-                        success = true
-                        cancelled = false
-                        diagnostics = [||]
-                        error = Unchecked.defaultof<_>
-                        echo = ""
-                        values = [||]
-                        elapsedMilliseconds = 0.0
-                        workingDirectory = workingDirectory
-                        outputSequence = 0L
-                        colors = null
-                    }
-
-            match Submission.localDirective cell.Code with
-            | Some Submission.Quit ->
-                cell.Output.Write("The session ended.", false)
-                finish cell Succeeded
-                generation <- generation + 1
+        | Ready, Some conn ->
+            match cells.Take() with
+            | NextCell.Nothing -> ()
+            | NextCell.Directive(cell, Submission.Clear) ->
+                cells.CompleteDirective(cell, "", workingDirectory)
+                this.Clear()
+                this.RunNext()
+            | NextCell.Directive(cell, Submission.Quit) ->
+                cells.CompleteDirective(cell, "The session ended.", workingDirectory)
+                cells.NextGeneration() |> ignore
                 dropConnection ()
                 setState Stopped
                 notice Info "Session ended. It starts again with the next code you run." ""
 
-                if queue.Count > 0 then
+                if cells.HasWaiting then
                     this.StartCore()
-            | _ ->
-                finish cell Succeeded
-                this.Clear()
-                this.RunNext()
+            | NextCell.Code cell ->
+                setState Busy
+                cell.NotifyChanged()
+                this.Send(conn, cell)
+        | _ -> ()
 
-        | Ready, Some conn when queue.Count > 0 ->
-            let cell = queue.Dequeue()
-            let gen = generation
-            running <- cell
-            cell.Generation <- gen
-            lastRunGeneration <- gen
-            cell.State <- Running
-            cell.Started <- DateTime.Now
-            setState Busy
-            cell.NotifyChanged()
+    /// Sends the running cell to the host, and then the next one.
+    member private this.Send(conn: Connection, cell: Cell) =
+        let gen = cells.Generation
 
-            let request =
-                match cell.Origin with
-                // Debugging stops on breakpoints in the script, not on #dbgbreak in generated code.
-                | null ->
-                    let directory = pendingDirectory
-                    pendingDirectory <- null
-                    { code = cell.Code; sourcePath = null; startLine = 0; directory = directory; debugBreak = false }
-                | origin ->
-                    { code = cell.Code; sourcePath = origin.Path; startLine = origin.FirstLine; directory = origin.Directory; debugBreak = false }
+        let request =
+            match cell.Origin with
+            // Debugging stops on breakpoints in the script, not on #dbgbreak in generated code.
+            | null ->
+                let directory = pendingDirectory
+                pendingDirectory <- null
+                { code = cell.Code; sourcePath = null; startLine = 0; directory = directory; debugBreak = false }
+            | origin ->
+                { code = cell.Code; sourcePath = origin.Path; startLine = origin.FirstLine; directory = origin.Directory; debugBreak = false }
 
-            task {
-                try
-                    let! result = conn.Execute request
+        task {
+            try
+                let! result = conn.Execute request
 
-                    // Output notifications can arrive after the reply: wait for them, a little.
-                    if gen = generation && lastSequence < result.outputSequence then
-                        let signal = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
-                        waitingFor <- Some(result.outputSequence, signal)
-                        let! _ = Task.WhenAny(signal.Task, Task.Delay 2000)
-                        waitingFor <- None
+                // Output notifications can arrive after the reply: wait for them, a little.
+                if gen = cells.Generation && lastSequence < result.outputSequence then
+                    let signal = TaskCompletionSource<unit>(TaskCreationOptions.RunContinuationsAsynchronously)
+                    waitingFor <- Some(result.outputSequence, signal)
+                    let! _ = Task.WhenAny(signal.Task, Task.Delay 2000)
+                    waitingFor <- None
 
-                    if gen = generation && obj.ReferenceEquals(running, cell) then
-                        running <- null
-                        // A folder that waits for the next code from the input box is where that code runs.
-                        workingDirectory <- (if isNull pendingDirectory then result.workingDirectory else pendingDirectory)
-                        cell.Result <- Some result
-                        finish cell (if result.success then Succeeded elif result.cancelled then Cancelled else Failed)
+                if cells.IsRunning(gen, cell) then
+                    // A folder that waits for the next code from the input box is where that code runs.
+                    workingDirectory <- (if isNull pendingDirectory then result.workingDirectory else pendingDirectory)
+                    cells.Complete result
+                    setState Ready
+                    this.RunNext()
+            with e ->
+                // A lost connection is reported by OnExited; anything else fails the cell.
+                if cells.IsRunning(gen, cell) && connection.IsSome then
+                    do! Task.Delay 300
+
+                    if cells.IsRunning(gen, cell) && connection.IsSome then
+                        Log.exn "execute" e
+                        cells.FailRunning({ typeName = e.GetType().Name; message = e.Message; text = string e }, workingDirectory)
                         setState Ready
                         this.RunNext()
-                with e ->
-                    // A lost connection is reported by OnExited; anything else fails the cell.
-                    if gen = generation && obj.ReferenceEquals(running, cell) && connection.IsSome then
-                        do! Task.Delay 300
-
-                        if gen = generation && obj.ReferenceEquals(running, cell) && connection.IsSome then
-                            Log.exn "execute" e
-                            running <- null
-                            failCell cell (e.GetType().Name) e.Message (string e)
-                            setState Ready
-                            this.RunNext()
-            }
-            |> ignore
-        | _ -> ()
+        }
+        |> ignore
 
     /// Starts a spare process for the next start, with the same arguments, if the options want one.
     /// Only a session with the default arguments makes one: the spare is for all the sessions.
@@ -798,91 +591,54 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
             stateChanged.Trigger state
 
+    /// Runs the cells that wait. A session that is stopped starts only when there is one.
     member private this.Kick() =
         match state with
-        | Stopped -> this.StartCore()
+        | Stopped when cells.HasWaiting -> this.StartCore()
         | Ready -> this.RunNext()
+        | Stopped
         | Starting
         | Busy -> ()
 
     /// Queues code to run; starts the session first if needed.
     member this.Execute(code: string, origin: Origin, debug: bool) =
-        number <- number + 1
-        let cell = Cell(number, code, origin, debug, Settings.current.MaxOutputLines)
-        cells.Add cell
-        queue.Enqueue cell
-        cellAdded.Trigger cell
+        let cell = cells.Add(code, origin, debug)
         this.Kick()
         cell
 
     /// Runs `code` in the place of a finished cell: a new cell with the next run number takes
     /// the old one's place. Null when the cell is not in the transcript or has not finished.
     member this.RunInPlace(cell: Cell, code: string, origin: Origin) : Cell =
-        let i = cells.IndexOf cell
-
-        if i < 0 || not cell.State.IsFinished then
-            null
-        else
-            number <- number + 1
-            let fresh = Cell(number, code, origin, false, Settings.current.MaxOutputLines)
-            cells[i] <- fresh
-            queue.Enqueue fresh
-            cellReplaced.Trigger((cell, fresh))
+        match cells.Replace(cell, code, origin) with
+        | null -> null
+        | fresh ->
             this.Kick()
             fresh
 
     /// Runs the cells from the first one to `cell`, in place and in order; with `restart`, in a
-    /// new session. It stops at the first cell that fails. `origin` gives a cell's link to its
-    /// source (null when the source changed).
+    /// new session. It stops at the first cell that fails or that the user stops. `origin` gives a
+    /// cell's link to its source (null when the source changed).
     member this.RunToHere(cell: Cell, restart: bool, origin: Cell -> Origin) =
-        let i = cells.IndexOf cell
-
-        if i >= 0 then
+        if Seq.contains cell cells.All then
             if restart then
                 // The cells run again here: no link to run them again.
                 this.Reset(runAgain = false)
 
-            batch <- batch + 1
-
-            let targets =
-                [ for j in 0..i do
-                      let c = cells[j]
-
-                      if not (String.IsNullOrWhiteSpace c.Code) && (Submission.localDirective c.Code).IsNone && c.State.IsFinished then
-                          c ]
-
-            for c in targets do
-                let fresh = this.RunInPlace(c, c.Code, origin c)
-
-                if not (isNull fresh) then
-                    fresh.Batch <- batch
+            cells.ReplaceTo(cell, origin)
+            this.Kick()
 
     /// A new batch: the cells that have it stop running when one of them fails or is stopped.
-    member _.NewBatch() =
-        batch <- batch + 1
-        batch
+    member _.NewBatch() = cells.NewBatch()
 
     /// Removes a finished cell from the transcript.
-    member _.Delete(cell: Cell) =
-        if cell.State.IsFinished && cells.Remove cell then
-            cellRemoved.Trigger cell
-            transcriptChanged.Trigger()
+    member _.Delete(cell: Cell) = cells.Delete cell
 
     /// Moves a cell one place up (-1) or down (1).
-    member _.Move(cell: Cell, delta: int) =
-        let i = cells.IndexOf cell
-        let j = i + delta
-
-        if i >= 0 && j >= 0 && j < cells.Count then
-            let other = cells[j]
-            cells[i] <- other
-            cells[j] <- cell
-            cellMoved.Trigger((cell, other, delta > 0))
-            transcriptChanged.Trigger()
+    member _.Move(cell: Cell, delta: int) = cells.Move(cell, delta)
 
     /// Asks the running code to stop.
     member _.Interrupt() =
-        match connection, running with
+        match connection, cells.Running with
         | Some conn, cell when not (isNull cell) ->
             cell.InterruptRequested <- true
             cell.NotifyChanged()
@@ -896,36 +652,22 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     /// What a reset removes: the number of cells that ran without errors in this session
     /// process, and their run time in milliseconds.
     member this.ResetLoss: int * float =
-        let lost: Cell[] = this.CellsWithValues()
+        let lost = this.CellsWithValues()
         lost.Length, lost |> Array.sumBy _.ElapsedMilliseconds
 
-    /// The cell ran in this session process, so its value handles are for this process. Each process
-    /// starts its handles at 1 again: in another one, the same handle is another value.
+    /// The value handles of the cell are for the session process of now.
     member _.HasValuesOf(cell: Cell) =
-        connection.IsSome && not cell.Restored && cell.Generation = generation
+        connection.IsSome && cells.IsFromThisProcess cell
 
     /// The cells whose values are in this session process: they ran without errors in it.
-    member private this.CellsWithValues() : Cell[] =
-        cells
-        |> Seq.filter (fun c ->
-            c.State = Succeeded && this.HasValuesOf c
-            && not (String.IsNullOrWhiteSpace c.Code) && (Submission.localDirective c.Code).IsNone)
-        |> Array.ofSeq
+    member private _.CellsWithValues() : Cell[] =
+        if connection.IsSome then cells.WithValues() else [||]
 
     /// Runs again, in order, the cells that a reset removed the values of. In notebook mode they
-    /// run in their places. They stop at the first cell that fails.
+    /// run in their places. They stop at the first cell that fails or that the user stops.
     member private this.RunAgain(lost: Cell[], origin: Cell -> Origin) =
-        batch <- batch + 1
-
-        for c in lost do
-            let fresh =
-                if notebook then
-                    if cells.Contains c then this.RunInPlace(c, c.Code, origin c) else null
-                else
-                    this.Execute(c.Code, origin c, false)
-
-            if not (isNull fresh) then
-                fresh.Batch <- batch
+        cells.AddAgain(lost, notebook, origin)
+        this.Kick()
 
     /// Gives a cell's link to its source for a new run (see RunAgain). Set by the window.
     member val OriginForRun: Func<Cell, Origin> = Func<Cell, Origin>(fun c -> c.Origin) with get, set
@@ -936,17 +678,12 @@ type SessionManager(ui: SynchronizationContext, id: int) =
     member this.Reset(?debug: bool, ?runAgain: bool) =
         let lost = if defaultArg runAgain true then this.CellsWithValues() else [||]
         forceDebug <- defaultArg debug forceDebug
-        generation <- generation + 1
+        cells.NextGeneration() |> ignore
 
         dropConnection ()
 
-        if not (isNull running) then
-            let cell = running
-            running <- null
-            cell.Output.Write("The session was reset.", true)
-            finish cell Cancelled
-
-        cancelQueued "The session was reset before this code ran."
+        cells.CancelRunning "The session was reset."
+        cells.CancelWaiting "The session was reset before this code ran."
 
         if lost.Length = 0 then
             notice Info "Session reset." ""
@@ -967,7 +704,7 @@ type SessionManager(ui: SynchronizationContext, id: int) =
             noticeAdded.Trigger { Kind = Info; Text = "Session reset."; Detail = ""; Link = Some link }
 
         this.StartCore()
-        restartNumbers ()
+        cells.RestartNumbers()
 
     /// Answers the running program's request for a line of input.
     member _.ProvideInput(cell: Cell, text: string) =
@@ -985,67 +722,30 @@ type SessionManager(ui: SynchronizationContext, id: int) =
 
     /// Removes finished cells from the transcript. After a reset, with no cell run since, the
     /// numbers start at 1 again.
-    member _.Clear() =
-        cells.RemoveAll(fun c -> c.State.IsFinished) |> ignore
-        restartNumbers ()
-        cleared.Trigger()
-        transcriptChanged.Trigger()
+    member _.Clear() = cells.Clear()
 
     /// Puts the cells of a saved transcript before the others. New cells get the next numbers.
-    member _.AddRestored(restored: Cell list) =
-        if not restored.IsEmpty then
-            for c in restored do
-                c.Restored <- true
-
-            cells.InsertRange(0, restored)
-            number <- max number (restored |> List.map _.Number |> List.max)
-            cleared.Trigger()
+    member _.AddRestored(restored: Cell list) = cells.AddRestored restored
 
     /// Removes the cells of the saved transcript.
-    member _.RemoveRestored() =
-        if cells.RemoveAll(fun c -> c.Restored) > 0 then
-            cleared.Trigger()
-            transcriptChanged.Trigger()
+    member _.RemoveRestored() = cells.RemoveRestored()
 
     /// Runs the code of the saved transcript again, in order, in place of its cells: the cells
     /// that succeeded. They stop at the first cell that fails or that the user stops. `origin` gives a
     /// cell's link to its source, or null when the source changed.
     member this.RunRestoredAgain(origin: Cell -> Origin) =
         // A notebook runs them in place.
-        if notebook then
-            match cells |> Seq.filter _.Restored |> Seq.tryLast with
-            | Some last -> this.RunToHere(last, false, origin)
-            | None -> ()
-        else
-
-        let again =
-            [ for c in cells do
-                  if c.Restored && c.State = Succeeded && not (String.IsNullOrWhiteSpace c.Code)
-                     && (Submission.localDirective c.Code).IsNone then
-                      c.Code, origin c ]
-
-        this.RemoveRestored()
-        let batch = this.NewBatch()
-
-        for code, o in again do
-            let fresh = this.Execute(code, o, false)
-
-            if not (isNull fresh) then
-                fresh.Batch <- batch
+        cells.AddRestoredAgain(notebook, origin)
+        this.Kick()
 
     member _.Shutdown() =
-        generation <- generation + 1
-
+        cells.NextGeneration() |> ignore
         dropConnection ()
 
         // The code that waits for the session (a debugger attach, a temporary breakpoint) must
         // see that it ended.
-        if not (isNull running) then
-            let cell = running
-            running <- null
-            finish cell Cancelled
-
-        cancelQueued "The session ended before this code ran."
+        cells.CancelRunning ""
+        cells.CancelWaiting "The session ended before this code ran."
         setState Stopped
 
 /// The sessions: one for each F# Interactive window, with the instance number of the window as

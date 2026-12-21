@@ -7,9 +7,10 @@ together.
 ```mermaid
 flowchart LR
   subgraph devenv["devenv (.NET Framework 4.8)"]
-    Commands["Commands.fs<br/>editor commands"] --> Session["Session.fs<br/>SessionManager, Cell"]
+    Commands["Commands.fs<br/>editor commands"] --> Session["Session.fs<br/>SessionManager"]
     Window["Ui/*<br/>tool window"] --> Session
     Editor["Editor/*<br/>MEF parts"] --> Session
+    Session --> Cells["Logic/SessionCells.fs<br/>queue, batches, numbers"]
     Session --> Conn["HostConnection.fs"]
   end
   Conn <-- "JSON-RPC, named pipe<br/>Shared/Protocol.fs" --> Server
@@ -46,7 +47,9 @@ object. The FSharp.Compiler.Service package does not include it. Do not change i
 | --- | --- |
 | `Package.fs` | Package start, services, solution and folder events |
 | `Commands.fs` | Send code, debug, the priority command target that takes over the built-in commands |
-| `Session.fs` | `SessionManager`, `Cell`, `Origin`, the `Sessions` module |
+| `Session.fs` | `SessionManager` (the process, the spare, the output buffer, the notices), the `Sessions` module |
+| `Logic/SessionCells.fs` | `SessionCells`: the transcript, the queue, batches, run numbers, generation |
+| `Logic/Cell.fs` | `Cell`, `CellState`, `Origin` |
 | `HostConnection.fs` | Start the host process, JSON-RPC client |
 | `Settings.fs`, `registration.json` | Tools > Options settings |
 | `TranscriptStore.fs` | Save and load the transcript files |
