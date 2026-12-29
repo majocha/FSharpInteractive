@@ -13,6 +13,7 @@
     <Compile Include="Harness.fs" />
     <Compile Include="ValuesTests.fs" />
     <Compile Include="SessionTests.fs" />
+    <Compile Include="ReferenceRaceTests.fs" />
     <Compile Include="ServerTests.fs" />
   </ItemGroup>
 

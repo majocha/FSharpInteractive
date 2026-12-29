@@ -3,12 +3,18 @@
 A survey of the open issues with the labels `Area-VS-FSI` and `Area-FSI` (December 2026), and what
 this extension can do about them.
 
-Related upstream work: [dotnet/fsharp#20565](https://github.com/dotnet/fsharp/pull/20565) adds an opt-in
-F# Interactive window that uses the JSON-RPC server mode of `dotnet fsi`
-([dotnet/fsharp#20396](https://github.com/dotnet/fsharp/pull/20396), merged).
-[dotnet/fsharp#20608](https://github.com/dotnet/fsharp/issues/20608) plans IntelliSense for that window:
-`FSharp.Editor` checks the input against the earlier submissions, stored as files. This extension asks
-the session itself ([DESIGN.md](DESIGN.md), "Inside the host").
+Related upstream work: Visual Studio has an opt-in F# Interactive window that uses the JSON-RPC server
+mode of `dotnet fsi` ([dotnet/fsharp#20565](https://github.com/dotnet/fsharp/pull/20565) and
+[dotnet/fsharp#20396](https://github.com/dotnet/fsharp/pull/20396), merged).
+[dotnet/fsharp#20608](https://github.com/dotnet/fsharp/issues/20608) plans IntelliSense for that window.
+The F# language server (`FSharp.Compiler.LanguageServer`) checks the input against the code that the
+session ran. `dotnet fsi` sends only data: the code that stays in the session, the references and the
+loaded files. The four pull requests are open (December 2026):
+[#21266](https://github.com/dotnet/fsharp/pull/21266),
+[#21267](https://github.com/dotnet/fsharp/pull/21267),
+[#21268](https://github.com/dotnet/fsharp/pull/21268) and
+[#21269](https://github.com/dotnet/fsharp/pull/21269). This extension asks the session itself
+([DESIGN.md](DESIGN.md), "Inside the host").
 
 ## Done
 

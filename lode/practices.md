@@ -74,6 +74,10 @@
   handle gives another value, and the transcript keeps it.
 - The handlers of a finished cell run in `try`/`with`. A handler that throws must not keep the session busy.
   The drain of the output does the same, because the host waits for its reply.
+- Do not put a lock around `ParseAndCheckInteraction` and the evaluation. Reason: completion then
+  waits for the code that runs. The two are safe at the same time, also with `#r`
+  ([DESIGN.md](../docs/DESIGN.md), "Inside the host"). When you update FSharp.Compiler.Service, run
+  `ReferenceRaceTests.fs` more than one time: a race does not fail each run.
 - In the host, user code that the window starts (expand, table, chart, variables) runs on its own
   thread with a time limit.
 - A limit on the text of a value also counts the values that have no text. Reason: empty lists and
