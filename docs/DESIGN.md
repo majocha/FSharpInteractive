@@ -242,7 +242,7 @@ Logs:
   - `expect:TEXT` checks the output of the step before it. When a check fails, the probe exits with 1.
   - The mouse steps know swapped mouse buttons. The probe puts the VS window in the work area, so a taskbar on the left does not cover it.
   - Visual Studio does not always see a change of its settings file while it runs. So `setting:` steps at the start apply before the probe starts VS.
-- `eng\Smoke-Test.ps1`: runs the main scenarios with the probe and 40 checks: send code, the menus and their access keys, a picture, the Reset question, the link that runs the cells again, Notebook mode, and the question before the debugger resets the session. It restarts the Exp instance with "Compile for debugging" off, and it puts the settings file back at the end. It uses the real mouse and keyboard for about three minutes. `-Deploy` deploys first.
+- `eng\Smoke-Test.ps1`: runs the main scenarios with the probe and 56 checks: send code, the menus and their access keys, a picture, the Reset question, the link that runs the cells again, Notebook mode, and the question before the debugger resets the session. It restarts the Exp instance with "Compile for debugging" off, and it puts the settings file back at the end. It uses the real mouse and keyboard for about three minutes. `-Deploy` deploys first.
 
 ```powershell
 dotnet test tests\FSharp.Interactive.Host.Tests

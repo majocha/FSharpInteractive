@@ -84,7 +84,7 @@ Exp instance, because the instance can contain their work.
   Object Table (`!VisualStudio.DTE.18.0:<pid>`, as the probe does) and set
   `$dte.Properties('FontsAndColors', 'TextEditor').Item('FontsAndColorsItems').Object.Item('Keyword').Bold`.
   The change persists in the Exp instance: set it back after the check.
-- `eng\Smoke-Test.ps1 -Deploy` runs about 40 checks. It uses the real mouse and keyboard for about
+- `eng\Smoke-Test.ps1 -Deploy` runs 56 checks. It uses the real mouse and keyboard for about
   three minutes, and it restarts the Exp instance. Ask the owner before you run it.
 
 ## Logs
